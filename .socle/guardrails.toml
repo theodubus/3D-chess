@@ -155,6 +155,7 @@ spec_paths = ["memory/decisions/**"]
 "src/game/aside.ts" = { max = 0 }
 "src/game/examples.ts" = { max = 0 }
 "src/game/gestures.ts" = { max = 0 }
+"src/game/live.ts" = { max = 0 }
 "src/game/pgn-text.ts" = { max = 0 }
 "src/game/pgn.ts" = { max = 1, reason = "mesuré le 2026-12-29 : 1 survivant équivalent, le repli d'une ligne d'erreur qui existe toujours" }
 "src/game/playback.ts" = { max = 0 }
