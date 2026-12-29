@@ -3,6 +3,8 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
   // Liens relatifs : la page marche à la racine comme dans un sous-dossier.
   base: './',
+  // Le modèle du joueur, que son module embarque dans le code (`?inline`).
+  assetsInclude: ['**/*.glb'],
   plugins: [
     {
       // La page construite dit de quand elle date : `src/ui/version.ts` la lit, et la

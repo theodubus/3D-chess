@@ -6,8 +6,8 @@ import type { Stage } from '../game/playback';
 import type { Position } from '../game/position';
 import { STEP_SECONDS } from '../game/steps';
 import { BOARD } from './board';
-import { type Mannequin, type Pose, type Posture } from './mannequin';
 import { type PieceMesh, type PieceSet, SHIFT_STEPS } from './pieces';
+import type { Player, Pose, Posture } from './player';
 import { TABLE } from './table';
 
 /** Par où les doigts tiennent chaque pièce : à quelle hauteur, et sur quel rayon ; en mètres. */
@@ -60,7 +60,7 @@ export class SeatedPlay implements Stage {
 
   constructor(
     private readonly pieces: PieceSet,
-    private readonly player: Mannequin,
+    private readonly player: Player,
     private readonly color: Color = 'w',
   ) {
     this.pose = player.pose(this.posture);

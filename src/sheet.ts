@@ -7,6 +7,7 @@ import { TableCamera } from './scene/camera';
 import { createChair } from './scene/chair';
 import { Mannequin } from './scene/mannequin';
 import { createPieces } from './scene/pieces';
+import { loadRiggedPlayer } from './scene/rigged-player';
 import { createScene } from './scene/scene';
 import { SeatedPlay } from './scene/seated-play';
 import { elementOf } from './ui/element';
@@ -17,7 +18,8 @@ const number = (name: string, otherwise: number) => Number(query.get(name) ?? ot
 
 const game = readPgn(EXAMPLES[number('game', 2)]?.pgn ?? '');
 const pieces = createPieces(game.start);
-const player = new Mannequin();
+// `player=formes` revient au mannequin en formes simples, pour comparer.
+const player = query.get('player') === 'formes' ? new Mannequin() : await loadRiggedPlayer();
 const scene = createScene(pieces, {
   azimuth: number('light', 120),
   elevation: 55,

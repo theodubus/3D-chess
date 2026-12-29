@@ -3,8 +3,8 @@ import { Playback } from '../game/playback';
 import { TableCamera } from '../scene/camera';
 import { HAND } from '../scene/carry';
 import { createChair } from '../scene/chair';
-import type { Mannequin } from '../scene/mannequin';
 import { createPieces } from '../scene/pieces';
+import type { Player } from '../scene/player';
 import { createScene, setLight } from '../scene/scene';
 import { SeatedPlay } from '../scene/seated-play';
 import { SETTINGS, type Settings } from '../scene/settings';
@@ -23,7 +23,7 @@ export function startPage(
   renderer: ViewRenderer,
   pgn: string,
   settings: Settings = SETTINGS,
-  player?: Mannequin,
+  player?: Player,
 ): void {
   const game = readPgn(pgn);
   const pieces = createPieces(game.start);

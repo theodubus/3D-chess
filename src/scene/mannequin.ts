@@ -10,20 +10,7 @@ import {
   Vector3,
 } from 'three';
 import { type Limb, bendLimb, boneGeometry, facing, layBone } from './limb';
-
-/** Ce que fait le corps à un instant : tout le reste s'en déduit. */
-export interface Posture {
-  /** Le point que pincent les doigts, dans le repère du joueur. */
-  grip: Vector3;
-  /** 0 quand la main plonge sur une pièce, 1 quand elle repose à plat sur la table. */
-  flat: number;
-  /** 0 quand les doigts tiennent, 1 quand ils sont écartés. */
-  open: number;
-  /** Le rayon de ce que tiennent les doigts, en mètres. */
-  held: number;
-  /** Ce que regarde la tête. */
-  gaze: Vector3;
-}
+import type { Player, Pose, Posture } from './player';
 
 /** Un joueur d'environ 1,75 m, assis face aux z négatifs ; longueurs en mètres. */
 export const BODY = {
@@ -133,20 +120,11 @@ class Arm extends Group {
   }
 }
 
-/** Ce que le corps a fait pour une posture : ce qu'un test mesure. */
-export interface Pose {
-  arm: Limb;
-  /** De combien le dos s'est penché, en degrés. */
-  lean: number;
-  /** Où pincent vraiment les doigts : plus près que demandé, si c'était trop loin. */
-  grip: Vector3;
-}
-
 /**
  * Un joueur assis, fait de formes simples. Il ne garde rien d'un instant à l'autre : la
  * même posture donne la même image.
  */
-export class Mannequin extends Group {
+export class Mannequin extends Group implements Player {
   private readonly right = new Arm(1);
   private readonly left = new Arm(-1);
   private readonly belly: Mesh;
@@ -302,16 +280,22 @@ function shoulderAt(lean: number, yaw: number, side: 1 | -1): Vector3 {
     .add(BODY.hip);
 }
 
+/** De combien la main plonge, en radians. */
+export function diveFor(flat: number): number {
+  return MathUtils.lerp(DIVE.grab, DIVE.flat, flat);
+}
+
 /** La main vise ce qu'elle prend depuis l'épaule, et plonge plus ou moins. */
-function handTurn(grip: Vector3, flat: number, side: 1 | -1): Quaternion {
-  const dive = MathUtils.lerp(DIVE.grab, DIVE.flat, flat);
+export function handTurn(grip: Vector3, flat: number, side: 1 | -1): Quaternion {
+  const dive = diveFor(flat);
   const yaw = 0.6 * Math.atan2(side * BODY.shoulder - grip.x, 0.55 - grip.z);
   return new Quaternion()
     .setFromAxisAngle(new Vector3(0, 1, 0), yaw)
     .multiply(new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), -dive));
 }
 
-function yawFor(wrist: Vector3): number {
+/** De combien le dos tourne, en radians, vers ce que la main cherche. */
+export function yawFor(wrist: Vector3): number {
   return MathUtils.clamp(0.5 * Math.atan2(0.1 - wrist.x, BODY.hip.z - wrist.z), -0.25, 0.55);
 }
 
