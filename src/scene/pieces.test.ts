@@ -492,7 +492,9 @@ function film(pieces: PieceSet, gestures: readonly Gesture[], eachStep?: () => v
   const steps = [places()];
   const ends = gestures.map((gesture, index) => {
     pieces.begin(gesture, gestures[index + 1]);
+    const last = steps.length + 10_000;
     for (let done = false; !done; ) {
+      if (steps.length > last) throw new Error('le geste ne finit pas');
       done = pieces.step();
       steps.push(places());
       eachStep?.();

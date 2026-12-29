@@ -1,7 +1,7 @@
 <!-- socle: couche=backlog zone=publique -->
 # B-0002 — Un PGN se rejoue sur l'échiquier animé
 
-> statut : ouvert · origine : J-2026-12-29-B · lu : backlog@e3b0c442 · après : B-0001, B-0011
+> statut : fait · origine : J-2026-12-29-B · lu : backlog@e3b0c442 · après : B-0001, B-0011 · ref : ce commit
 
 La table, le plateau, les pièces et leurs ombres ; un PGN collé ou ouvert se lit avec
 lecture, pause, pas à pas et vitesse. Les pièces sont générées en code, le cavalier compris

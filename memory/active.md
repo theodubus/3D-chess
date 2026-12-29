@@ -5,12 +5,11 @@ Réécrit au fil du travail et borné. Ce qui en sort s'archive dans le journal.
 
 ## En cours
 
-L-0009 : la tour du roque contourne le roi (T-0017), et la page dit sa version (T-0018), que Théo a
-confondue deux fois. Rien n'y attend Théo. La page en ligne, revue, lui va (D-0012).
+Aucun lot. L-0009 est clos : la tour du roque contourne son roi, et la page dit sa version. La page en
+ligne d'avant lui allait à Théo (D-0012) ; il n'a pas encore vu ce roque-là.
 
 ## Prochaines étapes
 
-1. L-0009 fini, relu et fusionné par l'agent (F-0012).
-2. L-0008, le prototype jetable d'un personnage assis dont le bras suit la pièce, sur une branche
+1. L-0008, le prototype jetable d'un personnage assis dont le bras suit la pièce, sur une branche
    `proto/`. Rien n'y attend Théo.
-3. Ensuite B-0003, la partie jouée en direct par ShallowRed, une fois le prototype vu.
+2. Ensuite B-0003, la partie jouée en direct par ShallowRed, une fois le prototype vu.
