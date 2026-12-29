@@ -1,7 +1,7 @@
 <!-- socle: couche=backlog zone=publique -->
 # B-0011 — Regarder une partie dans la page en ligne, sur téléphone et sur ordinateur, et dire si elle te va
 
-> statut : ouvert · pour : humain · origine : J-2026-12-29-AA · lu : backlog@b472864e
+> statut : fait · pour : humain · origine : J-2026-12-29-AA · lu : backlog@b472864e · ref : J-2026-12-29-AD
 
 Le cadrage veut que Théo ait vu chaque étape avant la suivante, et la page rejoue maintenant une
 partie entière : https://theodubus.github.io/3D-chess/. À essayer, sur téléphone et sur ordinateur :
@@ -17,4 +17,4 @@ B-0002@36ceab91, et ouvre le travail sur la partie jouée en direct par ShallowR
 
 ## Satisfait quand
 
-- [ ] Théo dit que la page lui va, ou ce qui cloche
+- [x] Théo dit que la page lui va, ou ce qui cloche
