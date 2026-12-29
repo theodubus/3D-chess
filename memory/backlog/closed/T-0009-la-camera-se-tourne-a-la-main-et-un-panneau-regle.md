@@ -1,7 +1,7 @@
 <!-- socle: couche=backlog zone=publique -->
 # T-0009 — La caméra se tourne à la main, et un panneau règle la vue, les lumières et la vitesse
 
-> statut : ouvert · origine : J-2026-12-29-N · besoin : B-0002 · après : T-0004 · lu : backlog@ee18347e
+> statut : fait · origine : J-2026-12-29-N · besoin : B-0002 · après : T-0004 · lu : backlog@ee18347e · ref : J-2026-12-29-Y
 
 La caméra tourne autour de la table, au doigt ou à la souris, ou d'un lent mouvement seule. Deux
 boutons la placent, demandés par Théo (D-0006@001f4dab) : « loin », la table entière, et « près »,
@@ -12,7 +12,7 @@ versionné. Il range aussi un lien vers le code source et vers `licences.txt`.
 
 ## Fait quand
 
-- [ ] un test montre que la caméra ne passe ni sous la table ni à travers elle, et que la vue de départ garde entier l'échiquier, pièces comprises (D-0005)
-- [ ] un test montre que les boutons « loin » et « près » ramènent la caméra à leur vue, d'où qu'on l'ait tournée
-- [ ] un test montre que les valeurs copiées depuis le panneau, remises dans le fichier de configuration, redonnent la même vue
-- [ ] essayé par Playwright, au doigt et à la souris
+- [x] un test montre que la caméra ne passe ni sous la table ni à travers elle, et que la vue de départ garde entier l'échiquier, pièces comprises (D-0005)
+- [x] un test montre que les boutons « loin » et « près » ramènent la caméra à leur vue, d'où qu'on l'ait tournée
+- [x] un test montre que les valeurs copiées depuis le panneau, remises dans le fichier de configuration, redonnent la même vue
+- [x] essayé par Playwright, au doigt et à la souris

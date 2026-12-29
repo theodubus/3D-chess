@@ -22,12 +22,72 @@ body {
   height: 100dvh;
 }
 
-/* Le canvas prend la place que laissent les commandes, sans jamais l'imposer. */
-#view {
-  display: block;
+/* La scène prend la place que laissent les commandes, sans jamais l'imposer. */
+main {
+  position: relative;
   flex: 1 1 0;
-  width: 100%;
   min-height: 0;
+}
+
+#view {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+}
+
+#views {
+  position: absolute;
+  top: max(0.5rem, env(safe-area-inset-top));
+  left: max(0.5rem, env(safe-area-inset-left));
+}
+
+/* Le panneau défile dans la hauteur de la scène, sans couvrir les commandes. */
+#settings {
+  position: absolute;
+  top: max(0.5rem, env(safe-area-inset-top));
+  right: max(0.5rem, env(safe-area-inset-right));
+  display: flex;
+  max-height: calc(100% - 1rem);
+}
+
+#settings .lil-gui {
+  --background-color: var(--raised);
+  --title-background-color: var(--raised);
+  --title-text-color: var(--text);
+  --text-color: var(--text);
+  --widget-color: var(--edge);
+  --hover-color: #6b5c4f;
+  --focus-color: #7a6959;
+  --number-color: var(--accent);
+}
+
+/* Replié, il n'est qu'un bouton, de la taille des autres. */
+#settings .lil-root {
+  border: 1px solid var(--edge);
+  border-radius: 0.5rem;
+  overflow: hidden;
+}
+
+#settings .lil-root.lil-closed {
+  width: auto;
+}
+
+#settings .lil-root > .lil-title {
+  flex: none;
+  height: 42px;
+  padding: 0 0.75rem;
+  font: 16px/1.4 system-ui, sans-serif;
+}
+
+#about {
+  display: flex;
+  justify-content: space-around;
+  padding: 0.5rem;
+  font-size: 13px;
+}
+
+#about a {
+  color: var(--accent);
 }
 
 footer {

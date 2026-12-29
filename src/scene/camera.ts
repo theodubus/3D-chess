@@ -1,29 +1,108 @@
-import { MathUtils, PerspectiveCamera, Vector3 } from 'three';
+import { MathUtils, PerspectiveCamera, Spherical } from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { BOARD } from './board';
+import { SETTINGS, type View } from './settings';
 import { TABLE } from './table';
 
 const VERTICAL_FOV = 35;
-// D'où l'on regarde la table : de face, un peu à droite, d'au-dessus.
-const VIEW_DIRECTION = new Vector3(0.45, 0.75, 1).normalize();
-const TARGET = new Vector3(0, TABLE.height / 2, 0);
-const TABLE_RADIUS = Math.hypot(TABLE.width, TABLE.height, TABLE.depth) / 2;
-
-export function createCamera(): PerspectiveCamera {
-  return new PerspectiveCamera(VERTICAL_FOV, 1, 0.1, 50);
-}
+// À mi-hauteur des pièces : la caméra tourne autour du milieu de l'échiquier, ou d'un
+// point voisin à la même hauteur.
+const TARGET_HEIGHT = TABLE.height + BOARD.thickness + 0.03;
 
 /**
- * Place la caméra à la distance d'où la table tient en entier dans l'image,
- * qu'elle soit plus large que haute ou l'inverse (un téléphone tenu droit).
+ * Jusqu'où la caméra se tourne et s'approche. Elle reste plus haut que le point
+ * visé, donc au-dessus de la table, et au plus bas et au plus près, au-dessus du roi.
  */
-export function frameTable(camera: PerspectiveCamera, aspect: number): void {
-  camera.aspect = aspect;
-  camera.updateProjectionMatrix();
+export const LIMITS = {
+  elevation: 12,
+  distance: 0.4,
+  /** Le plus grand rayon d'une vue : au-delà, la table se perd au loin. */
+  radius: 1.5,
+  /** De combien le point visé s'écarte du milieu : il ne quitte pas la table. */
+  pan: 0.4,
+} as const;
 
-  const halfVertical = MathUtils.degToRad(camera.fov / 2);
-  const halfHorizontal = Math.atan(Math.tan(halfVertical) * aspect);
-  const distance = TABLE_RADIUS / Math.sin(Math.min(halfVertical, halfHorizontal));
+/** Une caméra qui se tourne à la main autour de l'échiquier, dans l'élément qui la montre. */
+export class TableCamera extends PerspectiveCamera {
+  private readonly controls: OrbitControls;
 
-  camera.position.copy(TARGET).addScaledVector(VIEW_DIRECTION, distance);
-  camera.lookAt(TARGET);
-  camera.updateMatrixWorld();
+  constructor(view: View = SETTINGS.near, element?: HTMLElement) {
+    super(VERTICAL_FOV, 1, 0.03, 50);
+    this.controls = new OrbitControls(this, element);
+    this.controls.cursor.set(0, TARGET_HEIGHT, 0);
+    this.controls.maxTargetRadius = LIMITS.pan;
+    // Glisser à deux doigts déplace le point visé à plat, jamais sous la table.
+    this.controls.screenSpacePanning = false;
+    this.controls.minDistance = LIMITS.distance;
+    this.controls.maxPolarAngle = MathUtils.degToRad(90 - LIMITS.elevation);
+    this.controls.maxDistance = this.distanceFor(LIMITS.radius);
+    this.place(view);
+  }
+
+  /** La vue du moment : la donner à `place` y ramène, sur n'importe quel écran. */
+  get current(): View {
+    const { target } = this.controls;
+    const seen = new Spherical().setFromVector3(this.position.clone().sub(target));
+    return {
+      azimuth: MathUtils.radToDeg(seen.theta),
+      elevation: 90 - MathUtils.radToDeg(seen.phi),
+      radius: seen.radius * Math.sin(this.halfAngle),
+      x: target.x,
+      z: target.z,
+    };
+  }
+
+  /** Va d'un coup à cette vue, ou à la plus proche que permettent les limites. */
+  place({ azimuth, elevation, radius, x, z }: View): void {
+    this.controls.target.set(x, TARGET_HEIGHT, z);
+    this.position
+      .setFromSphericalCoords(
+        this.distanceFor(radius),
+        MathUtils.degToRad(90 - elevation),
+        MathUtils.degToRad(azimuth),
+      )
+      .add(this.controls.target);
+    this.controls.update(0);
+    this.updateMatrixWorld();
+  }
+
+  /** Suit les proportions de l'image : ce qui y tenait tout juste y tient encore. */
+  resize(aspect: number): void {
+    const { current } = this;
+    this.aspect = aspect;
+    this.updateProjectionMatrix();
+    this.controls.maxDistance = this.distanceFor(LIMITS.radius);
+    this.place(current);
+  }
+
+  /** Le lent mouvement autour de la table, en tours par minute ; 0 l'arrête. */
+  set turns(turns: number) {
+    this.controls.autoRotate = turns !== 0;
+    this.controls.autoRotateSpeed = turns;
+  }
+
+  /** Vrai quand la caméra tourne seule : l'image change à chaque instant. */
+  get turning(): boolean {
+    return this.controls.autoRotate;
+  }
+
+  /** Fait passer ce temps, en secondes, sur le lent mouvement. */
+  turn(seconds: number): void {
+    this.controls.update(seconds);
+  }
+
+  /** Prévient à chaque mouvement, de la main ou non. */
+  onMove(moved: () => void): void {
+    this.controls.addEventListener('change', moved);
+  }
+
+  /** La moitié de l'angle de vue, dans le sens le plus étroit de l'image. */
+  private get halfAngle(): number {
+    const vertical = MathUtils.degToRad(this.fov / 2);
+    return Math.min(vertical, Math.atan(Math.tan(vertical) * this.aspect));
+  }
+
+  private distanceFor(radius: number): number {
+    return radius / Math.sin(this.halfAngle);
+  }
 }

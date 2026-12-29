@@ -1,12 +1,14 @@
 // @vitest-environment happy-dom
 import { Chess, type Piece, SQUARES, type Square } from 'chess.js';
-import type { Camera, Object3D } from 'three';
+import { type Camera, DirectionalLight, type Object3D } from 'three';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import html from '../../index.html?raw';
 import { positionOf } from '../game/position';
 import specialMoves from '../game/special-moves.pgn?raw';
 import { squareCenter } from '../scene/board';
+import { TableCamera } from '../scene/camera';
 import { PieceMesh } from '../scene/pieces';
+import { SETTINGS, type Settings } from '../scene/settings';
 import { elementOf } from './element';
 import { startPage } from './page';
 
@@ -50,6 +52,46 @@ function expected(plies: number, pgn = specialMoves) {
   const chess = new Chess();
   for (const san of game.history().slice(0, plies)) chess.move(san);
   return positionOf(chess);
+}
+
+/** La vue de la dernière image dessinée. */
+function lastView() {
+  const [, camera] = renderer.render.mock.lastCall ?? [];
+  if (!(camera instanceof TableCamera)) throw new Error('image sans caméra de table');
+  return camera.current;
+}
+
+/** Tourne la caméra à la souris, d'autant de pixels. */
+function drag(x: number, y: number) {
+  const view = elementOf('#view', HTMLCanvasElement);
+  const send = (type: string, clientX: number, clientY: number) =>
+    view.dispatchEvent(
+      new PointerEvent(type, { bubbles: true, pointerId: 1, pointerType: 'mouse', clientX, clientY }),
+    );
+  send('pointerdown', 0, 0);
+  send('pointermove', x, y);
+  send('pointerup', x, y);
+}
+
+/** Écrit cette valeur dans le réglage de ce nom, le premier du panneau qui le porte. */
+function tune(name: string, value: number) {
+  const row = [...document.querySelectorAll('#settings .lil-controller')].find(
+    (element) => element.querySelector('.lil-name')?.textContent === name,
+  );
+  const field = row?.querySelector('input');
+  if (!field) throw new Error(`pas de réglage « ${name} »`);
+  field.value = String(value);
+  field.dispatchEvent(new Event('input'));
+}
+
+/** Recharge la page, avec ces réglages. */
+function open(settings?: Settings) {
+  document.documentElement.innerHTML = html.replace(/<script[^]*<\/script>|<link[^>]*>/g, '');
+  const view = elementOf('#view', HTMLCanvasElement);
+  vi.spyOn(view, 'clientWidth', 'get').mockReturnValue(640);
+  vi.spyOn(view, 'clientHeight', 'get').mockReturnValue(360);
+  renderer = fakeRenderer();
+  startPage(renderer, specialMoves, settings);
 }
 
 /** Laisse la page dessiner jusqu'à ce que rien ne bouge ; rend le temps passé, en secondes. */
@@ -272,6 +314,132 @@ describe('le choix d’une partie', () => {
     expect(playLabel()).toBe('Pause');
     settle();
     expect(seen()).toEqual(expected(20));
+  });
+});
+
+describe('la caméra', () => {
+  beforeEach(() => {
+    open();
+    resized();
+    settle();
+  });
+
+  it('s’ouvre de près', () => {
+    expect(lastView().radius).toBeCloseTo(SETTINGS.near.radius, 9);
+    expect(lastView().azimuth).toBeCloseTo(SETTINGS.near.azimuth, 9);
+  });
+
+  it('se tourne à la main, une image par mouvement et pas plus', () => {
+    renderer.render.mockClear();
+    drag(90, 0);
+    settle();
+
+    expect(renderer.render).toHaveBeenCalledTimes(1);
+    expect(lastView().azimuth).toBeCloseTo(SETTINGS.near.azimuth - 90, 6);
+  });
+
+  it.each(['near', 'far'] as const)('revient à sa vue par le bouton, d’où qu’on l’ait tournée : %s', (name) => {
+    for (const [x, y] of [[90, 0], [-250, 70], [30, -300]] as const) {
+      drag(x, y);
+      click(`#${name}`);
+      settle();
+      const { azimuth, elevation, radius } = lastView();
+
+      expect(azimuth).toBeCloseTo(SETTINGS[name].azimuth, 6);
+      expect(elevation).toBeCloseTo(SETTINGS[name].elevation, 6);
+      expect(radius).toBeCloseTo(SETTINGS[name].radius, 6);
+    }
+  });
+});
+
+describe('les réglages', () => {
+  beforeEach(() => {
+    open();
+    resized();
+    settle();
+  });
+
+  const key = () => {
+    const light = renderer.render.mock.lastCall?.[0].getObjectByName('key-light');
+    if (!(light instanceof DirectionalLight)) throw new Error('image sans lumière principale');
+    return { intensity: light.intensity, from: light.position.toArray() };
+  };
+
+  it('se voient aussitôt', () => {
+    tune('Éloignement', 0.9);
+    settle();
+    expect(lastView().radius).toBeCloseTo(0.9, 9);
+
+    tune('Principale', 5);
+    settle();
+    expect(key().intensity).toBe(5);
+  });
+
+  it('règlent la vitesse des gestes, que multiplie celle des commandes', () => {
+    const speed = elementOf('#speed', HTMLSelectElement);
+    const play = () => {
+      click('#play');
+      return settle();
+    };
+    const normal = play();
+    tune('Vitesse des gestes', 2);
+    const quick = play();
+    speed.value = '2';
+    speed.dispatchEvent(new Event('change'));
+    const quickest = play();
+
+    expect(normal / quick).toBeCloseTo(2, 0);
+    expect(normal / quickest).toBeCloseTo(4, 0);
+    expect(seen()).toEqual(expected(20));
+  });
+
+  it('font tourner la caméra seule, partie arrêtée, jusqu’à ce qu’on l’arrête', () => {
+    tune('Tours par minute', 2);
+    vi.advanceTimersByTime(3000);
+    const before = lastView().azimuth;
+    vi.advanceTimersByTime(3000);
+    expect(Math.abs(lastView().azimuth - before)).toBeCloseTo(36, 0);
+
+    tune('Tours par minute', 0);
+    settle();
+    const drawn = renderer.render.mock.calls.length;
+    vi.advanceTimersByTime(1000);
+    expect(renderer.render).toHaveBeenCalledTimes(drawn);
+  });
+
+  it('redonnent la même image, copiés puis remis dans le fichier de configuration', async () => {
+    const writeText = vi.fn<(text: string) => Promise<void>>().mockResolvedValue();
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    tune('Éloignement', 0.55);
+    drag(-130, 45);
+    tune('Principale', 3.4);
+    settle();
+    const view = lastView();
+    // Régler une lumière ne ramène pas la vue où la main l'a prise.
+    expect(view.azimuth).toBeCloseTo(SETTINGS.near.azimuth + 130, 6);
+    const light = key();
+    elementOf('#settings .lil-root > .lil-children > .lil-controller button', HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      expect(writeText).toHaveBeenCalledOnce();
+    });
+
+    open(JSON.parse(writeText.mock.lastCall?.[0] ?? '') as Settings);
+    resized();
+    settle();
+    const again = lastView();
+    for (const name of ['azimuth', 'elevation', 'radius', 'x', 'z'] as const) {
+      expect(again[name], name).toBeCloseTo(view[name], 2);
+    }
+    expect(key()).toEqual(light);
+  });
+
+  it('font tourner la page dès l’ouverture, s’ils le disent', () => {
+    open({ ...SETTINGS, turns: 1 });
+    vi.advanceTimersByTime(1000);
+    const drawn = renderer.render.mock.calls.length;
+    vi.advanceTimersByTime(1000);
+
+    expect(renderer.render.mock.calls.length).toBeGreaterThan(drawn + 30);
   });
 });
 

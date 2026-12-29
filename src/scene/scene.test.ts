@@ -3,7 +3,7 @@ import { Box3, Color, DirectionalLight, HemisphereLight, Mesh, Vector3 } from 't
 import { describe, expect, it } from 'vitest';
 import { BOARD, squareCenter } from './board';
 import { PieceMesh } from './pieces';
-import { createScene } from './scene';
+import { createScene, setLight } from './scene';
 import { TABLE } from './table';
 
 function namedObject(name: string) {
@@ -107,5 +107,38 @@ describe('createScene', () => {
 
     if (!(ambient instanceof HemisphereLight)) throw new Error('lumière d’ambiance absente');
     expect(ambient.intensity).toBeGreaterThan(0);
+  });
+});
+
+describe('setLight', () => {
+  const lights = (scene: ReturnType<typeof createScene>) => {
+    const key = scene.getObjectByName('key-light');
+    const ambient = scene.getObjectByName('ambient-light');
+    if (!(key instanceof DirectionalLight)) throw new Error('lumière principale absente');
+    if (!(ambient instanceof HemisphereLight)) throw new Error('lumière d’ambiance absente');
+    return { key, ambient };
+  };
+
+  it('donne à chaque lumière sa force, à la construction puis à la demande', () => {
+    const scene = createScene(undefined, { azimuth: 0, elevation: 45, key: 1.5, ambient: 0.4 });
+    expect(lights(scene).key.intensity).toBe(1.5);
+    expect(lights(scene).ambient.intensity).toBe(0.4);
+
+    setLight(scene, { azimuth: 0, elevation: 45, key: 3, ambient: 2 });
+    expect(lights(scene).key.intensity).toBe(3);
+    expect(lights(scene).ambient.intensity).toBe(2);
+  });
+
+  it('place la lumière principale : 0 du côté des blancs, 90 à leur droite, 90 de haut à la verticale', () => {
+    const scene = createScene();
+    const from = (azimuth: number, elevation: number) => {
+      setLight(scene, { azimuth, elevation, key: 1, ambient: 1 });
+      return lights(scene).key.position.clone().normalize();
+    };
+    const half = Math.SQRT1_2;
+
+    expect(from(0, 45).distanceTo(new Vector3(0, half, half))).toBeCloseTo(0, 9);
+    expect(from(90, 45).distanceTo(new Vector3(half, half, 0))).toBeCloseTo(0, 9);
+    expect(from(30, 90).distanceTo(new Vector3(0, 1, 0))).toBeCloseTo(0, 9);
   });
 });
