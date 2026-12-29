@@ -13,7 +13,7 @@ partie entière : https://theodubus.github.io/3D-chess/. À essayer, sur télép
   pour « Loin », le dire.
 
 Une réponse suffit : « ça me va », ou ce qui cloche. Elle coche la dernière case de
-B-0002@880653d2, et ouvre le travail sur la partie jouée en direct par ShallowRed (B-0003@fce29415).
+B-0002@36ceab91, et ouvre le travail sur la partie jouée en direct par ShallowRed (B-0003@fce29415).
 
 ## Satisfait quand
 
