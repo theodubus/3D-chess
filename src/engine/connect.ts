@@ -84,9 +84,9 @@ const START_LIMIT = 15_000;
 const NEVER = 2_147_483_647;
 
 /**
- * Démarre le moteur à fils, ou échoue en arrêtant ses Workers. La copie, elle, attend sans fin un
- * Worker qui ne démarre pas, et laisse perdre son erreur comme son propre délai : tant que le moteur
- * n'a pas répondu, les deux se jugent donc ici, sans qu'elle en sache rien.
+ * Démarre le moteur à fils, ou échoue en arrêtant ses Workers. Tant qu'il n'a pas répondu, une erreur
+ * ou un silence se jugent ici : la copie les perdait et attendait sans fin, jusqu'au commit 2054b35 de
+ * son dépôt. Elle les voit maintenant ; ce filet reste devant elle.
  */
 async function startThreads(onFailure: (message: string) => void): Promise<Engine> {
   const loaded = await loadThreads();

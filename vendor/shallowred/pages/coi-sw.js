@@ -1,4 +1,4 @@
-// https://github.com/theodubus/chess/blob/9543aeb807199d96c2911389a5951cb48cca6e91/ui/pages/coi-sw.js
+// https://github.com/theodubus/chess/blob/2054b35899fc1b609fc9281b1fc076ac37a945a7/ui/pages/coi-sw.js
 // Copié sans changement par `npm run engine`, sous licence AGPL-3.0-or-later : ne pas modifier ici.
 // L'isolation de la version web (GitHub Pages).
 //

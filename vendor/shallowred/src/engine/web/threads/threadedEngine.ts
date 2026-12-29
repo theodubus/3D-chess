@@ -1,5 +1,5 @@
 // @ts-nocheck
-// https://github.com/theodubus/chess/blob/9543aeb807199d96c2911389a5951cb48cca6e91/ui/src/engine/web/threads/threadedEngine.ts
+// https://github.com/theodubus/chess/blob/2054b35899fc1b609fc9281b1fc076ac37a945a7/ui/src/engine/web/threads/threadedEngine.ts
 // Copié sans changement par `npm run engine`, sous licence AGPL-3.0-or-later : ne pas modifier ici.
 /**
  * Le moteur à fils, côté page : le binaire du moteur compilé en
@@ -87,6 +87,10 @@ export async function startThreadedEngine(
   function terminateAll() {
     for (const worker of workers) worker.terminate();
     workers.length = 0;
+    // Aucun Worker ne se déclarera plus prêt : sans ce réveil, `ensurePool`
+    // dormirait pour toujours, et l'échec du démarrage n'atteindrait jamais
+    // l'appelant, qui doit prendre le repli.
+    for (const waiter of readyWaiters.splice(0)) waiter();
   }
 
   function fail(message: string) {
@@ -157,17 +161,27 @@ export async function startThreadedEngine(
     listeners.add(handshake);
   });
 
-  // Deux Workers d'avance : le fil de recherche que lance chaque `go`, et
-  // un de réserve. `Threads` en demande davantage avant son `setoption`.
-  await ensurePool(2);
-  spawnWorker({
-    role: "uci",
-    module: options.module,
-    memory,
-    slots: slots.buffer,
-    stdin: stdin.buffer,
-  });
-  write("uci");
+  try {
+    // Deux Workers d'avance : le fil de recherche que lance chaque `go`, et
+    // un de réserve. `Threads` en demande davantage avant son `setoption`.
+    await ensurePool(2);
+    // Un échec pendant l'attente a déjà tout arrêté : un Worker créé ici ne
+    // le serait plus par personne.
+    if (!disposed) {
+      spawnWorker({
+        role: "uci",
+        module: options.module,
+        memory,
+        slots: slots.buffer,
+        stdin: stdin.buffer,
+      });
+      write("uci");
+    }
+  } catch (error) {
+    // Un navigateur peut refuser de créer un Worker : ceux qui l'ont été
+    // s'arrêtent, et l'échec passe par `startup` comme les autres.
+    fail(error instanceof Error ? error.message : String(error));
+  }
   await startup;
   started = true;
 
