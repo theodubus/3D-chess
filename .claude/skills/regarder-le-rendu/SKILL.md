@@ -16,10 +16,11 @@ npm run -s look:sheet -- --game 4 --ply 9 --tiles 8 --out captures/promotion.png
 
 Les images se lisent de gauche à droite, à pas fixe, la première au départ du geste et la dernière à son arrivée ; la
 commande dit le coup joué et sa durée. `--game` est le rang de la partie dans `src/game/examples.ts`, compté depuis
-0, et `--ply` le demi-coup, compté depuis 1. La 4 réunit les coups spéciaux.
+0, et `--ply` le demi-coup, compté depuis 1. La 4 réunit les coups spéciaux ; `--pgn <fichier>` en prend une autre.
 
 Le cadre : `--view far` ou `near`, la vue d'un bouton de la page ; `--azimuth`, `--elevation`, `--radius`, `--x` et `--z`
-en changent une valeur, dans les unités de `src/scene/settings.ts`. L'image : `--width` et `--height`, la taille d'une
+en changent une valeur, dans les unités de `src/scene/settings.ts` ; une valeur négative s'écrit `--x=-0.3`. `--clock
+299,754,b` pose la pendule : 4:59 aux blancs, 12:34 aux noirs, et celui qui réfléchit. L'image : `--width` et `--height`, la taille d'une
 vignette, `--columns`, leur nombre par ligne. Une seule vignette se demande par `--tiles 1`.
 
 Un défaut fin se cherche de près et de côté : au ras du plateau (`--elevation 12`) pour une hauteur, d'en haut

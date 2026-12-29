@@ -1,0 +1,275 @@
+import type { Color } from 'chess.js';
+import {
+  Box3,
+  type Mesh,
+  type MeshBasicMaterial,
+  type Object3D,
+  Raycaster,
+  Triangle,
+  Vector3,
+} from 'three';
+import { describe, expect, it } from 'vitest';
+import { BOARD_SIDE } from './board';
+import { CLOCK, TableClock } from './clock';
+import { asidePlace, createPieces } from './pieces';
+import { createScene } from './scene';
+import { TABLE } from './table';
+
+const mesh = (dial: Object3D, name: string) => dial.getObjectByName(name) as Mesh;
+const ink = (dial: Object3D) => mesh(dial, 'digits').material as MeshBasicMaterial;
+const panel = (dial: Object3D) => mesh(dial, 'panel').material as MeshBasicMaterial;
+
+const luminance = ({ color: { r, g, b } }: MeshBasicMaterial) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+
+/** Le rayon d'une pièce autour de son axe : ses formes sont tournées, sauf le cavalier. */
+function radiusOf({ geometry }: Mesh): number {
+  geometry.computeBoundingBox();
+  return (geometry.boundingBox as Box3).max.x;
+}
+
+/** Les cadrans d'une couleur : celui que voient les blancs, puis celui que voient les noirs. */
+function dialsOf(clock: TableClock, color: Color): Object3D[] {
+  const dials: Object3D[] = [];
+  clock.traverse((object) => {
+    if (object.name === (color === 'w' ? 'white-dial' : 'black-dial')) dials.push(object);
+  });
+  return dials;
+}
+
+// Où regarder dans un chiffre pour savoir quelles barres y sont allumées, en parts de sa boîte :
+// en haut, au milieu, en bas, puis les deux de gauche et les deux de droite.
+const LOOK = [
+  [0.5, 0.95], [0.5, 0.5], [0.5, 0.05],
+  [0.1, 0.72], [0.1, 0.28], [0.9, 0.72], [0.9, 0.28],
+] as const;
+const READ: Record<string, string> = {
+  '1011111': '0', '1110110': '2', '1110011': '3', '0101011': '4', '1111001': '5',
+  '1111101': '6', '1000011': '7', '1111111': '8', '1111011': '9',
+};
+
+/** Lit un cadran comme un œil : l'encre se découpe en signes, et chaque signe se reconnaît à sa forme. */
+function read(dial: Object3D): string {
+  const { geometry } = mesh(dial, 'digits');
+  const at = geometry.getAttribute('position');
+  const index = [...(geometry.index?.array ?? [])];
+  const triangles = Array.from({ length: index.length / 3 }, (_, k) => {
+    const [a = 0, b = 0, c = 0] = index.slice(3 * k, 3 * k + 3);
+    const corner = (i: number) => new Vector3().fromBufferAttribute(at, i);
+    return new Triangle(corner(a), corner(b), corner(c));
+  });
+  const inked = (x: number, y: number) =>
+    triangles.some((triangle) => triangle.containsPoint(new Vector3(x, y, 0)));
+
+  geometry.computeBoundingBox();
+  const { min, max } = geometry.boundingBox as Box3;
+  const step = 0.0004;
+  const signs: { from: number; to: number }[] = [];
+  let open: { from: number; to: number } | undefined;
+  for (let x = min.x; x <= max.x + step; x += step) {
+    let filled = false;
+    for (let y = min.y; y <= max.y && !filled; y += step) filled = inked(x, y);
+    if (filled) {
+      if (!open) signs.push((open = { from: x, to: x }));
+      open.to = x;
+    } else open = undefined;
+  }
+
+  const height = max.y - min.y;
+  return signs
+    .map(({ from, to }) => {
+      const lit = LOOK.map(([u, v]) => (inked(from + u * (to - from), min.y + v * height) ? '1' : '0'));
+      // Un signe étroit est un un, qui monte jusqu'en haut, ou deux points, qui n'y vont pas.
+      if (to - from < height / 4) return lit[0] === '1' || inked((from + to) / 2, min.y + 0.9 * height) ? '1' : ':';
+      return READ[lit.join('')] ?? '?';
+    })
+    .join('');
+}
+
+describe('TableClock', () => {
+  it('montre à chacun le temps des deux, de chaque côté de la table', () => {
+    const clock = new TableClock();
+    clock.show({ w: 299_000, b: 754_000 }, null);
+
+    expect(dialsOf(clock, 'w').map(read)).toEqual(['4:59', '4:59']);
+    expect(dialsOf(clock, 'b').map(read)).toEqual(['12:34', '12:34']);
+  });
+
+  it('écrit tous les chiffres, et suit le temps', () => {
+    const clock = new TableClock();
+    const [white] = dialsOf(clock, 'w');
+    if (!white) throw new Error('cadran absent');
+    expect(read(white)).toBe('0:00');
+    for (const [ms, text] of [
+      [4_036_000, '67:16'],
+      [1_188_000, '19:48'],
+      [203_000, '3:23'],
+      [900, '0:01'],
+      [0, '0:00'],
+    ] as const) {
+      clock.show({ w: ms, b: 0 }, 'w');
+      expect(read(white)).toBe(text);
+    }
+  });
+
+  it('n’a pas à récrire un temps qui se lit pareil, et libère celui qu’elle remplace', () => {
+    const clock = new TableClock();
+    const digits = mesh(dialsOf(clock, 'w')[0] as Object3D, 'digits');
+    clock.show({ w: 60_000, b: 0 }, 'w');
+    const written = digits.geometry;
+    let freed = 0;
+    written.addEventListener('dispose', () => (freed += 1));
+
+    clock.show({ w: 59_500, b: 0 }, 'w');
+    expect(digits.geometry).toBe(written);
+    clock.show({ w: 58_500, b: 0 }, 'w');
+    expect(digits.geometry).not.toBe(written);
+    expect(freed).toBe(1);
+  });
+
+  it('allume le cadran de celui qui réfléchit, et garde de quoi lire l’autre', () => {
+    const clock = new TableClock();
+    /** Le contraste d'un cadran, comme le comptent les règles d'accessibilité. */
+    const contrasts = (color: Color) =>
+      dialsOf(clock, color).map((dial) => {
+        const [dark = 0, light = 0] = [panel(dial), ink(dial)].map(luminance).sort((a, b) => a - b);
+        return (light + 0.05) / (dark + 0.05);
+      });
+    const waiting = { w: contrasts('w'), b: contrasts('b') };
+    for (const contrast of [...waiting.w, ...waiting.b]) {
+      // Ce qu'elles demandent pour un texte ordinaire.
+      expect(contrast).toBeGreaterThan(4.5);
+      expect(contrast).toBeLessThan(9);
+    }
+
+    for (const [running, other] of [['w', 'b'], ['b', 'w']] as const) {
+      clock.show({ w: 0, b: 0 }, running);
+      for (const contrast of contrasts(running)) expect(contrast).toBeGreaterThan(9);
+      expect(contrasts(other)).toEqual(waiting[other]);
+    }
+    clock.show({ w: 0, b: 0 }, null);
+    expect({ w: contrasts('w'), b: contrasts('b') }).toEqual(waiting);
+  });
+
+  it('fait tenir le plus long des temps dans son cadran, au milieu', () => {
+    const clock = new TableClock();
+    for (const text of [5_999_000, 5_000]) {
+      clock.show({ w: text, b: text }, null);
+      for (const dial of [...dialsOf(clock, 'w'), ...dialsOf(clock, 'b')]) {
+        const box = (name: string) => {
+          const { geometry } = mesh(dial, name);
+          geometry.computeBoundingBox();
+          return geometry.boundingBox as Box3;
+        };
+        const [digits, paper] = [box('digits'), box('panel')];
+        expect(digits.max.x).toBeLessThan(paper.max.x);
+        expect(digits.max.y).toBeLessThan(paper.max.y);
+        expect(digits.min.y).toBeCloseTo(-digits.max.y, 6);
+        expect(digits.min.x).toBeCloseTo(-digits.max.x, 6);
+      }
+    }
+  });
+
+  it('met le temps de chacun de son côté, tourné vers qui le lit et devant le bois', () => {
+    const clock = new TableClock();
+    clock.updateMatrixWorld();
+    const body = mesh(clock, 'clock-body');
+    for (const [color, side, own] of [
+      ['w', 0, true],
+      ['b', 0, false],
+      ['b', 1, true],
+      ['w', 1, false],
+    ] as const) {
+      const dial = dialsOf(clock, color)[side] as Object3D;
+      const other = dialsOf(clock, color === 'w' ? 'b' : 'w')[side] as Object3D;
+      const towards = side === 0 ? 1 : -1;
+      const normal = new Vector3(0, 0, 1).transformDirection(dial.matrixWorld);
+      const up = new Vector3(0, 1, 0).transformDirection(dial.matrixWorld);
+      const at = dial.getWorldPosition(new Vector3());
+      // Penché vers le haut, comme la caméra qui le regarde.
+      expect(normal.z * towards).toBeGreaterThan(0.8);
+      expect(normal.y).toBeGreaterThan(0.3);
+      expect(up.y).toBeGreaterThan(0.8);
+      expect((at.z - other.getWorldPosition(new Vector3()).z) * towards > 0).toBe(own);
+      // Un cheveu devant son pan, d'un bord à l'autre.
+      for (const height of [-0.02, 0.02]) {
+        const eye = dial.localToWorld(new Vector3(0, height, 0.01));
+        const [wood] = new Raycaster(eye, normal.clone().negate()).intersectObject(body);
+        expect(wood?.distance).toBeGreaterThan(0.01);
+        expect(wood?.distance).toBeLessThan(0.011);
+      }
+      expect(mesh(dial, 'digits').position.z).toBeGreaterThan(0);
+      const [paper, wood] = [new Box3().setFromObject(mesh(dial, 'panel')), new Box3().setFromObject(body)];
+      expect(wood.expandByScalar(0.001).containsBox(paper)).toBe(true);
+    }
+  });
+
+  it('se pose sur la table avec son ombre, sans toucher l’échiquier ni aucune place d’une pièce prise', () => {
+    const clock = new TableClock();
+    const scene = createScene(createPieces(new Map()), undefined, clock);
+    scene.updateMatrixWorld();
+    const body = mesh(clock, 'clock-body');
+    const box = new Box3().setFromObject(body);
+
+    expect(scene.getObjectByName('clock')).toBe(clock);
+    expect(box.min.y).toBeCloseTo(TABLE.height, 6);
+    expect(box.max.y).toBeCloseTo(TABLE.height + CLOCK.height, 6);
+    expect(box.min.x).toBeGreaterThan(-TABLE.width / 2);
+    expect(box.max.x).toBeLessThan(-BOARD_SIDE / 2);
+    expect([body.castShadow, body.receiveShadow]).toEqual([true, true]);
+
+    const king = createPieces(new Map([['a1', { color: 'w', type: 'k' }]])).children[0] as Mesh;
+    for (const color of ['w', 'b'] as const) {
+      for (let place = 0; place < 24; place += 1) {
+        const at = asidePlace(color, place).setY(TABLE.height);
+        expect(box.distanceToPoint(at), `${color} ${String(place)}`).toBeGreaterThan(radiusOf(king));
+      }
+    }
+  });
+});
+
+describe('topUnder', () => {
+  it('monte jusqu’en haut de la pendule sous une pièce qui la touche, et nulle part ailleurs', () => {
+    const clock = new TableClock();
+    const [right, front] = [CLOCK.x + CLOCK.width / 2, CLOCK.z + CLOCK.depth / 2];
+    const [left, back] = [CLOCK.x - CLOCK.width / 2, CLOCK.z - CLOCK.depth / 2];
+    const top = (x: number, z: number) => clock.topUnder(new Vector3(x, 0, z), 0.02);
+
+    expect(top(CLOCK.x, CLOCK.z)).toBe(CLOCK.height);
+    const cases: [near: [number, number], far: [number, number]][] = [
+      [[right + 0.019, CLOCK.z], [right + 0.021, CLOCK.z]],
+      [[left - 0.019, CLOCK.z], [left - 0.021, CLOCK.z]],
+      [[CLOCK.x, front + 0.019], [CLOCK.x, front + 0.021]],
+      [[CLOCK.x, back - 0.019], [CLOCK.x, back - 0.021]],
+      // Au coin, la pièce est ronde.
+      [[right + 0.014, front + 0.014], [right + 0.015, front + 0.015]],
+    ];
+    for (const [near, far] of cases) {
+      expect(top(...near)).toBe(CLOCK.height);
+      expect(top(...far)).toBe(0);
+    }
+  });
+
+  it('ne gêne rien tant qu’on ne la voit pas', () => {
+    const clock = new TableClock();
+    clock.visible = false;
+
+    expect(clock.topUnder(new Vector3(CLOCK.x, 0, CLOCK.z), 0.02)).toBe(0);
+  });
+
+  it('fait passer par-dessus la pendule une pièce prise qui la croise', () => {
+    const clock = new TableClock();
+    const taken = createPieces(new Map([['a1', { color: 'w', type: 'q' }]]));
+    createScene(taken, undefined, clock);
+    const queen = taken.children[0] as Mesh;
+    taken.begin({ kind: 'remove', square: 'a1' });
+
+    let crossed = 0;
+    for (let done = false; !done; ) {
+      done = taken.step();
+      const top = clock.topUnder(queen.position, radiusOf(queen));
+      if (top > 0) crossed += 1;
+      expect(queen.position.y).toBeGreaterThanOrEqual(top);
+    }
+    expect(crossed).toBeGreaterThan(0);
+  });
+});

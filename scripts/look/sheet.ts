@@ -1,6 +1,6 @@
 // La planche d'un demi-coup : ses images, à pas fixe, côte à côte dans un seul fichier.
 // `npm run look:sheet -- --game 4 --ply 9`. Le mode d'emploi est dans le skill `regarder-le-rendu`.
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { parseArgs } from 'node:util';
 import { launchChromium } from '../chromium.ts';
@@ -14,10 +14,13 @@ const { values } = parseArgs({
   options: {
     ...Object.fromEntries(NUMBERS.map((name) => [name, { type: 'string' as const }])),
     view: { type: 'string' },
+    clock: { type: 'string' },
+    pgn: { type: 'string' },
     out: { type: 'string', default: 'captures/planche.png' },
   },
 });
 const { out, ...asked } = values as { out: string } & Record<string, string>;
+if (asked.pgn) asked.pgn = readFileSync(asked.pgn, 'utf8');
 
 const server = await servePage();
 const browser = await launchChromium();

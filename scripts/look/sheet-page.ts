@@ -6,6 +6,7 @@ import { readPgn } from '../../src/game/pgn';
 import { Playback } from '../../src/game/playback';
 import { STEP_SECONDS } from '../../src/game/steps';
 import { TableCamera } from '../../src/scene/camera';
+import { TableClock } from '../../src/scene/clock';
 import { createPieces } from '../../src/scene/pieces';
 import { createScene } from '../../src/scene/scene';
 import { SETTINGS } from '../../src/scene/settings';
@@ -23,13 +24,21 @@ const [tiles, columns] = [number('tiles', 12), number('columns', 4)];
 const rows = Math.ceil(tiles / columns);
 const ply = number('ply', 1);
 
-const example = EXAMPLES[number('game', 0)];
-if (!example) throw new Error(`--game va de 0 à ${String(EXAMPLES.length - 1)}`);
-const game = readPgn(example.pgn);
+const pgn = query.get('pgn') ?? EXAMPLES[number('game', 0)]?.pgn;
+if (pgn === undefined) throw new Error(`--game va de 0 à ${String(EXAMPLES.length - 1)}`);
+const game = readPgn(pgn);
 if (ply < 1 || ply > game.plies.length) throw new Error(`--ply va de 1 à ${String(game.plies.length)}`);
 
 const pieces = createPieces(game.start);
-const scene = createScene(pieces);
+// `--clock 299,754,b` : 4:59 aux blancs, 12:34 aux noirs, et c'est aux noirs de jouer.
+const [white, black, running] = (query.get('clock') ?? '').split(',');
+const clock = new TableClock();
+clock.visible = query.has('clock');
+clock.show(
+  { w: (Number(white) || 0) * 1000, b: (Number(black) || 0) * 1000 },
+  running === 'w' || running === 'b' ? running : null,
+);
+const scene = createScene(pieces, SETTINGS.light, clock);
 const playback = new Playback(pieces, game);
 
 const view = query.get('view') === 'far' ? SETTINGS.far : SETTINGS.near;
@@ -69,4 +78,4 @@ for (let tile = 0, step = 0; tile < tiles; tile += 1) {
 
 const { number: move, color, san } = playback.ply ?? { number: 0, color: 'w', san: '' };
 const seconds = (steps * STEP_SECONDS).toFixed(2);
-canvas.dataset.ready = `${example.name}, ${String(move)}${color === 'w' ? '.' : '…'} ${san}, ${seconds} s`;
+canvas.dataset.ready = `${String(move)}${color === 'w' ? '.' : '…'} ${san}, ${seconds} s`;
