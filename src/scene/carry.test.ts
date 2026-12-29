@@ -1,4 +1,4 @@
-import { Vector3 } from 'three';
+import { Path, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
 import { STEP_SECONDS } from '../game/steps';
 import {
@@ -13,6 +13,7 @@ import {
   carrySteps,
   planCarry,
   planExit,
+  wayBehind,
 } from './carry';
 
 const carry: Carry = {
@@ -139,6 +140,75 @@ describe('carryPath', () => {
 function margin(plan: Carry, topAt: (at: Vector3) => number): number {
   return Math.min(...carryPath(plan).map((at) => at.y - topAt(at)));
 }
+
+describe('wayBehind', () => {
+  const around = 0.04;
+  // Les quatre roques : le roi, d'où part la tour et où elle va, et de quel côté est le bord.
+  const castlings = [
+    ['petit, blanc', 0.1375, 0.1925, 0.0825, 1],
+    ['grand, blanc', -0.0825, -0.1925, -0.0275, 1],
+    ['petit, noir', 0.1375, 0.1925, 0.0825, -1],
+    ['grand, noir', -0.0825, -0.1925, -0.0275, -1],
+  ] as const;
+  const wayOf = (kingX: number, fromX: number, toX: number, side: number) => {
+    const at = (x: number) => new Vector3(x, 0.02, side * 0.1925);
+    const way = wayBehind(at(kingX), at(fromX), at(toX), around);
+    const points = Array.from({ length: 501 }, (_, index) => way.getPoint(index / 500));
+    return { way, points, fromKing: points.map(({ x, y }) => Math.hypot(x - kingX, y - side * 0.1925)) };
+  };
+
+  it.each(castlings)('contourne le roi par derrière, sans s’en approcher davantage : roque %s', (_, kingX, fromX, toX, side) => {
+    const { points, fromKing } = wayOf(kingX, fromX, toX, side);
+
+    expect(points[0]?.toArray()).toEqual([fromX, side * 0.1925]);
+    expect(points.at(-1)?.toArray()).toEqual([toX, side * 0.1925]);
+    expect(Math.min(...fromKing)).toBeCloseTo(around, 6);
+    // Au plus loin de la rangée, la tour est tout juste derrière le roi.
+    const depths = points.map(({ y }) => side * y - 0.1925);
+    expect(Math.min(...depths)).toBeCloseTo(0, 9);
+    expect(Math.max(...depths)).toBeCloseTo(around, 5);
+  });
+
+  it.each(castlings)('va au plus court, sans saut ni angle : roque %s', (_, kingX, fromX, toX, side) => {
+    const { way, points } = wayOf(kingX, fromX, toX, side);
+    const straight = [fromX, toX].map((x) => Math.sqrt((x - kingX) ** 2 - around ** 2));
+    const turn = [fromX, toX].map((x) => Math.asin(around / Math.abs(x - kingX)));
+    const length = [...straight, ...turn.map((angle) => angle * around)].reduce((sum, part) => sum + part);
+    const strides = points.slice(1).map((point, index) => point.clone().sub(points[index] ?? point));
+
+    expect(way.getLength()).toBeCloseTo(length, 6);
+    for (const [index, stride] of strides.entries()) {
+      expect(stride.length()).toBeCloseTo(length / 500, 5);
+      expect(stride.angleTo(strides[index - 1] ?? stride)).toBeLessThan(0.02);
+    }
+  });
+});
+
+describe('une pièce qui ne va pas tout droit', () => {
+  const [from, to] = [new Vector3(0, 0.02, 0), new Vector3(0.3, 0.02, 0)];
+  const way = new Path().moveTo(0, 0).lineTo(0, 0.2).lineTo(0.3, 0.2).lineTo(0.3, 0);
+  const detour: Carry = { from, to, way, lift: 0.05, scaleFrom: 1 };
+
+  it('suit son chemin en s’élevant comme une autre, et part et arrive exactement aux deux bouts', () => {
+    expect(carryPose(detour, 0).position).toEqual(from);
+    expect(carryPose(detour, 1).position).toEqual(to);
+    const { x, y, z } = carryPose(detour, 0.5).position;
+    expect([x, z]).toEqual([expect.closeTo(0.15, 9), expect.closeTo(0.2, 9)]);
+    expect(y).toBeCloseTo(0.07, 9);
+  });
+
+  it('met le temps qu’il faut pour tout son chemin', () => {
+    expect(carrySeconds(detour)).toBeCloseTo(0.35 + 1.4 * (0.7 + 0.1), 9);
+  });
+
+  it('ne survole que ce qui est sur son chemin', () => {
+    const post = (z: number) => (at: Vector3) => (Math.hypot(at.x - 0.15, at.z - z) < 0.0006 ? 0.12 : 0.02);
+
+    expect(planCarry(from, to, post(0), 0, HAND, way).lift).toBeCloseTo(0.008, 9);
+    expect(planCarry(from, to, post(0.2), 0, HAND, way)).toMatchObject({ way, lift: expect.closeTo(0.108, 9) as number });
+    expect(planCarry(from, to, post(0)).lift).toBeCloseTo(0.108, 9);
+  });
+});
 
 describe('planCarry', () => {
   const from = new Vector3(0, 0.02, 0);
