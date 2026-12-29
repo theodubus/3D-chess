@@ -173,3 +173,4 @@ spec_paths = ["memory/decisions/**"]
 "src/ui/page.ts" = { max = 0 }
 "src/ui/pgn-panel.ts" = { max = 2, reason = "mesuré le 2026-12-29 : 2 survivants, un champ de fichier sans liste, que seul le type prévoit, et une erreur inattendue laissée à la console" }
 "src/ui/settings-panel.ts" = { max = 0 }
+"src/ui/version.ts" = { max = 0 }

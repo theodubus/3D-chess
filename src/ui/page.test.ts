@@ -165,6 +165,16 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it('dit dans son panneau de quand elle date', () => {
+  vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')));
+  document.head.innerHTML += '<meta name="built-at" content="2026-12-29T17:39:12.345Z">';
+  startPage(renderer, specialMoves, SETTINGS);
+
+  expect(elementOf('#settings .lil-root #version', HTMLElement).textContent).toBe(
+    'Version du 29 déc. 2026, 18:39',
+  );
+});
+
 describe('les commandes de lecture', () => {
   it('montrent d’abord la position de départ, sans rien dessiner d’inutile', () => {
     settle();

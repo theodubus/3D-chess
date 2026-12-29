@@ -15,6 +15,7 @@
       </div>
       <div id="settings">
         <p id="about">
+          <span id="version"></span>
           <a href="https://github.com/theodubus/3D-chess" target="_blank" rel="noopener">Code source</a>
           <a href="licences.txt" target="_blank" rel="noopener">Licences</a>
         </p>
@@ -38,6 +39,10 @@
 
     <footer>
       <p id="notice" role="status" hidden>Ce PGN contient plusieurs parties : voici la première.</p>
+      <p id="update" role="status" hidden>
+        Une version plus récente est en ligne.
+        <button id="reload" type="button">Recharger</button>
+      </p>
       <output id="status"></output>
       <div class="row">
         <button id="start" type="button" aria-label="Revenir au début">
