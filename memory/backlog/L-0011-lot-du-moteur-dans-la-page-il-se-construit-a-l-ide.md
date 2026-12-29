@@ -11,3 +11,5 @@ dans une page comme le binaire (B-0003@fce29415). Rien ne change encore pour qui
 ### Passe 1 — 2026-12-29
 
 Commits : ea6fa0d..638f71f
+- Bloquant : un Worker du moteur à fils qui ne démarre pas laisse la connexion en attente sans fin
+- Ouvre : rien

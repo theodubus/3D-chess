@@ -51,11 +51,48 @@ const loadSingle = once(async () =>
   WebAssembly.compile(await download(hasSimd() ? 'shallowred-simd' : 'shallowred')),
 );
 
-function threadWorker() {
-  return new Worker(
-    new URL('../../vendor/shallowred/src/engine/web/threads/threadWorker.ts', import.meta.url),
-    { type: 'module' },
-  ) as unknown as ThreadWorker;
+/** Le temps laissé au moteur à fils pour démarrer, une fois téléchargé, en millisecondes. */
+const START_LIMIT = 15_000;
+/** Le plus long délai que connaisse un navigateur, trois semaines et demie : autant dire jamais. */
+const NEVER = 2_147_483_647;
+
+/**
+ * Démarre le moteur à fils, ou échoue en arrêtant ses Workers. La copie, elle, attend sans fin un
+ * Worker qui ne démarre pas, et laisse perdre son erreur comme son propre délai : tant que le moteur
+ * n'a pas répondu, les deux se jugent donc ici, sans qu'elle en sache rien.
+ */
+async function startThreads(onFailure: (message: string) => void): Promise<Engine> {
+  const loaded = await loadThreads();
+  return new Promise((resolve, reject) => {
+    const workers: Worker[] = [];
+    let started = false;
+    const giveUp = (error: Error) => {
+      for (const worker of workers) worker.terminate();
+      reject(error);
+    };
+    const limit = setTimeout(() => {
+      giveUp(new Error('Le moteur à plusieurs fils ne répond pas.'));
+    }, START_LIMIT);
+    const createWorker = () => {
+      const worker = new Worker(
+        new URL('../../vendor/shallowred/src/engine/web/threads/threadWorker.ts', import.meta.url),
+        { type: 'module' },
+      );
+      workers.push(worker);
+      // Posé avant celui de la copie, cet écouteur passe le premier.
+      worker.addEventListener('error', (event) => {
+        if (started) return;
+        event.stopImmediatePropagation();
+        giveUp(new Error('Un fil du moteur n’a pas démarré.'));
+      });
+      return worker as unknown as ThreadWorker;
+    };
+    startThreadedEngine({ ...loaded, createWorker, onFailure, timeoutMs: NEVER }).then((engine) => {
+      started = true;
+      clearTimeout(limit);
+      resolve(engine);
+    }, giveUp);
+  });
 }
 
 function singleWorker(module: WebAssembly.Module) {
@@ -78,8 +115,7 @@ export async function connectEngine(onFailure: (message: string) => void): Promi
   const isolated = globalThis.crossOriginIsolated && typeof SharedArrayBuffer === 'function';
   if (isolated && hasSimd() && !threadsFailed) {
     try {
-      const options = { ...(await loadThreads()), createWorker: threadWorker, onFailure };
-      return { engine: await startThreadedEngine(options), route: 'threads' };
+      return { engine: await startThreads(onFailure), route: 'threads' };
     } catch (error) {
       // Mieux vaut un moteur à un seul fil qu'aucun, et ne pas attendre un second échec.
       console.warn('Moteur à plusieurs fils indisponible :', error);

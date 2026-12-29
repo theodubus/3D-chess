@@ -16,6 +16,12 @@ nom du commit (conseillé : rien de lourd n'entre dans l'historique), ou version
 La page se développe et se teste sans Rust : `npm ci`, `npm test` et `npm run dev` marchent sans les modules, et la
 page construite sans eux rejoue les PGN. `.github/workflows/project.yml` n'est pas un fichier protégé.
 
+## Modèle de menace
+
+`npm run check:engine` et l'écart refusé sur `vendor/` gardent de l'oubli et de l'erreur : un moteur absent, d'un autre commit,
+abîmé en route, une copie retouchée. Ils n'arrêtent pas quelqu'un qui le voudrait : `modules.json` s'atteste
+lui-même, et un module changé avec son empreinte passe.
+
 ## Fait quand
 
 - [x] une commande du projet construit les modules au commit épinglé, écrit à un seul endroit, et les compare au binaire

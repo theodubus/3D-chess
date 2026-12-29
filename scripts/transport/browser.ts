@@ -40,6 +40,7 @@ const entry =
 /** Les modules demandés au serveur depuis le début de l'essai en cours. */
 let modules: string[] = [];
 let newerOnline = false;
+let threadsMissing = false;
 const NEWER = '2999-01-01T00:00:00.000Z';
 
 function content(url: string) {
@@ -47,6 +48,7 @@ function content(url: string) {
     return `<!doctype html><script>${readFileSync(path('../../vendor/shallowred/pages/register-coi-sw.js'), 'utf8')}</script>`;
   if (url === '/chess/coi-sw.js') return readFileSync(path('../../vendor/shallowred/pages/coi-sw.js'));
   if (!url.startsWith('/3D-chess/')) return undefined;
+  if (threadsMissing && url.includes('/threadWorker-')) return undefined;
   const file = join(site, url.slice('/3D-chess/'.length) || 'index.html');
   if (!existsSync(file)) return undefined;
   if (file.endsWith('index.html') && newerOnline)
@@ -65,6 +67,11 @@ await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
 const origin = `http://127.0.0.1:${String((server.address() as AddressInfo).port)}`;
 const home = `${origin}/3D-chess/`;
 
+// Un moteur qui n'aboutit jamais ne doit pas retenir la CI.
+setTimeout(() => {
+  throw new Error('L’essai n’a pas abouti en deux minutes.');
+}, 120_000).unref();
+
 const installed = '/opt/pw-browsers/chromium';
 const browser = await chromium.launch({
   ...(existsSync(installed) ? { executablePath: installed } : { channel: 'chrome' }),
@@ -77,7 +84,7 @@ const open = (page: Page, url: string) => page.goto(url, { waitUntil: 'commit' }
 const isolated = (page: Page) => page.waitForFunction(() => crossOriginIsolated);
 const builtAt = (page: Page) => page.locator('meta[name="built-at"]').getAttribute('content');
 
-async function playsMove(page: Page, route: string, module: string) {
+async function playsMove(page: Page, route: string, expected: string[]) {
   assert.deepEqual(modules, [], 'un module téléchargé avant toute connexion');
   const played = await page.evaluate(async (script) => {
     await (import(script) as Promise<unknown>);
@@ -90,7 +97,7 @@ async function playsMove(page: Page, route: string, module: string) {
     `coup illégal : ${played.move}`,
   );
   assert.equal(played.route, route);
-  assert.deepEqual(modules, [module]);
+  assert.deepEqual(modules, expected);
   modules = [];
 }
 
@@ -101,7 +108,7 @@ try {
   first.on('framenavigated', () => visits++);
   await open(first, home);
   await isolated(first);
-  await playsMove(first, 'threads', 'shallowred-threads.wasm');
+  await playsMove(first, 'threads', ['shallowred-threads.wasm']);
   assert.equal(visits, 2);
   console.log('Première visite : une recharge, puis un coup légal par le moteur à fils.');
 
@@ -129,8 +136,15 @@ try {
   const refusing = await (await browser.newContext({ serviceWorkers: 'block' })).newPage();
   await refusing.goto(home);
   assert.equal(await refusing.evaluate(() => crossOriginIsolated), false);
-  await playsMove(refusing, 'single', 'shallowred-simd.wasm');
+  await playsMove(refusing, 'single', ['shallowred-simd.wasm']);
   console.log('Sans service worker : pas d’isolation, et un coup légal par le moteur à un fil.');
+
+  threadsMissing = true;
+  const partial = await (await browser.newContext()).newPage();
+  await open(partial, home);
+  await isolated(partial);
+  await playsMove(partial, 'single', ['shallowred-threads.wasm', 'shallowred-simd.wasm']);
+  console.log('Isolée, mais un fil du moteur ne se charge pas : un coup légal par le moteur à un fil.');
 } finally {
   await browser.close();
   server.close();

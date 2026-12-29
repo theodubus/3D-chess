@@ -12,23 +12,33 @@ const THREADS = [
 
 let workers: FakeWorker[];
 let handshake: string;
+let pool: 'ready' | 'silent' | 'broken';
 
 /** Un Worker qui répond comme celui du moteur, sans rien calculer. */
-class FakeWorker {
+class FakeWorker extends EventTarget {
   onmessage: ((event: { data: unknown }) => void) | null = null;
-  onerror: ((event: { message: string; preventDefault: () => void }) => void) | null = null;
   readonly messages: unknown[] = [];
   readonly file: string;
   terminated = false;
 
   constructor(url: URL, options: { type: string }) {
+    super();
     this.file = `${options.type} ${url.pathname.split('/').at(-1) ?? ''}`;
     workers.push(this);
+  }
+
+  /** Comme dans un navigateur : à son tour, après les écouteurs déjà posés. */
+  set onerror(listener: (event: Event) => void) {
+    this.addEventListener('error', listener);
   }
 
   postMessage(message: WorkerInit | { module: unknown } | { line: string }) {
     this.messages.push(message);
     if (!('role' in message)) return;
+    if (message.role === 'pool' && pool !== 'ready') {
+      if (pool === 'broken') queueMicrotask(() => { this.crash('introuvable'); });
+      return;
+    }
     if (message.role === 'pool') new ThreadSlots(message.slots).ready(message.slot);
     const data = message.role === 'pool' ? { kind: 'ready' } : { kind: 'line', line: handshake };
     queueMicrotask(() => this.onmessage?.({ data }));
@@ -39,7 +49,7 @@ class FakeWorker {
   }
 
   crash(message: string) {
-    this.onerror?.({ message, preventDefault: () => undefined });
+    this.dispatchEvent(Object.assign(new Event('error'), { message }));
   }
 }
 
@@ -57,6 +67,7 @@ async function openPage() {
 beforeEach(() => {
   workers = [];
   handshake = 'uciok';
+  pool = 'ready';
   fetched.mockReset().mockImplementation(respond);
   vi.spyOn(console, 'warn').mockImplementation(warned.mockReset());
   vi.stubGlobal('fetch', fetched);
@@ -64,6 +75,7 @@ beforeEach(() => {
   vi.stubGlobal('crossOriginIsolated', true);
 });
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -143,6 +155,53 @@ it('retombe sur un fil quand la voie à fils échoue, sans la retenter', async (
     'engine/shallowred-threads.wasm',
     'engine/shallowred-simd.wasm',
   ]);
+});
+
+it('retombe sur un fil quand un fil du moteur ne se charge pas', async () => {
+  const connectEngine = await openPage();
+  pool = 'broken';
+  const failed = vi.fn();
+  expect((await connectEngine(failed)).route).toBe('single');
+  expect(warned.mock.calls).toEqual([
+    ['Moteur à plusieurs fils indisponible :', new Error('Un fil du moteur n’a pas démarré.')],
+  ]);
+  expect(workers.map(({ terminated }) => terminated)).toEqual([true, true, false]);
+  expect(failed).not.toHaveBeenCalled();
+});
+
+it('retombe sur un fil quand un fil du moteur se tait quinze secondes', async () => {
+  const connectEngine = await openPage();
+  vi.useFakeTimers();
+  pool = 'silent';
+  const connecting = connectEngine(vi.fn());
+  await vi.waitFor(() => {
+    expect(workers).toHaveLength(2);
+  });
+  await vi.advanceTimersByTimeAsync(14_000);
+  expect(workers.map(({ terminated }) => terminated)).toEqual([false, false]);
+  await vi.advanceTimersByTimeAsync(1000);
+  // Rien ne se réveille après coup : un rejet que personne n'attend ferait échouer ce test.
+  await vi.advanceTimersByTimeAsync(3_600_000);
+
+  expect((await connecting).route).toBe('single');
+  expect(warned.mock.calls).toEqual([
+    ['Moteur à plusieurs fils indisponible :', new Error('Le moteur à plusieurs fils ne répond pas.')],
+  ]);
+  expect(workers.map(({ terminated }) => terminated)).toEqual([true, true, false]);
+});
+
+it('n’arrête pas un moteur à fils qui a démarré à temps', async () => {
+  const connectEngine = await openPage();
+  vi.useFakeTimers();
+  const failed = vi.fn();
+  const connecting = connectEngine(failed);
+  await vi.waitFor(() => {
+    expect(workers).toHaveLength(3);
+  });
+  await connecting;
+  await vi.advanceTimersByTimeAsync(3_600_000);
+  expect(workers.map(({ terminated }) => terminated)).toEqual([false, false, false]);
+  expect(failed).not.toHaveBeenCalled();
 });
 
 it('dit qu’un module manque, et le redemande à la connexion suivante', async () => {
