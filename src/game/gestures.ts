@@ -1,5 +1,5 @@
 import type { Move, Piece, Square } from 'chess.js';
-import { type Aside, emptyAside, freePlace, placeOf } from './aside';
+import { type Aside, emptyAside, freePlace, takeBack } from './aside';
 
 /** Ce qu'une main fait en une fois ; un coup en demande un ou plusieurs. */
 export type Gesture =
@@ -64,9 +64,7 @@ export function applyGesture(
     case 'place': {
       const { square, piece } = gesture;
       putOn(position, square, piece);
-      const row = aside[piece.color];
-      const place = placeOf(row, piece.type);
-      if (place !== undefined) row[place] = undefined;
+      takeBack(aside[piece.color], ({ type }) => type === piece.type);
     }
   }
 }

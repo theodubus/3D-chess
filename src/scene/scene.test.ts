@@ -2,7 +2,7 @@ import { Chess, SQUARES } from 'chess.js';
 import { Box3, Color, DirectionalLight, HemisphereLight, Mesh, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
 import { BOARD, squareCenter } from './board';
-import { PieceMesh } from './pieces';
+import { PieceMesh, createPieces } from './pieces';
 import { createScene, setLight } from './scene';
 import { TABLE } from './table';
 
@@ -51,6 +51,17 @@ describe('createScene', () => {
     expect(board.max.x).toBeLessThan(TABLE.width / 2);
     expect(board.max.z).toBeLessThan(TABLE.depth / 2);
     expect(board.min.x).toBeCloseTo(-board.max.x, 6);
+  });
+
+  it('pose sur la table, à côté de l’échiquier, les pièces qui en sont sorties', () => {
+    const scene = createScene(createPieces(new Map(), { w: [{ color: 'w', type: 'q' }], b: [] }));
+    scene.updateMatrixWorld();
+    const queen = scene.getObjectByName('aside')?.getObjectByName('white-queen');
+    if (!queen) throw new Error('dame absente');
+    const { min } = new Box3().setFromObject(queen);
+
+    expect(min.y).toBeCloseTo(TABLE.height, 6);
+    expect(scene.getObjectByName('pieces')?.children).toEqual([]);
   });
 
   it('a un fond de couleur', () => {

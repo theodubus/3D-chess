@@ -25,7 +25,7 @@ connaissait que les cases : un saut dans la partie ne pouvait pas montrer les pi
   de `pieces` restent les seules pièces de l'échiquier.
 
 Cela remplace le dernier point de la décision d'ADR-0003@9411f757, qui faisait disparaître la pièce
-prise ; le reste de cette décision tient. Le trajet, lui, suit ADR-0006@f85d954d.
+prise ; le reste de cette décision tient. Le trajet, lui, suit ADR-0006@cfb4d352.
 
 ## Conséquences
 

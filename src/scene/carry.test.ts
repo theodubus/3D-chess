@@ -146,11 +146,13 @@ describe('planCarry', () => {
     expect(carryPose(plan, 1).position).toEqual(table);
   });
 
-  it('ne tourne pas sans fin devant un obstacle qui touche déjà la pièce', () => {
-    const plan = planCarry(from, to, () => 0.1);
+  it.each([
+    ['départ', from, 0.01, 0.5],
+    ['arrivée', to, 0.5, 0.01],
+  ])('fait au plus raide quand la place même est prise : %s', (_, end, rise, fall) => {
+    const plan = planCarry(from, to, (at) => (at.equals(end) ? 0.1 : 0.02));
 
-    expect(plan.rise).toBeGreaterThan(0);
-    expect(plan.fall).toBeGreaterThan(0);
+    expect(plan).toMatchObject({ rise, fall });
     expect(plan.lift).toBeCloseTo(0.088, 9);
   });
 });

@@ -14,8 +14,9 @@ toute voisine à moins d'une case, montait d'abord et avançait ensuite.
 - Une pièce prend la place d'un cylindre : le plus grand rayon de sa forme, et sa hauteur. Elle
   n'en survole une autre que si les deux cylindres se rencontreraient sur la ligne droite. Seuls le
   cavalier, la tour du roque et une pièce qui quitte l'échiquier ou y arrive le font.
-- Elle passe 8 mm au-dessus de ce qu'elle survole, l'échiquier compris : sur un chemin libre, elle
-  monte donc de 8 mm.
+- Au plus haut de son arc, elle passe 8 mm au-dessus de ce qu'elle survole, l'échiquier compris :
+  sur un chemin libre, elle monte donc de 8 mm. Ailleurs sur l'arc, elle peut passer plus près, sans
+  jamais toucher.
 - Elle avance pendant qu'elle monte, sur un seul arc. Elle ne monte ou ne descend plus vite que si
   un obstacle est tout près du départ ou de l'arrivée, et de ce côté-là seulement.
 - La tête du cavalier recule de 2 mm sur son socle : elle en dépassait assez pour qu'une dame ou un

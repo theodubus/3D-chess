@@ -1,4 +1,4 @@
-import type { Color, Piece, PieceSymbol } from 'chess.js';
+import type { Color, Piece } from 'chess.js';
 
 /** Des pièces sorties de l'échiquier, chacune à sa place ; celle d'une pièce rentrée en jeu reste vide. */
 export type Row<T> = (T | undefined)[];
@@ -16,8 +16,9 @@ export function freePlace(row: readonly unknown[]): number {
   return hole < 0 ? row.length : hole;
 }
 
-/** Où attend une pièce de ce type, pour remplacer un pion promu ; aucune, sinon. */
-export function placeOf(row: Readonly<Row<Piece>>, type: PieceSymbol): number | undefined {
-  const place = row.findIndex((piece) => piece?.type === type);
-  return place < 0 ? undefined : place;
+/** Reprend la première pièce qui convient, pour remplacer un pion promu, s'il en attend une. */
+export function takeBack<T>(row: Row<T>, suits: (piece: T) => boolean): T | undefined {
+  const piece = row.find((waiting) => waiting !== undefined && suits(waiting));
+  if (piece !== undefined) row[row.indexOf(piece)] = undefined;
+  return piece;
 }

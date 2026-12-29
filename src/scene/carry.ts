@@ -21,9 +21,12 @@ const CLEARANCE = 0.008;
 // Le rythme d'une main : un temps pour saisir et poser, le reste au trajet.
 const HANDLING_SECONDS = 0.35;
 const SECONDS_PER_METRE = 1.4;
-// La finesse avec laquelle un trajet se prépare : en mètres, puis en part du geste.
+// La finesse avec laquelle un trajet se prépare, en mètres.
 const SAMPLE = 0.001;
-const HASTE = 0.01;
+// La part du geste que peut prendre une montée ou une descente, de la plus douce,
+// la moitié, à la plus raide.
+const SHARES = Array.from({ length: 49 }, (_, index) => (50 - index) / 100);
+const STEEPEST = 0.01;
 
 function smooth(value: number): number {
   return MathUtils.smootherstep(value, 0, 1);
@@ -70,19 +73,17 @@ export function planCarry(from: Vector3, to: Vector3, topAt: (at: Vector3) => nu
     lift = Math.max(lift, topAt(at) - at.y + CLEARANCE);
   }
 
-  let rise = 0.5;
-  let fall = 0.5;
-  const plan = (): Carry => ({ from, to, lift, rise, fall, scaleFrom: 1 });
-  const steps = carrySteps(plan());
+  const arc: Carry = { from, to, lift, scaleFrom: 1 };
+  const steps = carrySteps(arc);
   const middle = Math.floor(steps / 2);
-  const touches = (first: number, last: number) => {
+  const touches = (carry: Carry, first: number, last: number) => {
     for (let step = first; step <= last; step += 1) {
-      const { position } = carryPose(plan(), step / steps);
+      const { position } = carryPose(carry, step / steps);
       if (position.y < topAt(position)) return true;
     }
     return false;
   };
-  while (rise > HASTE && touches(0, middle)) rise -= HASTE;
-  while (fall > HASTE && touches(middle, steps)) fall -= HASTE;
-  return plan();
+  const rise = SHARES.find((share) => !touches({ ...arc, rise: share }, 0, middle));
+  const fall = SHARES.find((share) => !touches({ ...arc, fall: share }, middle, steps));
+  return { ...arc, rise: rise ?? STEEPEST, fall: fall ?? STEEPEST };
 }

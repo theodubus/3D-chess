@@ -372,6 +372,39 @@ describe('PieceSet', () => {
     expect(queen?.position).toEqual(squareCenter('a8'));
   });
 
+  it('reprend une pièce là où elle attend, même après une place vide', () => {
+    const pieces = createPieces(new Map(), { w: [undefined, { color: 'w', type: 'n' }], b: [] });
+    pieces.begin({ kind: 'place', square: 'b8', piece: { color: 'w', type: 'n' } });
+
+    expect(meshesOf(pieces).map(({ position }) => position)).toEqual([asidePlace('w', 1)]);
+  });
+
+  it('montre la même table en sautant dans une partie qu’en la jouant, une place vide comprise', () => {
+    const start = '4k3/PP6/8/8/8/8/3r4/K1NQ4 b - - 0 1';
+    const game = readPgn(`[SetUp "1"]\n[FEN "${start}"]\n\n1... Rxd1 2. Kb2 Rxc1 3. a8=Q+ Kd7 4. b8=N+ Ke7 *`);
+    const pieces = createPieces(game.start);
+    for (const [index, { san, gestures }] of game.plies.entries()) {
+      for (const gesture of gestures) perform(pieces, gesture);
+      const jumped = createPieces(positionAfter(game, index + 1), asideAfter(game, index + 1));
+      expect(laidAside(jumped), san).toEqual(laidAside(pieces));
+    }
+
+    expect(namesOf(pieces)).toEqual(['white-pawn', 'white-pawn']);
+  });
+
+  it('pose doucement sur la table une pièce prise, sans la laisser tomber', () => {
+    const pieces = fenPieces('4k3/8/8/8/7p/8/8/4K3 w - - 0 1');
+    const pawn = meshesOf(pieces).find(({ piece }) => piece.type === 'p');
+    const heights: number[] = [];
+    perform(pieces, { kind: 'remove', square: 'h4' }, () => {
+      heights.push(pawn?.position.y ?? NaN);
+    });
+    const drops = heights.slice(1).map((height, index) => Math.abs(height - (heights[index] ?? NaN)));
+
+    expect(heights.at(-1)).toBe(0);
+    expect(Math.max(...drops)).toBeLessThan(0.002);
+  });
+
   it('garde à côté de l’échiquier les pièces qui manquent à chess.js, en avant comme en arrière', () => {
     const game = readPgn(specialMoves);
     const pieces = createPieces(game.start);

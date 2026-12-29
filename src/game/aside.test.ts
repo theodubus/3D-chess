@@ -1,6 +1,6 @@
 import type { Piece } from 'chess.js';
 import { describe, expect, it } from 'vitest';
-import { emptyAside, freePlace, placeOf } from './aside';
+import { emptyAside, freePlace, takeBack } from './aside';
 
 const pawn: Piece = { color: 'w', type: 'p' };
 const queen: Piece = { color: 'w', type: 'q' };
@@ -22,9 +22,21 @@ describe('freePlace', () => {
   });
 });
 
-describe('placeOf', () => {
-  it('retrouve la première pièce de ce type, s’il y en a une', () => {
-    expect(placeOf([undefined, pawn, queen, queen], 'q')).toBe(2);
-    expect(placeOf([undefined, pawn], 'q')).toBeUndefined();
+describe('takeBack', () => {
+  const isQueen = ({ type }: Piece) => type === 'q';
+
+  it('rend la première pièce qui convient, et laisse sa place vide', () => {
+    const second = { ...queen };
+    const row = [undefined, pawn, queen, second];
+
+    expect(takeBack(row, isQueen)).toBe(queen);
+    expect(row).toStrictEqual([undefined, pawn, undefined, second]);
+  });
+
+  it('ne change rien quand aucune ne convient', () => {
+    const row = [undefined, pawn];
+
+    expect(takeBack(row, isQueen)).toBeUndefined();
+    expect(row).toStrictEqual([undefined, pawn]);
   });
 });

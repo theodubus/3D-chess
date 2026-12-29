@@ -1,6 +1,6 @@
 import type { Color, Piece, PieceSymbol, Square } from 'chess.js';
 import { type BufferGeometry, Group, Mesh, MeshStandardMaterial, Vector3 } from 'three';
-import { type Aside, type Row, emptyAside, freePlace, placeOf } from '../game/aside';
+import { type Aside, type Row, emptyAside, freePlace, takeBack } from '../game/aside';
 import type { Gesture } from '../game/gestures';
 import type { Position } from '../game/position';
 import { BOARD, BOARD_SIDE, squareCenter } from './board';
@@ -126,9 +126,10 @@ export class PieceSet extends Group {
       case 'place': {
         const { square, piece } = gesture;
         this.expectFree(square);
-        const waiting = this.takeBack(piece);
+        const row = this.rows[piece.color];
+        const waiting = takeBack(row, (mesh) => mesh.piece.type === piece.type);
         const mesh = waiting ?? this.create(piece);
-        if (!waiting) mesh.position.copy(asidePlace(piece.color, freePlace(this.rows[piece.color])));
+        if (!waiting) mesh.position.copy(asidePlace(piece.color, freePlace(row)));
         this.add(mesh);
         this.carryTo(square, mesh, waiting ? 1 : 0);
       }
@@ -170,12 +171,12 @@ export class PieceSet extends Group {
     const laidAside = Object.values(this.rows).flat().filter((mesh) => mesh !== undefined);
     const others = [...this.standing.values(), ...laidAside];
     return ({ x, z }) => {
-      const overBoard = Math.max(Math.abs(x), Math.abs(z)) < BOARD_SIDE / 2 + radius;
-      let top = overBoard ? BOARD.thickness : 0;
+      const fromMiddle = Math.max(Math.abs(x), Math.abs(z));
+      let top = meets(fromMiddle, BOARD_SIDE / 2 + radius) ? BOARD.thickness : 0;
       for (const { piece, position } of others) {
         const other = this.formOf(piece.type);
-        if (Math.hypot(x - position.x, z - position.z) >= radius + other.radius) continue;
-        top = Math.max(top, position.y + other.height);
+        const apart = Math.hypot(x - position.x, z - position.z);
+        if (meets(apart, radius + other.radius)) top = Math.max(top, position.y + other.height);
       }
       return top;
     };
@@ -183,16 +184,6 @@ export class PieceSet extends Group {
 
   private create(piece: Piece): PieceMesh {
     return new PieceMesh(piece, this.formOf(piece.type).geometry, this.materials[piece.color]);
-  }
-
-  /** Reprend sur la table une pièce comme celle-ci, s'il en attend une. */
-  private takeBack({ color, type }: Piece): PieceMesh | undefined {
-    const row = this.rows[color];
-    const place = placeOf(row.map((mesh) => mesh?.piece), type);
-    if (place === undefined) return undefined;
-    const mesh = row[place];
-    row[place] = undefined;
-    return mesh;
   }
 
   private formOf(type: PieceSymbol): Form {
@@ -214,6 +205,11 @@ export class PieceSet extends Group {
   private expectFree(square: Square): void {
     if (this.standing.has(square)) throw new Error(`geste impossible : ${square} est occupée`);
   }
+}
+
+/** Vrai si deux choses se touchent, vues de dessus : trop près pour la place qu'elles prennent. */
+function meets(distance: number, reach: number): boolean {
+  return distance < reach;
 }
 
 /** La hauteur d'une forme posée à y = 0, et son plus grand rayon autour de son axe. */
@@ -248,8 +244,8 @@ export function asidePlace(color: Color, place: number): Vector3 {
 }
 
 /** Les pièces d'une position, chacune sur sa case, dans le repère de l'échiquier. */
-export function createPieces(position: Position): PieceSet {
+export function createPieces(position: Position, aside?: Aside): PieceSet {
   const pieces = new PieceSet();
-  pieces.show(position);
+  pieces.show(position, aside);
   return pieces;
 }
