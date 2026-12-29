@@ -5,7 +5,8 @@
 
 Les commandes, utilisables au doigt comme à la souris, et le PGN collé ou ouvert depuis un
 fichier. Revenir en arrière compte dans le pas à pas. chess.js refuse un fichier de plusieurs
-parties : choisir de le dire, ou de lire la première.
+parties : choisir de le dire, ou de lire la première. Il refuse aussi deux commentaires de suite,
+`{ a } { b }`, qu'un export annoté peut contenir : essayer de vrais exports.
 
 ## Fait quand
 
