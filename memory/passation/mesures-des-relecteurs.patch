@@ -1,0 +1,832 @@
+diff --git a/src/scene/zz-airskin.test.ts b/src/scene/zz-airskin.test.ts
+new file mode 100644
+index 0000000..8d40076
+--- /dev/null
++++ b/src/scene/zz-airskin.test.ts
+@@ -0,0 +1,75 @@
++import { Triangle, Vector3, type BufferGeometry } from 'three';
++import { clone } from 'three/addons/utils/SkeletonUtils.js';
++import { it } from 'vitest';
++import { loadPlayerModel, seeSkin } from '../../test/player-model';
++import { isSkinned } from './skeleton';
++import { EXAMPLES } from '../game/examples';
++import { readPgn } from '../game/pgn';
++import { Playback } from '../game/playback';
++import { STEP_SECONDS } from '../game/steps';
++import { Body } from './body';
++import { TableClock } from './clock';
++import { PieceMesh, createPieces } from './pieces';
++import { profileOf, depthIn } from './profile';
++import { SeatedPlay } from './seated-play';
++import { TABLE } from './table';
++const model = await loadPlayerModel();
++const EVERY = Number(process.env.EVERY ?? 4);
++const LIM = Number(process.env.LIM ?? 0.0035);
++const tris = new Map<string, Triangle[]>();
++function trisOf(type: string, g: BufferGeometry) {
++  let t = tris.get(type); if (t) return t; t = [];
++  const p = g.attributes.position!; const n = g.index?.count ?? p.count;
++  for (let i = 0; i < n; i += 3) { const [a, b, c] = [0, 1, 2].map((k) => new Vector3().fromBufferAttribute(p, g.index?.getX(i + k) ?? i + k)) as [Vector3, Vector3, Vector3]; t.push(new Triangle(a, b, c)); }
++  tris.set(type, t); return t;
++}
++/** enfoncement exact dans la maille de la piece : 0 si dehors (nombre d'enroulement), sinon distance a la surface */
++function exact(type: string, g: BufferGeometry, at: Vector3): number {
++  let w = 0, best = Infinity; const c = new Vector3(), A = new Vector3(), B = new Vector3(), C = new Vector3();
++  for (const t of trisOf(type, g)) {
++    A.copy(t.a).sub(at); B.copy(t.b).sub(at); C.copy(t.c).sub(at);
++    const [a, b, d] = [A.length(), B.length(), C.length()];
++    w += 2 * Math.atan2(A.dot(c.copy(B).cross(C)), a * b * d + A.dot(B) * d + B.dot(C) * a + C.dot(A) * b);
++    t.closestPointToPoint(at, c); best = Math.min(best, c.distanceTo(at));
++  }
++  return Math.abs(w) / (4 * Math.PI) > 0.5 ? best : 0;
++}
++it.each(EXAMPLES)('$name', ({ name, pgn }) => {
++  const game = readPgn(pgn);
++  const pieces = createPieces(game.start);
++  pieces.obstacle = new TableClock();
++  const play = new SeatedPlay(pieces);
++  const bodies = (['w', 'b'] as const).map((color) => { const body = new Body(clone(model), {}); if (color === 'b') body.rotation.y = Math.PI; play.seat(color, body); return body; }) as [Body, Body];
++  const playback = new Playback(play, game);
++  const profs = new Map<string, any>();
++  const per = new Map<string, { d: number; n: number; t: number }>();
++  playback.play();
++  let plies = new Set<string>(); let t0 = 0, prev = '';
++  for (let step = 1; playback.moving; step += 1) {
++    playback.advance(STEP_SECONDS); play.live(STEP_SECONDS);
++    if (step % EVERY > 0) continue;
++    const { ply } = playback; const at = ply ? `${String(ply.number)}${ply.color} ${ply.san}` : ''; plies.add(at); if (at !== prev) { prev = at; t0 = step; }
++    const l = play.leading; const air = pieces.inAir; if (!l || !air.length) continue;
++    play.pose();
++    const body = bodies[l.color === 'w' ? 0 : 1]; const turn = l.color === 'w' ? 1 : -1;
++    const drawn: Vector3[] = []; seeSkin(body, (v, bone) => { if (new RegExp(`^(hand|f_|thumb|palm|forearm).*${l.side === 'right' ? 'R' : 'L'}$`).test(bone)) drawn.push(v.clone()); });
++    for (const m of air) {
++      const type = m.piece.type; let p = profs.get(type); if (!p) { p = profileOf(m.geometry); profs.set(type, p); }
++      const c = Math.cos(m.rotation.y), s = Math.sin(m.rotation.y);
++      let d = 0; const q = new Vector3();
++      drawn.forEach((v) => {
++        const dx = v.x - m.position.x, dy = v.y - TABLE.height - m.position.y, dz = v.z - m.position.z;
++        const x = c * dx - s * dz, z = s * dx + c * dz;
++        const e = depthIn(p, x, dy, z);
++        if (e <= LIM || e <= d) return;
++        d = Math.max(d, Math.min(e, exact(type, m.geometry, q.set(x, dy, z))));
++      });
++      if (d <= LIM) continue;
++      const k = `${m === l.holding ? 'piece tenue' : l.holding ? 'piece prise, pendant qu elle tient l autre' : 'piece visee, en l approchant'} | ${at}`;
++      const o = per.get(k) ?? { d: 0, n: 0, t: 0 }; o.n++; if (d > o.d) { o.d = d; o.t = (step - t0) / 240; } per.set(k, o);
++    }
++  }
++  const sum: Record<string, number> = {};
++  for (const [k, o] of [...per].sort((a, b) => b[1].d - a[1].d)) { const kk = k.split(' | ')[0]!; sum[kk] = (sum[kk] ?? 0) + 1; if (sum[kk]! <= 6) console.log(`${name} | ${k} | ${(o.d * 1000).toFixed(1)} mm | ${o.n} images | t=+${o.t.toFixed(2)} s dans le coup`); }
++  console.log(`${name} | TOTAL demi-coups touches (> ${LIM * 1000} mm) sur ${plies.size} | ${JSON.stringify(sum)}`);
++}, 600_000);
+diff --git a/src/scene/zz-exp.test.ts b/src/scene/zz-exp.test.ts
+new file mode 100644
+index 0000000..d88adef
+--- /dev/null
++++ b/src/scene/zz-exp.test.ts
+@@ -0,0 +1,83 @@
++import { Vector3 } from 'three';
++import { clone } from 'three/addons/utils/SkeletonUtils.js';
++import { describe, it } from 'vitest';
++import { loadPlayerModel } from '../../test/player-model';
++import { EXAMPLES } from '../game/examples';
++import { readPgn } from '../game/pgn';
++import { emptyAside } from '../game/aside';
++import { STEP_SECONDS } from '../game/steps';
++import { Body } from './body';
++import { TableClock } from './clock';
++import { createPieces } from './pieces';
++import { SeatedPlay } from './seated-play';
++import { TABLE } from './table';
++
++const model = await loadPlayerModel();
++const SIDES = ['right', 'left'] as const;
++const EVERY = Number(process.env.EVERY ?? 19);
++class Worst { depth = 0; at = ''; list: [number,string][] = [];
++  see(depth: number, at: string) { if (depth > this.depth) { this.depth = depth; this.at = at; } } }
++
++const THINK = (process.env.THINK ?? '0,2,5,9').split(',').map(Number);
++const GAMES = (process.env.GAMES ?? '0,1,2,3,4').split(',').map(Number);
++const SPEED = Number(process.env.SPEED ?? 1);
++describe('exp', () => {
++  for (const g of GAMES) for (const thinking of THINK) it(`${g} ${thinking}`, () => {
++    const game = readPgn(EXAMPLES[g]!.pgn);
++    const pieces = createPieces(game.start);
++    pieces.obstacle = new TableClock();
++    const play = new SeatedPlay(pieces);
++    play.speed = SPEED;
++    const [white, black] = (['w', 'b'] as const).map((color) => {
++      const body = new Body(clone(model), {});
++      if (color === 'b') body.rotation.y = Math.PI;
++      play.seat(color, body);
++      return body;
++    });
++    play.show(game.start, emptyAside());
++    const [things, themselves, other] = [new Worst(), new Worst(), new Worst()];
++    let steps = 0; let at = ''; let chinAtStart = 0; let sideAtStart = 0; let chin = 0;
++    const over: Record<string, number> = {};
++    const measure = () => {
++      steps += 1;
++      if (steps % EVERY) return;
++      play.pose();
++      const solid = pieces.solids(play.leading ? pieces.inAir : []);
++      const seen = new Vector3();
++      for (const [name, body, rival, turn] of [['W', white!, black!, 1], ['B', black!, white!, -1]] as const) {
++        for (const side of SIDES) {
++          const tag = `${at} t=${(steps*STEP_SECONDS).toFixed(2)} ${name}${side} lead=${play.leading?.color ?? '-'}${play.leading?.side ?? ''} chinW=${play.postureOf('w')!.left.chin.toFixed(2)} chinB=${play.postureOf('b')!.left.chin.toFixed(2)}`;
++          let [a, b, c] = [0, 0, 0];
++          body.feel(side, (point) => {
++            seen.set(turn * point.x, point.y - TABLE.height, turn * point.z);
++            a = Math.max(a, solid(seen));
++            b = Math.max(b, body.depthAt(side === 'right' ? 'left' : 'right', point));
++            seen.set(-point.x, point.y, -point.z);
++            for (const arm of SIDES) c = Math.max(c, rival.depthAt(arm, seen));
++          });
++          things.see(a, tag); themselves.see(b, tag); other.see(c, tag);
++          if (a > 0.003) over['T ' + at] = Math.max(over['T ' + at] ?? 0, a);
++          if (b > 0.004) over['S ' + at] = Math.max(over['S ' + at] ?? 0, b);
++          if (c > 0) over['O ' + at] = Math.max(over['O ' + at] ?? 0, c);
++        }
++      }
++    };
++    const tick = () => { play.live(STEP_SECONDS); measure(); };
++    let n = 0;
++    for (const ply of game.plies) {
++      const rest = Math.round((0.4 + thinking * (0.5 + (n % 5) / 4)) / STEP_SECONDS);
++      for (let k = 0; k < rest; k += 1) tick();
++      n += 1;
++      at = `${ply.number}${ply.color} ${ply.san}`;
++      const l = play.postureOf(ply.color)!.left;
++      if (l.chin > 0) chinAtStart += 1;
++      if (l.grip.x < -0.3) sideAtStart += 1;
++      ply.gestures.forEach((gesture, index) => {
++        play.begin(gesture, ply.gestures[index + 1]);
++        for (let done = false, acc = 0; !done;) { acc += SPEED; while (acc >= 1 && !done) { acc -= 1; done = play.step(); } tick(); }
++      });
++    }
++    const f = (w: Worst) => `${(w.depth * 1000).toFixed(2)}mm @ ${w.at}`;
++    console.log(`game ${g} think ${thinking} plies ${game.plies.length} chinAtStart ${chinAtStart} sideAtStart ${sideAtStart}\n things ${f(things)}\n selves ${f(themselves)}\n other ${f(other)}\n over ${JSON.stringify(Object.fromEntries(Object.entries(over).map(([k,v])=>[k,+(v*1000).toFixed(1)])))}`);
++  }, 600_000);
++});
+diff --git a/src/scene/zz-exp10.test.ts b/src/scene/zz-exp10.test.ts
+new file mode 100644
+index 0000000..1747c90
+--- /dev/null
++++ b/src/scene/zz-exp10.test.ts
+@@ -0,0 +1,41 @@
++import { Chess, type Color, type Square } from 'chess.js';
++import { Vector3 } from 'three';
++import { clone } from 'three/addons/utils/SkeletonUtils.js';
++import { describe, it } from 'vitest';
++import { loadPlayerModel } from '../../test/player-model';
++import { gesturesOf } from '../game/gestures';
++import { positionOf } from '../game/position';
++import { STEP_SECONDS } from '../game/steps';
++import { Body } from './body';
++import { createPieces } from './pieces';
++import { SeatedPlay } from './seated-play';
++const model = await loadPlayerModel();
++describe('exp10', () => {
++  it('menton d’en face', () => {
++    for (const place of ['chin', 'edge', 'side'] as const) {
++      const rows: string[] = [];
++      for (const rank of [8, 7, 6]) {
++        const row: string[] = [];
++        for (const file of 'abcdefgh') {
++          const to = `${file}${rank}` as Square;
++          const from = `${file}${rank - 3}` as Square;
++          const chess = new Chess(); chess.clear(); chess.put({ type: 'k', color: 'w' }, file < 'e' ? 'h1' : 'a1'); chess.put({ type: 'k', color: 'b' }, file < 'e' ? 'h5' : 'a5');
++          chess.put({ type: 'q', color: 'w' }, from); chess.put({ type: 'n', color: 'b' }, to);
++          let move; try { move = chess.move({ from, to }); } catch (e) { row.push(String(e)); continue; }
++          chess.undo();
++          const pieces = createPieces(positionOf(chess)); const gestures = gesturesOf(move);
++          const play = new SeatedPlay(pieces);
++          const [white, black] = (['w', 'b'] as Color[]).map((color) => { const body = new Body(clone(model), {}); if (color === 'b') body.rotation.y = Math.PI; play.seat(color, body); return body; });
++          const seat = (play as any).seats.b; seat.habits.pass = () => undefined; seat.habits.place = place;
++          for (let s = 0; s < 3 / STEP_SECONDS; s += 1) play.live(STEP_SECONDS);
++          let worst = 0, n = 0; const seen = new Vector3();
++          gestures.forEach((g, i) => { play.begin(g, gestures[i + 1]); for (let d = false; !d;) { d = play.step(); play.live(STEP_SECONDS); if (++n % 10) continue; play.pose();
++            for (const side of ['right', 'left'] as const) { white!.feel(side, (p) => { seen.set(-p.x, p.y, -p.z); for (const arm of ['right', 'left'] as const) worst = Math.max(worst, black!.depthAt(arm, seen)); }); black!.feel(side, (p) => { seen.set(-p.x, p.y, -p.z); for (const arm of ['right', 'left'] as const) worst = Math.max(worst, white!.depthAt(arm, seen)); }); } } });
++          row.push(`${to} ${(worst * 1000).toFixed(1)}`);
++        }
++        rows.push(row.join('  '));
++      }
++      console.log(`main gauche des noirs : ${place} ; dame blanche qui prend en… (mm dans un bras d'en face)\n` + rows.join('\n'));
++    }
++  }, 900_000);
++});
+diff --git a/src/scene/zz-exp11.test.ts b/src/scene/zz-exp11.test.ts
+new file mode 100644
+index 0000000..5cba132
+--- /dev/null
++++ b/src/scene/zz-exp11.test.ts
+@@ -0,0 +1,92 @@
++import { Vector3 } from 'three';
++import { clone } from 'three/addons/utils/SkeletonUtils.js';
++import { describe, it } from 'vitest';
++import { loadPlayerModel } from '../../test/player-model';
++import { EXAMPLES } from '../game/examples';
++import { readPgn } from '../game/pgn';
++import { Chess } from 'chess.js';
++import { emptyAside } from '../game/aside';
++import { STEP_SECONDS } from '../game/steps';
++import { Body } from './body';
++import { TableClock } from './clock';
++import { createPieces } from './pieces';
++import { SeatedPlay } from './seated-play';
++import { TABLE } from './table';
++
++const model = await loadPlayerModel();
++const SIDES = ['right', 'left'] as const;
++const EVERY = Number(process.env.EVERY ?? 19);
++class Worst { depth = 0; at = ''; list: [number,string][] = [];
++  see(depth: number, at: string) { if (depth > this.depth) { this.depth = depth; this.at = at; } } }
++
++const THINK = (process.env.THINK ?? '0,2,5,9').split(',').map(Number);
++const GAMES = (process.env.GAMES ?? '0,1,2,3,4').split(',').map(Number);
++const SPEED = Number(process.env.SPEED ?? 1);
++function random(seed: number, plies: number): string {
++  let x = seed * 7919 + 13; const r = () => { x = (x * 1103515245 + 12345) % 2147483648; return x / 2147483648; };
++  const chess = new Chess();
++  for (let i = 0; i < plies && !chess.isGameOver(); i += 1) { const m = chess.moves(); chess.move(m[Math.floor(r() * m.length)]!); }
++  return chess.pgn();
++}
++describe('exp', () => {
++  for (const g of GAMES) for (const thinking of THINK) it(`${g} ${thinking}`, () => {
++    const game = readPgn(g < 100 ? EXAMPLES[g]!.pgn : random(g, 70));
++    const pieces = createPieces(game.start);
++    pieces.obstacle = new TableClock();
++    const play = new SeatedPlay(pieces);
++    play.speed = SPEED;
++    const [white, black] = (['w', 'b'] as const).map((color) => {
++      const body = new Body(clone(model), {});
++      if (color === 'b') body.rotation.y = Math.PI;
++      play.seat(color, body);
++      return body;
++    });
++    play.show(game.start, emptyAside());
++    const [things, themselves, other] = [new Worst(), new Worst(), new Worst()];
++    let steps = 0; let at = ''; let chinAtStart = 0; let sideAtStart = 0; let chin = 0;
++    const over: Record<string, number> = {};
++    const spot = new Vector3(); const told = new Set<string>();
++    const measure = () => {
++      steps += 1;
++      if (steps % EVERY) return;
++      play.pose();
++      const solid = pieces.solids(play.leading ? pieces.inAir : []);
++      const seen = new Vector3();
++      for (const [name, body, rival, turn] of [['W', white!, black!, 1], ['B', black!, white!, -1]] as const) {
++        for (const side of SIDES) {
++          const tag = `${at} t=${(steps*STEP_SECONDS).toFixed(2)} ${name}${side} lead=${play.leading?.color ?? '-'}${play.leading?.side ?? ''} chinW=${play.postureOf('w')!.left.chin.toFixed(2)} chinB=${play.postureOf('b')!.left.chin.toFixed(2)}`;
++          let [a, b, c] = [0, 0, 0];
++          body.feel(side, (point) => {
++            seen.set(turn * point.x, point.y - TABLE.height, turn * point.z);
++            { const d = solid(seen); if (d > a) { a = d; spot.copy(seen); } }
++            b = Math.max(b, body.depthAt(side === 'right' ? 'left' : 'right', point));
++            seen.set(-point.x, point.y, -point.z);
++            for (const arm of SIDES) c = Math.max(c, rival.depthAt(arm, seen));
++          });
++          things.see(a, tag); themselves.see(b, tag); other.see(c, tag);
++          if (a > 0.003 && !told.has(at + side)) { told.add(at + side); const near = [...pieces.children].map((m: any) => [m.name, Math.hypot(m.position.x - spot.x, m.position.z - spot.z), m.position.y] as const).sort((p, q) => p[1] - q[1])[0]!; const tr = (play as any).seats[name === 'W' ? 'w' : 'b'].trips[side]; const r = (v: any) => v && v.grip.toArray().map((x: number) => +x.toFixed(3)).join(','); console.log(`   >> ${g}/${thinking} ${tag} ${(a*1000).toFixed(1)}mm point ${spot.toArray().map((x) => x.toFixed(3))} près de ${near[0]} (à ${(near[1]*1000).toFixed(0)} mm de son axe) ; trajet ${tr ? `${r(tr.from)} -> ${r(tr.to)} haut ${tr.high.toFixed(3)} pas ${tr.step}/${tr.steps}` : 'aucun'}`); }
++          if (a > 0.003) over['T ' + at] = Math.max(over['T ' + at] ?? 0, a);
++          if (b > 0.004) over['S ' + at] = Math.max(over['S ' + at] ?? 0, b);
++          if (c > 0) over['O ' + at] = Math.max(over['O ' + at] ?? 0, c);
++        }
++      }
++    };
++    const tick = () => { play.live(STEP_SECONDS); measure(); };
++    let n = 0;
++    for (const ply of game.plies) {
++      const rest = Math.round((0.4 + thinking * (0.5 + (n % 5) / 4)) / STEP_SECONDS);
++      for (let k = 0; k < rest; k += 1) tick();
++      n += 1;
++      at = `${ply.number}${ply.color} ${ply.san}`;
++      const l = play.postureOf(ply.color)!.left;
++      if (l.chin > 0) chinAtStart += 1;
++      if (l.grip.x < -0.3) sideAtStart += 1;
++      ply.gestures.forEach((gesture, index) => {
++        play.begin(gesture, ply.gestures[index + 1]);
++        for (let done = false, acc = 0; !done;) { acc += SPEED; while (acc >= 1 && !done) { acc -= 1; done = play.step(); } tick(); }
++      });
++    }
++    const f = (w: Worst) => `${(w.depth * 1000).toFixed(2)}mm @ ${w.at}`;
++    console.log(`game ${g} think ${thinking} plies ${game.plies.length} chinAtStart ${chinAtStart} sideAtStart ${sideAtStart}\n things ${f(things)}\n selves ${f(themselves)}\n other ${f(other)}\n over ${JSON.stringify(Object.fromEntries(Object.entries(over).map(([k,v])=>[k,+(v*1000).toFixed(1)])))}`);
++  }, 600_000);
++});
+diff --git a/src/scene/zz-exp12.test.ts b/src/scene/zz-exp12.test.ts
+new file mode 100644
+index 0000000..feeaa0c
+--- /dev/null
++++ b/src/scene/zz-exp12.test.ts
+@@ -0,0 +1,47 @@
++import { Chess, type Color, type Square } from 'chess.js';
++import { Vector3 } from 'three';
++import { clone } from 'three/addons/utils/SkeletonUtils.js';
++import { describe, it } from 'vitest';
++import { loadPlayerModel } from '../../test/player-model';
++import { gesturesOf } from '../game/gestures';
++import { positionOf } from '../game/position';
++import { STEP_SECONDS } from '../game/steps';
++import { Body } from './body';
++import { createPieces } from './pieces';
++import { SeatedPlay } from './seated-play';
++const model = await loadPlayerModel();
++
++import { TABLE } from './table';
++import { TableClock } from './clock';
++const PL = (process.env.PLACES_ ?? 'side,edge').split(',');
++describe('exp12', () => {
++  it('retour', () => {
++    for (const place of PL) {
++      const rows: string[] = []; let over = 0, total = 0;
++      for (const rank of [8, 7, 6, 5, 4]) {
++        const row: string[] = [];
++        for (const file of 'abcdefgh') {
++          const to = `${file}${rank}` as Square;
++          const from = `${file}${rank - 3}` as Square;
++          const chess = new Chess(); chess.clear(); chess.put({ type: 'k', color: 'w' }, file < 'e' ? 'h1' : 'a1'); chess.put({ type: 'k', color: 'b' }, file < 'e' ? 'h5' : 'a5');
++          chess.put({ type: 'q', color: 'w' }, from);
++          let move; try { move = chess.move({ from, to }); } catch (e) { row.push('—'); continue; }
++          chess.undo();
++          const pieces = createPieces(positionOf(chess)); pieces.obstacle = new TableClock(); const gestures = gesturesOf(move);
++          const play = new SeatedPlay(pieces);
++          const [white] = (['w', 'b'] as Color[]).map((color) => { const body = new Body(clone(model), {}); if (color === 'b') body.rotation.y = Math.PI; play.seat(color, body); return body; });
++          const seat = (play as any).seats.w; if (seat.habits) { seat.habits.pass = () => undefined; seat.habits.place = place; }
++          for (let s = 0; s < 3 / STEP_SECONDS; s += 1) play.live(STEP_SECONDS);
++          let worst = 0, n = 0, when = ''; const seen = new Vector3();
++          const look = (label: string) => { if (++n % 6) return; play.pose(); const solid = pieces.solids(play.leading ? pieces.inAir : []); white!.feel('left', (p) => { seen.set(p.x, p.y - TABLE.height, p.z); const d = solid(seen); if (d > worst) { worst = d; when = label; } }); };
++          gestures.forEach((g, i) => { play.begin(g, gestures[i + 1]); for (let d = false; !d;) { d = play.step(); play.live(STEP_SECONDS); look(play.leading?.holding ? 'm' : 'a'); } });
++          for (let s = 0; s < 1.5 / STEP_SECONDS; s += 1) { play.live(STEP_SECONDS); look('r'); }
++          total += 1; if (worst > 0.003) over += 1;
++          row.push(`${to} ${(worst * 1000).toFixed(1)}${worst > 0.003 ? when : ''}`);
++        }
++        rows.push(row.join('  '));
++      }
++      console.log(`main gauche des blancs : ${place} ; dame blanche qui va en… (mm dans la table, l'échiquier, la pendule ou une pièce ; a : aller, m : mène, r : retour) ; ${over} sur ${total} à plus de 3 mm\n` + rows.join('\n'));
++    }
++  }, 900_000);
++});
+diff --git a/src/scene/zz-exp3.test.ts b/src/scene/zz-exp3.test.ts
+new file mode 100644
+index 0000000..d669c62
+--- /dev/null
++++ b/src/scene/zz-exp3.test.ts
+@@ -0,0 +1,85 @@
++import { Vector3 } from 'three';
++import { clone } from 'three/addons/utils/SkeletonUtils.js';
++import { describe, it } from 'vitest';
++import { loadPlayerModel, seeSkin } from '../../test/player-model';
++import { EXAMPLES } from '../game/examples';
++import { readPgn } from '../game/pgn';
++import { Playback } from '../game/playback';
++import { Body } from './body';
++import { TableClock } from './clock';
++import { createPieces } from './pieces';
++import { SeatedPlay } from './seated-play';
++
++const model = await loadPlayerModel();
++function table(pgn: string, speed = 1) {
++  const game = readPgn(pgn);
++  const pieces = createPieces(game.start);
++  pieces.obstacle = new TableClock();
++  const play = new SeatedPlay(pieces);
++  const bodies = (['w', 'b'] as const).map((color) => {
++    const body = new Body(clone(model), {});
++    if (color === 'b') body.rotation.y = Math.PI;
++    play.seat(color, body);
++    return body;
++  });
++  const playback = new Playback(play, game);
++  play.speed = speed; playback.speed = speed;
++  return { game, pieces, play, bodies, playback };
++}
++type T = ReturnType<typeof table>;
++/** La peau des deux corps, telle qu'elle se dessinerait. */
++function skin({ play, bodies }: T): Vector3[] {
++  play.pose();
++  const out: Vector3[] = [];
++  for (const b of bodies) seeSkin(b, (at) => out.push(at.clone()));
++  return out;
++}
++const far = (a: Vector3[], b: Vector3[]) => a.reduce((m, p, i) => Math.max(m, p.distanceTo(b[i]!)), 0);
++const frame = (t: T, dt: number) => { t.playback.advance(dt); t.play.live(dt); };
++const mm = (x: number) => (x * 1000).toFixed(1) + ' mm';
++
++describe('exp3', () => {
++  it('cadence', () => {
++    for (const g of [0, 1, 2, 3, 4]) for (const speed of [1]) {
++      const rates = [240, 120, 60, 30].map((fps) => ({ fps, t: table(EXAMPLES[g]!.pgn, speed) }));
++      for (const { t } of rates) t.playback.play();
++      const worst: Record<string, [number, number, string]> = {};
++      const count: Record<string, number> = {};
++      let samples = 0;
++      for (let s = 1; s < 1200; s += 1) {
++        // toutes les demi-secondes (15 images à 30 Hz)
++        for (const { fps, t } of rates) for (let k = 0; k < fps / 2; k += 1) frame(t, 1 / fps + 1e-12);
++        if (!rates[0]!.t.playback.moving) break;
++        samples += 1;
++        const ref = skin(rates[0]!.t);
++        for (const { fps, t } of rates.slice(1)) {
++          const d = far(ref, skin(t));
++          if (d > 0.05) count[fps] = (count[fps] ?? 0) + 1;
++          if (d > (worst[fps]?.[0] ?? 0)) worst[fps] = [d, s / 2, `${t.playback.ply?.san ?? ''}`];
++        }
++      }
++      console.log(`partie ${g} vitesse ${speed}, ${samples} instants :`, Object.entries(worst).map(([f, [d, s, san]]) => `${f} Hz contre 240 Hz : pire ${mm(d)} à ${s} s (${san}), ${count[f] ?? 0} instants à plus de 5 cm`).join(' | '));
++    }
++  }, 600_000);
++
++  it('remontrer', () => {
++    const t = table(EXAMPLES[2]!.pgn);
++    const story = () => { t.playback.goTo(0); const out: Vector3[][] = []; for (let s = 0; s < 10; s += 1) { for (let k = 0; k < 60; k += 1) frame(t, 1 / 60 + 1e-12); out.push(skin(t)); } return out; };
++    const one = story(); const two = story();
++    console.log('remontrer la même position, écart de la peau à chaque seconde :', one.map((a, i) => mm(far(a, two[i]!))).join(' '));
++  }, 600_000);
++
++  it('suivant', () => {
++    const t = table(EXAMPLES[2]!.pgn);
++    const jumps: string[] = [];
++    for (let n = 0; n < 12; n += 1) {
++      const before = skin(t);
++      t.playback.next();
++      const after = skin(t);
++      jumps.push(mm(far(before, after)));
++      while (t.playback.moving) frame(t, 1 / 60 + 1e-12);
++      for (let k = 0; k < 300; k += 1) frame(t, 1 / 60 + 1e-12);
++    }
++    console.log('« Suivant » toutes les cinq secondes après un coup, saut de la peau en une image :', jumps.join(' '));
++  }, 600_000);
++});
+diff --git a/src/scene/zz-exp5.test.ts b/src/scene/zz-exp5.test.ts
+new file mode 100644
+index 0000000..abbb951
+--- /dev/null
++++ b/src/scene/zz-exp5.test.ts
+@@ -0,0 +1,79 @@
++import { SkinnedMesh, Triangle, Vector3 } from 'three';
++import { clone } from 'three/addons/utils/SkeletonUtils.js';
++import { describe, it } from 'vitest';
++import { loadPlayerModel } from '../../test/player-model';
++import { EXAMPLES } from '../game/examples';
++import { readPgn } from '../game/pgn';
++import { emptyAside } from '../game/aside';
++import { STEP_SECONDS } from '../game/steps';
++import { Body } from './body';
++import { TableClock } from './clock';
++import { createPieces } from './pieces';
++import { SeatedPlay } from './seated-play';
++
++const model = await loadPlayerModel();
++interface V { mesh: SkinnedMesh; i: number; bone: string }
++function parts(body: Body, want: RegExp) {
++  const points: V[] = [], tris: V[][] = [];
++  body.traverse((p) => {
++    if (!(p as SkinnedMesh).isSkinnedMesh) return;
++    const mesh = p as SkinnedMesh; const { skinIndex, skinWeight, position } = mesh.geometry.attributes as any; const idx = mesh.geometry.index!;
++    const all: V[] = [];
++    for (let i = 0; i < position.count; i += 1) { let b = 0; for (let s = 1; s < 4; s += 1) if (skinWeight.getComponent(i, s) > skinWeight.getComponent(i, b)) b = s; all.push({ mesh, i, bone: mesh.skeleton.bones[skinIndex.getComponent(i, b)]!.name.replace('DEF-', '') }); }
++    points.push(...all.filter((v) => want.test(v.bone)));
++    for (let k = 0; k < idx.count; k += 3) { const t = [0, 1, 2].map((d) => all[idx.getX(k + d)]!); if (t.every((v) => want.test(v.bone))) tris.push(t); }
++  });
++  return { points, tris };
++}
++const at = ({ mesh, i }: V) => mesh.getVertexPosition(i, new Vector3()).applyMatrix4(mesh.matrixWorld);
++const T = new Triangle(), C = new Vector3();
++const a = new Vector3(), b = new Vector3(), c = new Vector3();
++function depth(tris: Vector3[][], p: Vector3): number {
++  let w = 0, best = Infinity;
++  for (const t of tris) {
++    a.copy(t[0]!).sub(p); b.copy(t[1]!).sub(p); c.copy(t[2]!).sub(p);
++    const [la, lb, lc] = [a.length(), b.length(), c.length()];
++    const det = a.dot(new Vector3().crossVectors(b, c));
++    w += 2 * Math.atan2(det, la * lb * lc + a.dot(b) * lc + b.dot(c) * la + c.dot(a) * lb);
++  }
++  if (Math.abs(w) / (4 * Math.PI) < 0.5) return 0;
++  for (const t of tris) { T.set(t[0]!, t[1]!, t[2]!); T.closestPointToPoint(p, C); best = Math.min(best, C.distanceTo(p)); }
++  return best;
++}
++describe('exp5', () => {
++  it('soi', () => {
++    for (const g of [2, 4]) {
++      const game = readPgn(EXAMPLES[g]!.pgn);
++      const pieces = createPieces(game.start); pieces.obstacle = new TableClock();
++      const play = new SeatedPlay(pieces);
++      const bodies = (['w', 'b'] as const).map((color) => { const body = new Body(clone(model), {}); if (color === 'b') body.rotation.y = Math.PI; play.seat(color, body); return body; });
++      const trunk = bodies.map((b) => parts(b, /^(head|neck|spine|hips|shoulder)/).tris);
++      const left = bodies.map((b) => parts(b, /^(forearm|hand|f_|thumb).*L/).points.filter((_, k) => k % 2 === 0));
++      play.show(game.start, emptyAside());
++      let steps = 0, label = '';
++      const seen: Record<string, { n: number; over5: number; over10: number; worst: number; where: string }> = {};
++      const measure = () => {
++        steps += 1; if (steps % 60) return;
++        (['w', 'b'] as const).forEach((color, k) => {
++          const { chin } = play.postureOf(color)!.left;
++          const kind = chin === 1 ? 'main au menton' : chin > 0 ? 'en route' : 'ailleurs';
++          play.pose(); bodies[k]!.updateMatrixWorld(true);
++          const tris = trunk[k]!.map((t) => t.map(at));
++          let deep = 0, who = '';
++          for (const h of left[k]!) { const d = depth(tris, at(h)); if (d > deep) { deep = d; who = h.bone; } }
++          const o = (seen[kind] ??= { n: 0, over5: 0, over10: 0, worst: 0, where: '' });
++          o.n += 1; if (deep > 0.005) o.over5 += 1; if (deep > 0.01) o.over10 += 1;
++          if (deep > o.worst) { o.worst = deep; o.where = `${label} t=${(steps * STEP_SECONDS).toFixed(2)} ${color} ${who}`; }
++        });
++      };
++      const tick = () => { play.live(STEP_SECONDS); measure(); };
++      let n = 0;
++      for (const ply of game.plies.slice(0, 8)) {
++        for (let k = 0; k < Math.round((0.4 + 3 * (0.5 + (n % 5) / 4)) / STEP_SECONDS); k += 1) tick();
++        n += 1; label = `${ply.number}${ply.color} ${ply.san}`;
++        ply.gestures.forEach((gesture, i) => { play.begin(gesture, ply.gestures[i + 1]); for (let d = false; !d;) { d = play.step(); tick(); } });
++      }
++      console.log(`partie ${g}`, Object.entries(seen).map(([k, o]) => `${k} : ${o.n} images, ${o.over5} à plus de 5 mm, ${o.over10} à plus de 10 mm, pire ${(o.worst * 1000).toFixed(1)} mm (${o.where})`).join('\n   '));
++    }
++  }, 600_000);
++});
+diff --git a/src/scene/zz-exp6.test.ts b/src/scene/zz-exp6.test.ts
+new file mode 100644
+index 0000000..917c509
+--- /dev/null
++++ b/src/scene/zz-exp6.test.ts
+@@ -0,0 +1,70 @@
++import { SkinnedMesh, Triangle, Vector3 } from 'three';
++import { clone } from 'three/addons/utils/SkeletonUtils.js';
++import { describe, it } from 'vitest';
++import { loadPlayerModel } from '../../test/player-model';
++import { EXAMPLES } from '../game/examples';
++import { readPgn } from '../game/pgn';
++import { emptyAside } from '../game/aside';
++import { STEP_SECONDS } from '../game/steps';
++import { Body } from './body';
++import { TableClock } from './clock';
++import { createPieces } from './pieces';
++import { SeatedPlay } from './seated-play';
++
++const model = await loadPlayerModel();
++interface V { mesh: SkinnedMesh; i: number; bone: string }
++function parts(body: Body, want: RegExp) {
++  const points: V[] = [], tris: V[][] = [];
++  body.traverse((p) => {
++    if (!(p as SkinnedMesh).isSkinnedMesh) return;
++    const mesh = p as SkinnedMesh; const { skinIndex, skinWeight, position } = mesh.geometry.attributes as any; const idx = mesh.geometry.index!;
++    const all: V[] = [];
++    for (let i = 0; i < position.count; i += 1) { let b = 0; for (let s = 1; s < 4; s += 1) if (skinWeight.getComponent(i, s) > skinWeight.getComponent(i, b)) b = s; all.push({ mesh, i, bone: mesh.skeleton.bones[skinIndex.getComponent(i, b)]!.name.replace('DEF-', '') }); }
++    points.push(...all.filter((v) => want.test(v.bone)));
++    for (let k = 0; k < idx.count; k += 3) { const t = [0, 1, 2].map((d) => all[idx.getX(k + d)]!); if (t.every((v) => want.test(v.bone))) tris.push(t); }
++  });
++  return { points, tris };
++}
++const at = ({ mesh, i }: V) => mesh.getVertexPosition(i, new Vector3()).applyMatrix4(mesh.matrixWorld);
++const T = new Triangle(), C = new Vector3();
++const a = new Vector3(), b = new Vector3(), c = new Vector3();
++function depth(tris: Vector3[][], p: Vector3): number {
++  let w = 0, best = Infinity;
++  for (const t of tris) {
++    a.copy(t[0]!).sub(p); b.copy(t[1]!).sub(p); c.copy(t[2]!).sub(p);
++    const [la, lb, lc] = [a.length(), b.length(), c.length()];
++    const det = a.dot(new Vector3().crossVectors(b, c));
++    w += 2 * Math.atan2(det, la * lb * lc + a.dot(b) * lc + b.dot(c) * la + c.dot(a) * lb);
++  }
++  if (Math.abs(w) / (4 * Math.PI) < 0.5) return 0;
++  for (const t of tris) { T.set(t[0]!, t[1]!, t[2]!); T.closestPointToPoint(p, C); best = Math.min(best, C.distanceTo(p)); }
++  return best;
++}
++
++import { Playback } from '../game/playback';
++import { seatPlayers } from './players';
++describe('exp6', () => {
++  it('planche', () => {
++    const game = readPgn(EXAMPLES[2]!.pgn);
++    const pieces = createPieces(game.start);
++    const play = new SeatedPlay(pieces);
++    const group = seatPlayers(model, play);
++    const bodies: Body[] = []; group.traverse((p) => { if (p instanceof Body) bodies.push(p); });
++    const white = bodies.find((b) => Math.abs(b.rotation.y) < 0.1 && b.getWorldPosition(new Vector3()) && true)!;
++    const playback = new Playback(play, game);
++    const step = () => { playback.advance(STEP_SECONDS); play.live(STEP_SECONDS); };
++    const begin = () => { playback.goTo(5); playback.next(); };
++    begin(); let steps = 0; for (; playback.moving; steps += 1) step();
++    begin();
++    const trunk = parts(white, /^(head|neck|spine|hips|shoulder)/).tris, left = parts(white, /^(forearm|hand|f_|thumb).*L/).points;
++    const out: string[] = [];
++    for (let k = 0; k < steps + 9 / STEP_SECONDS; k += 1) {
++      step(); if (k % 48 || play.postureOf('w')!.left.chin === 0) continue;
++      play.pose(); group.updateMatrixWorld(true);
++      const tris = trunk.map((t) => t.map(at)); let deep = 0, who = '', n = 0;
++      for (const h of left) { const d = depth(tris, at(h)); if (d > 0) n += 1; if (d > deep) { deep = d; who = h.bone; } }
++      out.push(`${((k - steps) * STEP_SECONDS).toFixed(2)} s après le coup, chin ${play.postureOf('w')!.left.chin.toFixed(2)} : ${(deep * 1000).toFixed(1)} mm (${who}), ${n} points sur ${left.length} dans le buste`);
++    }
++    console.log(steps, out.join('\n'));
++  }, 600_000);
++});
+diff --git a/src/scene/zz-exp9.test.ts b/src/scene/zz-exp9.test.ts
+new file mode 100644
+index 0000000..2829b82
+--- /dev/null
++++ b/src/scene/zz-exp9.test.ts
+@@ -0,0 +1,90 @@
++import { Vector3 } from 'three';
++import { clone } from 'three/addons/utils/SkeletonUtils.js';
++import { describe, it } from 'vitest';
++import { loadPlayerModel } from '../../test/player-model';
++import { EXAMPLES } from '../game/examples';
++import { readPgn } from '../game/pgn';
++import { Chess } from 'chess.js';
++import { emptyAside } from '../game/aside';
++import { STEP_SECONDS } from '../game/steps';
++import { Body } from './body';
++import { TableClock } from './clock';
++import { createPieces } from './pieces';
++import { SeatedPlay } from './seated-play';
++import { TABLE } from './table';
++
++const model = await loadPlayerModel();
++const SIDES = ['right', 'left'] as const;
++const EVERY = Number(process.env.EVERY ?? 19);
++class Worst { depth = 0; at = ''; list: [number,string][] = [];
++  see(depth: number, at: string) { if (depth > this.depth) { this.depth = depth; this.at = at; } } }
++
++const THINK = (process.env.THINK ?? '0,2,5,9').split(',').map(Number);
++const GAMES = (process.env.GAMES ?? '0,1,2,3,4').split(',').map(Number);
++const SPEED = Number(process.env.SPEED ?? 1);
++function random(seed: number, plies: number): string {
++  let x = seed * 7919 + 13; const r = () => { x = (x * 1103515245 + 12345) % 2147483648; return x / 2147483648; };
++  const chess = new Chess();
++  for (let i = 0; i < plies && !chess.isGameOver(); i += 1) { const m = chess.moves(); chess.move(m[Math.floor(r() * m.length)]!); }
++  return chess.pgn();
++}
++describe('exp', () => {
++  for (const g of GAMES) for (const thinking of THINK) it(`${g} ${thinking}`, () => {
++    const game = readPgn(g < 100 ? EXAMPLES[g]!.pgn : random(g, 70));
++    const pieces = createPieces(game.start);
++    pieces.obstacle = new TableClock();
++    const play = new SeatedPlay(pieces);
++    play.speed = SPEED;
++    const [white, black] = (['w', 'b'] as const).map((color) => {
++      const body = new Body(clone(model), {});
++      if (color === 'b') body.rotation.y = Math.PI;
++      play.seat(color, body);
++      return body;
++    });
++    play.show(game.start, emptyAside());
++    const [things, themselves, other] = [new Worst(), new Worst(), new Worst()];
++    let steps = 0; let at = ''; let chinAtStart = 0; let sideAtStart = 0; let chin = 0;
++    const over: Record<string, number> = {};
++    const measure = () => {
++      steps += 1;
++      if (steps % EVERY) return;
++      play.pose();
++      const solid = pieces.solids(play.leading ? pieces.inAir : []);
++      const seen = new Vector3();
++      for (const [name, body, rival, turn] of [['W', white!, black!, 1], ['B', black!, white!, -1]] as const) {
++        for (const side of SIDES) {
++          const tag = `${at} t=${(steps*STEP_SECONDS).toFixed(2)} ${name}${side} lead=${play.leading?.color ?? '-'}${play.leading?.side ?? ''} chinW=${play.postureOf('w')!.left.chin.toFixed(2)} chinB=${play.postureOf('b')!.left.chin.toFixed(2)}`;
++          let [a, b, c] = [0, 0, 0];
++          body.feel(side, (point) => {
++            seen.set(turn * point.x, point.y - TABLE.height, turn * point.z);
++            a = Math.max(a, solid(seen));
++            b = Math.max(b, body.depthAt(side === 'right' ? 'left' : 'right', point));
++            seen.set(-point.x, point.y, -point.z);
++            for (const arm of SIDES) c = Math.max(c, rival.depthAt(arm, seen));
++          });
++          things.see(a, tag); themselves.see(b, tag); other.see(c, tag);
++          if (a > 0.003) over['T ' + at] = Math.max(over['T ' + at] ?? 0, a);
++          if (b > 0.004) over['S ' + at] = Math.max(over['S ' + at] ?? 0, b);
++          if (c > 0) over['O ' + at] = Math.max(over['O ' + at] ?? 0, c);
++        }
++      }
++    };
++    const tick = () => { play.live(STEP_SECONDS); measure(); };
++    let n = 0;
++    for (const ply of game.plies) {
++      const rest = Math.round((0.4 + thinking * (0.5 + (n % 5) / 4)) / STEP_SECONDS);
++      for (let k = 0; k < rest; k += 1) tick();
++      n += 1;
++      at = `${ply.number}${ply.color} ${ply.san}`;
++      const l = play.postureOf(ply.color)!.left;
++      if (l.chin > 0) chinAtStart += 1;
++      if (l.grip.x < -0.3) sideAtStart += 1;
++      ply.gestures.forEach((gesture, index) => {
++        play.begin(gesture, ply.gestures[index + 1]);
++        for (let done = false, acc = 0; !done;) { acc += SPEED; while (acc >= 1 && !done) { acc -= 1; done = play.step(); } tick(); }
++      });
++    }
++    const f = (w: Worst) => `${(w.depth * 1000).toFixed(2)}mm @ ${w.at}`;
++    console.log(`game ${g} think ${thinking} plies ${game.plies.length} chinAtStart ${chinAtStart} sideAtStart ${sideAtStart}\n things ${f(things)}\n selves ${f(themselves)}\n other ${f(other)}\n over ${JSON.stringify(Object.fromEntries(Object.entries(over).map(([k,v])=>[k,+(v*1000).toFixed(1)])))}`);
++  }, 600_000);
++});
+diff --git a/src/scene/zz-full.test.ts b/src/scene/zz-full.test.ts
+new file mode 100644
+index 0000000..1047f6c
+--- /dev/null
++++ b/src/scene/zz-full.test.ts
+@@ -0,0 +1,110 @@
++import { Vector3, type Object3D } from 'three';
++import { clone } from 'three/addons/utils/SkeletonUtils.js';
++import { it } from 'vitest';
++import { boneAt, loadPlayerModel } from '../../test/player-model';
++import { isSkinned } from './skeleton';
++import { EXAMPLES } from '../game/examples';
++import { readPgn } from '../game/pgn';
++import { Playback } from '../game/playback';
++import { STEP_SECONDS } from '../game/steps';
++import { Body } from './body';
++import { TableClock } from './clock';
++import { createChair } from './chair';
++import { PieceMesh, createPieces } from './pieces';
++import { profileOf, depthIn } from './profile';
++import { SeatedPlay } from './seated-play';
++import { TABLE } from './table';
++const model = await loadPlayerModel();
++const EVERY = Number(process.env.EVERY ?? 40);
++const G = (process.env.GAMES ?? '0,1,2,3,4').split(',').map(Number);
++
++/** peau exacte (skinning three.js) */
++function skin(body: Object3D, seen: (at: Vector3, bone: string) => void) {
++  body.updateMatrixWorld(true);
++  const at = new Vector3();
++  body.traverse((part) => {
++    if (!isSkinned(part)) return;
++    part.skeleton.update();
++    const { position, skinIndex, skinWeight } = part.geometry.attributes as any;
++    let names: string[] = (part as any).__names;
++    if (!names) {
++      names = [];
++      for (let v = 0; v < position.count; v++) {
++        let best = 0, w = -1;
++        for (let s = 0; s < 4; s++) { const x = skinWeight.getComponent(v, s); if (x > w) { w = x; best = s; } }
++        names.push(part.skeleton.bones[skinIndex.getComponent(v, best)]!.name.replace('DEF-', ''));
++      }
++      (part as any).__names = names;
++    }
++    for (let v = 0; v < position.count; v++) {
++      part.getVertexPosition(v, at).applyMatrix4(part.matrixWorld);
++      seen(at, names[v]!);
++    }
++  });
++}
++class Worst {
++  m = new Map<string, { d: number; at: string }>();
++  see(k: string, d: number, at: () => string) { if (d <= 0.0005) return; const o = this.m.get(k); if (!o || d > o.d) this.m.set(k, { d, at: at() }); }
++  print(t: string) { for (const [k, v] of [...this.m].sort((a, b) => b[1].d - a[1].d)) console.log(`${t} | ${k} | ${(v.d * 1000).toFixed(1)} mm | ${v.at}`); }
++}
++const legs: [number, number][] = [];
++const LX = TABLE.width / 2 - TABLE.legInset - TABLE.legSide / 2, LZ = TABLE.depth / 2 - TABLE.legInset - TABLE.legSide / 2;
++for (const a of [-1, 1]) for (const b of [-1, 1]) legs.push([a * LX, b * LZ]);
++const chair = createChair().children.map((c: any) => ({ p: c.position.clone() as Vector3, s: c.geometry.parameters as { width: number; height: number; depth: number } }));
++
++it.each(G)('partie %i', (g) => {
++  const ex = EXAMPLES[g]!;
++  const game = readPgn(ex.pgn);
++  const pieces = createPieces(game.start);
++  const clock = new TableClock();
++  pieces.obstacle = clock;
++  const play = new SeatedPlay(pieces);
++  const bodies = (['w', 'b'] as const).map((color) => {
++    const body = new Body(clone(model), {});
++    if (color === 'b') body.rotation.y = Math.PI;
++    play.seat(color, body);
++    return body;
++  });
++  const playback = new Playback(play, game);
++  const w = new Worst();
++  const profs = new Map<string, any>();
++  const prof = (m: PieceMesh) => { let p = profs.get(m.piece.type); if (!p) { p = profileOf(m.geometry); profs.set(m.piece.type, p); } return p; };
++  const inPiece = (m: PieceMesh, x: number, y: number, z: number) => {
++    const c = Math.cos(m.rotation.y), s = Math.sin(m.rotation.y); const dx = x - m.position.x, dz = z - m.position.z;
++    return depthIn(prof(m), c * dx - s * dz, y - m.position.y, s * dx + c * dz);
++  };
++  playback.play();
++  let t0 = 0;
++  for (let step = 1; playback.moving; step += 1) {
++    playback.advance(STEP_SECONDS); play.live(STEP_SECONDS); t0 += STEP_SECONDS;
++    if (step % EVERY) continue;
++    play.pose();
++    const p = playback.ply;
++    const lead = play.leading;
++    const air = pieces.inAir;
++    const at = () => `${p?.number}${p?.color} ${p?.san} t=${t0.toFixed(2)} lead=${lead ? lead.color + lead.side + (lead.holding ? ' tient ' + lead.holding.name : ' cherche') : '-'}`;
++    const solid = pieces.solids(lead ? air : []);
++    const q = new Vector3();
++    bodies.forEach((body, i) => {
++      const me = i ? 'noir' : 'blanc';
++      const other = bodies[1 - i]!;
++      const sgn = i ? -1 : 1;
++      skin(body, (v, bone) => {
++        const kind = /^(hand|f_|thumb|palm)/.test(bone) ? 'main' : /forearm/.test(bone) ? 'avant-bras' : /upper_arm/.test(bone) ? 'bras' : /thigh|shin|foot|toe/.test(bone) ? 'jambe' : /head|neck/.test(bone) ? 'tete' : 'tronc';
++        const sd = /R$/.test(bone) ? 'D' : /L$/.test(bone) ? 'G' : '';
++        q.set(v.x, v.y - TABLE.height, v.z);
++        w.see(`${kind} dans table/echiquier/pendule/pieces posees`, solid(q), at);
++        for (const [lx, lz] of legs) if (v.y < 0.7) w.see(`${kind} dans pied de table`, Math.min(0.03 - Math.abs(v.x - lx), 0.03 - Math.abs(v.z - lz)), at);
++        for (const c of chair) w.see(`${kind} dans chaise ${c.s.height > 0.03 && c.s.width > 0.4 ? 'assise' : 'autre'}`, Math.min(c.s.width / 2 - Math.abs(sgn * v.x - c.p.x), c.s.height / 2 - Math.abs(v.y - c.p.y), c.s.depth / 2 - Math.abs(sgn * v.z - c.p.z)), at);
++        for (const m of air) w.see(`${kind}${lead && (lead.color === 'w') === !i && (sd === 'D') === (lead.side === 'right') ? ' qui joue' : ' AUTRE'} dans piece en l'air ${m === lead?.holding ? 'tenue' : lead?.holding || lead ? 'non tenue' : 'seule'}`, inPiece(m, q.x, q.y, q.z), at);
++        // autre bras du meme corps, et bras de l'autre
++        const own = q.set(sgn * v.x, v.y, sgn * v.z);
++        if (sd && kind !== 'jambe') { const o = sd === 'D' ? 'left' : 'right'; if (kind !== 'bras') w.see(`${kind} dans son autre avant-bras/main`, body.depthAt(o, own), at); }
++        if (kind === 'tronc' || kind === 'tete' || kind === 'jambe' || kind === 'bras') for (const o of ['left', 'right'] as const) { if (kind === 'bras' && (o === 'right') === (sd === 'D')) continue; w.see(`${kind} contre son avant-bras/main (capsules)`, body.depthAt(o, own), at); }
++        q.set(-sgn * v.x, v.y, -sgn * v.z);
++        for (const o of ['left', 'right'] as const) w.see(`${kind} dans avant-bras/main de l'AUTRE joueur`, other.depthAt(o, q), at);
++      });
++    });
++  }
++  w.print(ex.name);
++}, 600000);

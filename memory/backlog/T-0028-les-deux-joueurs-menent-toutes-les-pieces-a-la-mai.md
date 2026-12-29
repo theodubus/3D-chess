@@ -13,6 +13,6 @@ forme de l'épaule, qui vient de la torsion du bras (J-2026-12-29-BE).
 ## Fait quand
 
 - [x] les cinq parties en exemple se jouent en entier à la main par les deux joueurs, et à chaque demi-coup la scène est celle de chess.js
-- [x] un test mesure, sur la peau, ce que le bras et la main traversent pendant ces parties : pièces, échiquier, table, pendule, autre joueur ; le plus grand écart toléré est écrit et justifié
+- [ ] un test mesure, sur la peau, ce que le bras et la main traversent pendant ces parties : pièces, échiquier, table, pendule, autre joueur ; le plus grand écart toléré est écrit et justifié
 - [x] le bras ne se tord plus à l'épaule : mesuré, et regardé à 2. Nf3, le coup que Théo a montré
 - [ ] Théo a un lien pour voir une partie jouée ainsi

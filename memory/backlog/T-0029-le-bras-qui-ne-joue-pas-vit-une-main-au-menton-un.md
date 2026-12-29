@@ -8,6 +8,6 @@ Le troisième critère de Théo (D-0017), et les petits gestes qu'il a demandés
 
 ## Fait quand
 
-- [x] le bras gauche change de place au cours d'une partie rejouée comme d'une partie en direct, et rien ne se traverse, mesuré comme pour T-0028
+- [ ] le bras gauche change de place au cours d'une partie rejouée comme d'une partie en direct, et rien ne se traverse, mesuré comme pour T-0028
 - [x] celui qui réfléchit en direct pose par moments la main au menton, et la rend à la table avant de jouer
-- [x] le même instant de la même partie donne la même image
+- [ ] le même instant de la même partie donne la même image

@@ -10,3 +10,10 @@ Ce qui se passe quand on ne joue pas, puis la page entière éprouvée et valid�
 ### Passe 1 — 2026-12-29
 
 Commits : 1391d06..b5add9f
+- Bloquant : la main au menton est enfoncée dans la poitrine, jusqu'à 45 mm
+- Bloquant : le bras gauche posé à côté de l'échiquier traverse la table au retour de la 8e rangée, jusqu'à 25 mm
+- Bloquant : une prise en h8 traverse le bras de l'adversaire qui a la main au menton
+- Bloquant : le test des parties entières passe par `next()`, qui remet les joueurs au repos avant chaque coup
+- Bloquant : « Suivant » fait sauter les joueurs d'une trentaine de centimètres
+- Bloquant : la suite des habitudes dépend du nombre d'images par seconde
+- Ouvre : rien
