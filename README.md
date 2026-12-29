@@ -3,8 +3,9 @@
 Une page web où deux personnages stylisés, assis à une table, joueront une partie
 d'échecs en 3D. Pour l'instant, l'échiquier rejoue seul une partie, pièce par pièce :
 une partie célèbre choisie dans la page, ou n'importe quel PGN collé ou ouvert. La caméra se
-tourne au doigt ou à la souris ; vue, lumières et geste se règlent dans la page, et leurs
-valeurs de départ sont dans `src/scene/settings.json`.
+tourne au doigt ou à la souris ; vue, lumières et geste se règlent dans la page. Leurs
+valeurs de départ sont dans `src/scene/settings.json` ; celles du geste, tant qu'il n'en dit
+rien, dans `src/scene/carry.ts`.
 <https://theodubus.github.io/3D-chess/>
 
 Avec Node 22.12 ou plus récent : `npm ci`, puis `npm run dev`. Chaque fusion dans `main`

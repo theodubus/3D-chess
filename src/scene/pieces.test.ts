@@ -544,6 +544,16 @@ function touchedBy({ steps }: Pick<ReturnType<typeof film>, 'steps'>): string[] 
   return [...touched];
 }
 
+/** Le pas où cette pièce est à un centimètre de son départ : on voit qu'elle a bougé. */
+function movedAt(steps: Map<PieceMesh, Vector3>[], mesh: PieceMesh): number {
+  const start = steps[0]?.get(mesh) ?? new Vector3(NaN);
+  return steps.findIndex((places) => (places.get(mesh)?.distanceTo(start) ?? 0) >= 0.01);
+}
+
+// Des pièces voisines, ou presque, dont l'une vient droit sur l'autre : aucun départ ne
+// laisse celle qui prend bouger la première. Les deux partent alors ensemble.
+const TOGETHER = ['Qxa1+', 'Bxb5+', 'Rxd7'];
+
 describe('une prise', () => {
   it.each(EXAMPLES)('se mène d’un seul mouvement, la pièce qui prend d’abord, sans que rien se touche : $name', ({ pgn }) => {
     const game = readPgn(pgn);
@@ -564,6 +574,9 @@ describe('une prise', () => {
       expect(taking, san).toEqual(taking.map((_, index) => index + 1));
       expect(leaving, san).toEqual(leaving.map((_, index) => departure + index));
       expect(departure, san).toBeGreaterThan(1);
+      // Et cela se voit ; sinon, à moins d'un vingtième de seconde près.
+      const lead = movedAt(played.steps, played.taken) - movedAt(played.steps, played.taker);
+      expect(lead * STEP_SECONDS, san).toBeGreaterThanOrEqual(TOGETHER.includes(san) ? -0.05 : 0);
       expect(departure, san).toBeLessThan(taking.length);
       expect(played.leaves, san).toBe(departure);
       expect(played.steps, san).toHaveLength(1 + Math.max(taking.length, departure + leaving.length - 1));

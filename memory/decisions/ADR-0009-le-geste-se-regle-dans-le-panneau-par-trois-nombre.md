@@ -31,5 +31,5 @@ la vue, les lumières et une vitesse d'ensemble (ADR-0005@f9410f5d).
 
 Les valeurs de Théo entrent dans `src/scene/settings.json` telles qu'il les renvoie. L'écart entre les
 deux pièces d'une prise, et le moment où l'autre part au plus tard, restent des constantes de
-`src/scene/carry.ts` (ADR-0008@fee18262) : il pourra les demander. Pour revenir en arrière, un commit
+`src/scene/carry.ts` (ADR-0008@eefb40cc) : il pourra les demander. Pour revenir en arrière, un commit
 inverse suffit ; un `hand` resté dans le fichier serait alors sans effet.

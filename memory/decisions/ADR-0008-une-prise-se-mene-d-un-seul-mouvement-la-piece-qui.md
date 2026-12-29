@@ -13,12 +13,17 @@ T-0012@570d1084 veut un seul mouvement, sans que rien se touche.
 
 - La pièce qui prend part aussitôt, et suit sans s'arrêter le trajet d'ADR-0006@cfb4d352, comme si la
   case était vide. C'est l'autre qui s'adapte.
-- La pièce prise part le plus tard possible, à condition que les deux gardent toujours 3 mm d'écart,
-  et au plus tard aux trois quarts du geste de l'autre : c'est le cas de la prise en passant, où rien
-  ne presse.
-- Elle s'écarte au plus bas. Si l'autre vient droit sur elle, aucun départ ne suffit : elle s'enlève
-  alors par-dessus, d'aussi peu et aussi doucement que possible. Dans les parties en exemple, c'est
-  le cas d'une prise sur cinq.
+- La pièce prise part après elle, le plus tard possible à montée égale, à condition que les deux gardent
+  toujours 3 mm d'écart, et au plus tard aux trois quarts du geste de l'autre : c'est le cas de la
+  prise en passant, où rien ne presse.
+- Elle s'écarte au plus bas. Si l'autre vient droit sur elle, cela peut ne pas suffire : elle s'enlève
+  alors par-dessus, d'aussi peu que possible. Dans les parties en exemple, c'est le cas d'une prise sur
+  dix.
+- Elle s'enlève aussi doucement que possible, tant que l'autre a visiblement bougé la première : un
+  centimètre. Sinon elle monte plus vite pour partir plus tard, mais pas en moins d'un cinquième du
+  geste. Quand cela ne suffit pas, les deux partent ensemble, à un vingtième de seconde près : trois
+  prises sur les 47 des parties en exemple, 38. Qxa1+ de l'Immortelle, 21. Bxb5+ et 26. Rxd7 de
+  l'Opéra (en demi-coups).
 - L'ordre des gestes d'un coup ne change pas. En commençant un geste, la lecture annonce le suivant ;
   quand la scène reconnaît une prise, elle mène les deux ensemble. Le premier finit quand la pièce
   prise quitte sa case, le second quand tout est posé.

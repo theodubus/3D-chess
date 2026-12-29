@@ -239,6 +239,9 @@ describe('planExit', () => {
     return Math.min(...gaps);
   };
 
+  /** Le pas où une pièce est à un centimètre de son départ : on voit qu'elle a bougé. */
+  const moved = (carry: Carry) => carryPath(carry).findIndex((at) => at.distanceTo(carry.from) >= 0.01);
+
   it.each([
     ['de derrière', new Vector3(-0.3, 0.02, 0)],
     ['de côté', new Vector3(0, 0.02, 0.3)],
@@ -269,8 +272,11 @@ describe('planExit', () => {
     expect(leaving.rise).toBeLessThan(0.5);
     expect(leaving.fall).toBe(planCarry(square, aside, topAt, leaving.lift).fall);
     expect(delay).toBeGreaterThan(0);
+    // L'autre a visiblement bougé la première ; plus doucement, ce ne serait plus le cas.
+    expect(delay + moved(leaving)).toBeGreaterThanOrEqual(moved(taking));
     const softer = { ...leaving, rise: (leaving.rise ?? NaN) + 0.01 };
     for (let later = 1; later < carrySteps(taking); later += 1) {
+      if (later + moved(softer) < moved(taking)) continue;
       expect(gap(taking, { carry: softer, delay: later })).toBeLessThan(0.003);
     }
   });
@@ -297,41 +303,54 @@ describe('planExit', () => {
   });
 
   it.each([
-    ['droit sur elle, du plus loin', [0.2, 0, 0], pawn, 0],
-    ['droit sur elle, un grand roi depuis la case voisine', [0.055, 0, 0], king, 0],
-    ['droit sur elle, un grand roi porté haut', [0.055, 0, 0.06], king, 0],
-    ['de biais, un fou porté haut, quand une rangée barre la sortie', [0.04, 0.035, 0.12], bishop, 0.09],
-    ['droit sur elle, quand une rangée toute proche barre la sortie', [0.2, 0, 0], pawn, 0.03],
-    ['par-dessus elle, comme un cavalier', [0.055, 0.11, 0.06], pawn, 0],
-  ] as const)('sort au mieux, sans toucher ni l’autre ni ses voisines : %s', (_, [x, z, lift], taker, row) => {
+    ['droit sur elle, du plus loin', [0.2, 0, 0], pawn, 0, true],
+    ['droit sur elle, un grand roi depuis la case voisine', [0.055, 0, 0], king, 0, false],
+    ['droit sur elle, un pion depuis la case voisine', [0.055, 0, 0], pawn, 0, false],
+    ['de côté, un grand roi de plus près encore', [0, 0.04, 0], king, 0, false],
+    ['droit sur elle, un grand roi porté haut', [0.055, 0, 0.06], king, 0, false],
+    ['de biais, un fou porté haut, quand une rangée barre la sortie', [0.04, 0.035, 0.12], bishop, 0.09, true],
+    ['droit sur elle, quand une rangée toute proche barre la sortie', [0.2, 0, 0], pawn, 0.03, true],
+    ['par-dessus elle, comme un cavalier', [0.055, 0.11, 0.06], pawn, 0, true],
+  ] as const)('sort au mieux, sans toucher ni l’autre ni ses voisines : %s', (_, [x, z, lift], taker, row, second) => {
     const beyond = row === 0.03 ? 0.04 : 0.1;
     const over = (at: Vector3) => Math.max(topAt(at), Math.abs(at.x - beyond) < 0.02 ? 0.02 + row : 0);
     const taking = planCarry(new Vector3(x, 0.02, z), square, () => 0.02, lift);
     const { carry: leaving, delay } = planExit(square, aside, over, pawn, { ...taker, carry: taking });
-    const latest = Math.floor(0.75 * (carrySteps(taking) + 1));
-    /** Vrai si cette sortie passe, à un pas ou à un autre. */
-    const passes = (carry: Carry) =>
-      margin(carry, over) >= 0 &&
-      Array.from({ length: latest }, (_, before) => before + 1).some(
-        (later) => gap(taking, { carry, delay: later }, taker) >= 0.003,
-      );
-    const lowest = planCarry(square, aside, over);
+    const { rise = NaN } = leaving;
+    const last = Math.floor(0.75 * (carrySteps(taking) + 1));
+    /** Le dernier pas où cette sortie passe ; 0 si elle ne passe jamais. */
+    const latest = (carry: Carry) =>
+      (margin(carry, over) >= 0 &&
+        Array.from({ length: last }, (_, before) => last - before).find(
+          (later) => gap(taking, { carry, delay: later }, taker) >= 0.003,
+        )) ||
+      0;
+    /** Vrai si, à ce pas, la pièce qui prend bouge visiblement la première. */
+    const isSecond = (carry: Carry, later: number) => later + moved(carry) >= moved(taking);
     const highest = Math.max(...carryPath(taking).map(({ y }) => y));
+    const lowest = planCarry(square, aside, over);
 
+    // Elle ne touche rien, part après l'autre, et pas un pas plus tôt qu'il ne faut.
     expect(gap(taking, { carry: leaving, delay }, taker)).toBeGreaterThanOrEqual(0.003);
     expect(margin(leaving, over)).toBeGreaterThanOrEqual(0);
-    // Après l'autre, mais pas un pas trop tôt.
+    expect(delay).toBe(latest(leaving));
     expect(delay).toBeGreaterThan(0);
-    if (delay < latest) expect(gap(taking, { carry: leaving, delay: delay + 1 }, taker)).toBeLessThan(0.003);
-    // Pas plus vite, ni plus haut, qu'il ne faut.
-    if (leaving.rise !== 0.5) expect(passes({ ...leaving, rise: (leaving.rise ?? NaN) + 0.01 })).toBe(false);
-    if (leaving.lift === lowest.lift) return;
-    expect(passes(lowest)).toBe(false);
-    // Plus vive qu'un cinquième du geste, seulement si s'élever davantage n'y ferait rien.
-    if ((leaving.rise ?? NaN) < 0.2) expect(leaving.lift).toBeCloseTo(highest + taker.height + 0.003, 9);
-    for (let rise = 20; rise <= 50; rise += 1) {
-      const lower = { ...leaving, lift: leaving.lift - 0.01, rise: rise / 100 };
-      if (lower.lift >= taker.height) expect(passes(lower), `${String(rise)} %`).toBe(false);
+    expect(isSecond(leaving, delay)).toBe(second);
+    for (let percent = 20; percent <= 50; percent += 1) {
+      const other = { ...leaving, rise: percent / 100 };
+      const later = latest(other);
+      const lower = { ...other, lift: Math.max(lowest.lift, leaving.lift - 0.01) };
+      // Plus bas, rien ne passerait.
+      if (leaving.lift > lowest.lift) expect(latest(lower), `plus bas, ${String(percent)} %`).toBe(0);
+      // Plus vive qu'un cinquième du geste, seulement si rien d'autre ne passe.
+      if (rise < 0.2) expect(later, `${String(percent)} %`).toBe(0);
+      // Plus douce, elle bougerait la première ; sinon, elle part le plus tard possible.
+      else if (other.rise > rise && second) expect(later > 0 && isSecond(other, later), `${String(percent)} %`).toBe(false);
+      else if (!second) expect(later, `${String(percent)} %`).toBeLessThanOrEqual(delay);
+    }
+    if (rise < 0.2) {
+      expect(leaving.lift).toBeCloseTo(highest + taker.height + 0.003, 9);
+      expect(latest({ ...leaving, rise: rise + 0.01 })).toBe(0);
     }
   });
 

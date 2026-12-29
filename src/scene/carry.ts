@@ -58,6 +58,8 @@ const STEEPEST = 0.01;
 // première a faite, au plus, quand l'autre part.
 const GAP = 0.003;
 const LATEST_EXIT = 0.75;
+// Ce qu'une pièce a fait de chemin, en mètres, quand on voit qu'elle a bougé.
+const LEAD = 0.01;
 // De combien en combien la pièce prise s'enlève plus haut, en mètres, si l'autre vient
 // droit sur elle. Une main ne la lève pas plus vite que `BRISK`, sauf si rien d'autre
 // ne passe.
@@ -138,10 +140,10 @@ export function planCarry(
 }
 
 /**
- * Comment sort une pièce prise, pendant que l'autre arrive : le plus tard possible,
- * sans que les deux se touchent. Au plus bas, si elle s'écarte assez vite ; sinon,
- * quand l'autre vient droit sur elle, elle s'enlève par-dessus. La même main porte
- * les deux.
+ * Comment sort une pièce prise, pendant que l'autre arrive : sans que les deux se
+ * touchent, et après que l'autre a bougé, chaque fois que c'est possible. Au plus bas,
+ * si elle s'écarte assez vite ; sinon, quand l'autre vient droit sur elle, elle
+ * s'enlève par-dessus. La même main porte les deux.
  */
 export function planExit(
   from: Vector3,
@@ -172,33 +174,44 @@ export function planExit(
     }
     return undefined;
   };
-  /** La sortie à cette hauteur au moins, sa montée la plus douce d'abord. */
-  const exitOver = (lift: number, steepest: number): Exit | undefined => {
+  /** Le pas où une pièce a visiblement quitté sa place, compté de son départ. */
+  const moved = (carry: Carry) =>
+    carryPath(carry).findIndex((at) => Math.floor(at.distanceTo(carry.from) / LEAD));
+  const takerMoved = moved(taker.carry);
+  /** Les montées à essayer pour ce trajet, de la plus douce qu'il permet à `steepest`. */
+  const risesOf = ({ rise }: Required<Carry>, steepest: number) =>
+    SHARES.filter((share) => share <= rise && share >= Math.min(steepest, rise));
+  /**
+   * La sortie à cette hauteur au moins : la montée la plus douce qui laisse l'autre
+   * bouger la première, sinon la plus vive, qui part le plus tard.
+   */
+  const exitOver = (lift: number): Exit | undefined => {
     const carry = planCarry(from, to, topAt, lift, hand);
-    const least = Math.min(steepest, carry.rise);
-    for (const rise of SHARES.filter((share) => share <= carry.rise && share >= least)) {
+    let last: Exit | undefined;
+    for (const rise of risesOf(carry, BRISK)) {
       const exit = exitBy({ ...carry, rise });
-      if (exit) return exit;
+      if (exit && exit.delay + moved(exit.carry) >= takerMoved) return exit;
+      last = exit ?? last;
     }
-    return undefined;
+    return last;
   };
 
-  const lowest = planCarry(from, to, topAt, 0, hand);
-  const beside = exitBy(lowest);
-  if (beside) return beside;
-
-  // De plus en plus haut, jusqu'à passer au-dessus de l'autre, où qu'elle soit de son trajet.
+  // Au plus bas, puis de plus en plus haut, jusqu'à passer au-dessus de l'autre, où
+  // qu'elle soit de son trajet.
   const climb = Math.max(...arriving.map(({ y }) => y)) + GAP;
   const lifts = Array.from(
     { length: Math.ceil(climb / EXIT_LIFT) },
     (_, index) => taker.height + index * EXIT_LIFT,
   );
-  for (const lift of lifts) {
-    const above = exitOver(lift, BRISK);
-    if (above) return above;
+  for (const lift of [0, ...lifts]) {
+    const exit = exitOver(lift);
+    if (exit) return exit;
   }
-  // Si rien ne passe, elle part aussitôt, au plus raide.
-  const over = taker.height + climb;
-  const steepest = { ...planCarry(from, to, topAt, over, hand), rise: STEEPEST };
-  return exitOver(over, STEEPEST) ?? { carry: steepest, delay: 1 };
+  // Sinon, tout en haut, aussi vive qu'il le faut ; et si rien ne passe, aussitôt, au plus raide.
+  const highest = planCarry(from, to, topAt, taker.height + climb, hand);
+  for (const rise of risesOf(highest, STEEPEST)) {
+    const exit = exitBy({ ...highest, rise });
+    if (exit) return exit;
+  }
+  return { carry: { ...highest, rise: STEEPEST }, delay: 1 };
 }
