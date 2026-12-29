@@ -1,7 +1,7 @@
 <!-- socle: couche=backlog zone=publique -->
 # B-0004 — Deux personnages assis jouent la partie à la main
 
-> statut : ouvert · origine : J-2026-12-29-B · lu : backlog@e3b0c442 · après : B-0003, B-0005
+> statut : ouvert · origine : J-2026-12-29-B · lu : backlog@e3b0c442 · après : B-0003, B-0005, B-0019
 
 D'abord les deux personnages assis et au repos, qui respirent et regardent le plateau ;
 puis le bras qui va chercher la pièce, qui suit la main. Les critères de fin se fixent

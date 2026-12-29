@@ -14,3 +14,4 @@ page ne dessine que si quelque chose bouge : une pendule qui tourne fait bouger 
 
 - [ ] un test lit sur la pendule le temps qu'on lui donne, et quel côté tourne ; elle ne touche ni pièce prise ni échiquier
 - [ ] l'agent a regardé des planches des deux vues, au format d'un téléphone et d'un ordinateur, et les chiffres s'y lisent
+- [ ] Théo a reçu l'image de la pendule, avant que T-0024 commence (D-0015)
