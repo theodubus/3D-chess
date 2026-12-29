@@ -13,5 +13,5 @@ ils vont dans un workflow du projet, ou dans l'adaptateur avec l'accord de Théo
 ## Satisfait quand
 
 - [ ] un lien ouvre la page, sur téléphone comme sur ordinateur, et une scène 3D s'y affiche
-- [ ] une pull request qui casse le lint, les types ou un test a une CI rouge
-- [ ] le dépôt porte le texte de sa licence, AGPL-3.0-or-later
+- [x] une pull request qui casse le lint, les types ou un test a une CI rouge
+- [x] le dépôt porte le texte de sa licence, AGPL-3.0-or-later
