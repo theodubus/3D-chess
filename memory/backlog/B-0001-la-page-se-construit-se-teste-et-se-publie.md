@@ -1,7 +1,7 @@
 <!-- socle: couche=backlog zone=publique -->
 # B-0001 — La page se construit, se teste et se publie
 
-> statut : ouvert · origine : J-2026-12-29-B · lu : backlog@e3b0c442 · après : D-0001
+> statut : ouvert · origine : J-2026-12-29-B · lu : backlog@e3b0c442 · après : D-0001, B-0010
 
 Le squelette du projet, première étape du cadrage : Vite, TypeScript, three.js, une page
 qui affiche une scène, et un lien que Théo ouvre, sur GitHub Pages (F-0011).
