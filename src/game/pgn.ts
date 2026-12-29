@@ -1,4 +1,5 @@
 import { Chess, type Color } from 'chess.js';
+import { type Aside, emptyAside } from './aside';
 import { type Gesture, applyGesture, gesturesOf } from './gestures';
 import { withoutAsides } from './pgn-text';
 import { type Position, positionOf } from './position';
@@ -51,12 +52,22 @@ export function readPgn(text: string): Game {
 }
 
 /** La position après ce nombre de demi-coups, 0 pour le départ. */
-export function positionAfter({ start, plies }: Game, count: number): Position {
+export function positionAfter(game: Game, count: number): Position {
+  return stateAfter(game, count).position;
+}
+
+/** Les pièces sorties de l'échiquier après ce nombre de demi-coups, chacune à sa place. */
+export function asideAfter(game: Game, count: number): Aside {
+  return stateAfter(game, count).aside;
+}
+
+function stateAfter({ start, plies }: Game, count: number): { position: Position; aside: Aside } {
   const position = new Map(start);
+  const aside = emptyAside();
   for (const { gestures } of plies.slice(0, count)) {
-    for (const gesture of gestures) applyGesture(position, gesture);
+    for (const gesture of gestures) applyGesture(position, gesture, aside);
   }
-  return position;
+  return { position, aside };
 }
 
 const BAD_START = 'La position de départ, dans la balise FEN, est refusée.';

@@ -1,10 +1,10 @@
 import type { Color, Piece, PieceSymbol, Square } from 'chess.js';
-import { Box3, type BufferGeometry, Group, Line3, Mesh, MeshStandardMaterial, Vector3 } from 'three';
+import { type BufferGeometry, Group, Mesh, MeshStandardMaterial, Vector3 } from 'three';
+import { type Aside, type Row, emptyAside, freePlace, takeBack } from '../game/aside';
 import type { Gesture } from '../game/gestures';
 import type { Position } from '../game/position';
-import { STEP_SECONDS } from '../game/steps';
-import { BOARD, squareCenter } from './board';
-import { type Carry, carryPose, carrySeconds } from './carry';
+import { BOARD, BOARD_SIDE, squareCenter } from './board';
+import { type Carry, carryPose, carrySteps, planCarry } from './carry';
 import { createPieceGeometry } from './piece-shapes';
 
 const NAMES: Record<PieceSymbol, string> = {
@@ -20,12 +20,9 @@ const NAMES: Record<PieceSymbol, string> = {
 // dos, ne se reconnaît pas, et la caméra le voit ainsi de profil.
 const FACING: Record<Color, number> = { w: Math.PI / 7, b: (8 * Math.PI) / 7 };
 
-// De combien une pièce se soulève quand rien ne la gêne.
-const LOWEST_LIFT = 0.03;
-// Deux pièces de cases voisines ne se touchent pas : plus près que cela, on survole.
-const NEAR = 0.99 * BOARD.squareSide;
-// Où attendent, à côté de l'échiquier, les pièces qui en sortent ou y entrent.
-const BESIDE = 5.5 * BOARD.squareSide;
+// Où se posent les pièces sorties de l'échiquier : en files le long de son bord,
+// serrées sans se toucher.
+const ASIDE = { fromBoard: 0.035, fromMiddle: 0.03, spacing: 0.048, perFile: 6 };
 
 /** Une pièce de la scène, qui sait laquelle elle est. */
 export class PieceMesh extends Mesh<BufferGeometry, MeshStandardMaterial> {
@@ -46,14 +43,15 @@ export class PieceMesh extends Mesh<BufferGeometry, MeshStandardMaterial> {
 interface Form {
   geometry: BufferGeometry;
   height: number;
+  /** La place qu'elle prend sur la table, vue de dessus, d'où qu'on la tourne. */
+  radius: number;
 }
 
-/** Le geste en cours : la pièce portée, son trajet, et la case où elle finit. */
+/** Le geste en cours : la pièce portée, son trajet, et ce qui arrive quand elle se pose. */
 interface Carrying {
   mesh: PieceMesh;
   carry: Carry;
-  /** Absente quand la pièce quitte l'échiquier. */
-  landing?: Square;
+  land: () => void;
   step: number;
   steps: number;
 }
@@ -63,6 +61,9 @@ interface Carrying {
  * par pas de `STEP_SECONDS` : elles ignorent l'heure, et qui mène la partie.
  */
 export class PieceSet extends Group {
+  /** Les pièces sorties de l'échiquier, posées sur la table ; dans le même repère. */
+  readonly aside = new Group();
+  private rows: Record<Color, Row<PieceMesh>> = { w: [], b: [] };
   private readonly forms = new Map<PieceSymbol, Form>();
   private readonly materials = {
     w: new MeshStandardMaterial({ color: 0xf0e2c4, roughness: 0.45 }),
@@ -71,13 +72,29 @@ export class PieceSet extends Group {
   private readonly standing = new Map<Square, PieceMesh>();
   private carrying: Carrying | undefined;
 
-  /** Pose d'un coup cette position ; un geste en cours est abandonné. */
-  show(position: Position): void {
+  constructor() {
+    super();
+    this.name = 'pieces';
+    this.aside.name = 'aside';
+  }
+
+  /** Pose d'un coup cette position et ces pièces sorties ; un geste en cours est abandonné. */
+  show(position: Position, aside: Aside = emptyAside()): void {
     this.clear();
+    this.aside.clear();
     this.standing.clear();
     this.carrying = undefined;
+    const layOut = (piece: Piece | undefined, place: number) => {
+      if (!piece) return undefined;
+      const mesh = this.create(piece);
+      mesh.position.copy(asidePlace(piece.color, place));
+      this.aside.add(mesh);
+      return mesh;
+    };
+    this.rows = { w: aside.w.map(layOut), b: aside.b.map(layOut) };
     for (const [square, piece] of position) {
-      const mesh = this.enter(piece);
+      const mesh = this.create(piece);
+      this.add(mesh);
       mesh.position.copy(squareCenter(square));
       this.standing.set(square, mesh);
     }
@@ -92,20 +109,29 @@ export class PieceSet extends Group {
     switch (gesture.kind) {
       case 'remove': {
         const mesh = this.pick(gesture.square);
-        this.carry(mesh, mesh.position, besideBoard(gesture.square), { scaleTo: 0 });
+        const { color } = mesh.piece;
+        const row = this.rows[color];
+        const place = freePlace(row);
+        this.carry(mesh, asidePlace(color, place), () => {
+          row[place] = mesh;
+          this.aside.add(mesh);
+        });
         return;
       }
       case 'move': {
         this.expectFree(gesture.to);
-        const mesh = this.pick(gesture.from);
-        this.carry(mesh, mesh.position, squareCenter(gesture.to), { landing: gesture.to });
+        this.carryTo(gesture.to, this.pick(gesture.from));
         return;
       }
       case 'place': {
         const { square, piece } = gesture;
         this.expectFree(square);
-        const landing = { landing: square, scaleFrom: 0 };
-        this.carry(this.enter(piece), besideBoard(square), squareCenter(square), landing);
+        const row = this.rows[piece.color];
+        const waiting = takeBack(row, (mesh) => mesh.piece.type === piece.type);
+        const mesh = waiting ?? this.create(piece);
+        if (!waiting) mesh.position.copy(asidePlace(piece.color, freePlace(row)));
+        this.add(mesh);
+        this.carryTo(square, mesh, waiting ? 1 : 0);
       }
     }
   }
@@ -118,52 +144,53 @@ export class PieceSet extends Group {
     pose(carrying);
     if (carrying.step < carrying.steps) return false;
 
-    if (carrying.landing) this.standing.set(carrying.landing, carrying.mesh);
-    else this.remove(carrying.mesh);
+    carrying.land();
     this.carrying = undefined;
     return true;
   }
 
-  private carry(
-    mesh: PieceMesh,
-    from: Vector3,
-    to: Vector3,
-    { landing, scaleFrom = 1, scaleTo = 1 }: { landing?: Square } & Partial<Carry>,
-  ): void {
-    const lift = this.liftOver(from, to);
-    const carry = { from: from.clone(), to, lift, scaleFrom, scaleTo };
-    const steps = Math.ceil(carrySeconds(carry) / STEP_SECONDS);
-    this.carrying = { mesh, carry, landing, step: 0, steps };
+  private carryTo(square: Square, mesh: PieceMesh, scaleFrom = 1): void {
+    const land = () => this.standing.set(square, mesh);
+    this.carry(mesh, squareCenter(square), land, scaleFrom);
+  }
+
+  private carry(mesh: PieceMesh, to: Vector3, land: () => void, scaleFrom = 1): void {
+    const plan = planCarry(mesh.position.clone(), to, this.topUnder(mesh.piece));
+    const carry = { ...plan, scaleFrom };
+    this.carrying = { mesh, carry, land, step: 0, steps: carrySteps(carry) };
     pose(this.carrying);
   }
 
   /**
-   * De quoi passer par-dessus toutes les pièces du chemin. Leur sommet se compte
-   * depuis la table : une pièce soulevée de l'échiquier les survole de son épaisseur.
+   * Jusqu'où monte, à chaque endroit, ce que cette pièce y toucherait : une autre
+   * pièce, l'échiquier, ou rien que la table. Seule la vraie place des pièces
+   * compte : un fou passe entre deux pions sans les survoler.
    */
-  private liftOver(from: Vector3, to: Vector3): number {
-    const path = new Line3(from.clone().setY(0), to.clone().setY(0));
-    let lift = LOWEST_LIFT;
-    for (const { piece, position } of this.standing.values()) {
-      const foot = position.clone().setY(0);
-      const nearest = path.closestPointToPoint(foot, true, new Vector3());
-      if (nearest.distanceTo(foot) > NEAR) continue;
-      lift = Math.max(lift, position.y + this.formOf(piece.type).height);
-    }
-    return lift;
+  private topUnder({ type }: Piece): (at: Vector3) => number {
+    const { radius } = this.formOf(type);
+    const laidAside = Object.values(this.rows).flat().filter((mesh) => mesh !== undefined);
+    const others = [...this.standing.values(), ...laidAside];
+    return ({ x, z }) => {
+      const fromMiddle = Math.max(Math.abs(x), Math.abs(z));
+      let top = meets(fromMiddle, BOARD_SIDE / 2 + radius) ? BOARD.thickness : 0;
+      for (const { piece, position } of others) {
+        const other = this.formOf(piece.type);
+        const apart = Math.hypot(x - position.x, z - position.z);
+        if (meets(apart, radius + other.radius)) top = Math.max(top, position.y + other.height);
+      }
+      return top;
+    };
   }
 
-  private enter(piece: Piece): PieceMesh {
-    const mesh = new PieceMesh(piece, this.formOf(piece.type).geometry, this.materials[piece.color]);
-    this.add(mesh);
-    return mesh;
+  private create(piece: Piece): PieceMesh {
+    return new PieceMesh(piece, this.formOf(piece.type).geometry, this.materials[piece.color]);
   }
 
   private formOf(type: PieceSymbol): Form {
     const known = this.forms.get(type);
     if (known) return known;
     const geometry = createPieceGeometry(type);
-    const form = { geometry, height: new Box3().setFromObject(new Mesh(geometry)).max.y };
+    const form = { geometry, ...extentOf(geometry) };
     this.forms.set(type, form);
     return form;
   }
@@ -180,22 +207,45 @@ export class PieceSet extends Group {
   }
 }
 
+/** Vrai si deux choses se touchent, vues de dessus : trop près pour la place qu'elles prennent. */
+function meets(distance: number, reach: number): boolean {
+  return distance < reach;
+}
+
+/** La hauteur d'une forme posée à y = 0, et son plus grand rayon autour de son axe. */
+function extentOf(geometry: BufferGeometry): { height: number; radius: number } {
+  const vertices = geometry.getAttribute('position');
+  let height = 0;
+  let radius = 0;
+  for (let index = 0; index < vertices.count; index += 1) {
+    height = Math.max(height, vertices.getY(index));
+    radius = Math.max(radius, Math.hypot(vertices.getX(index), vertices.getZ(index)));
+  }
+  return { height, radius };
+}
+
 function pose({ mesh, carry, step, steps }: Carrying): void {
   const { position, scale } = carryPose(carry, step / steps);
   mesh.position.copy(position);
   mesh.scale.setScalar(scale);
 }
 
-/** Sur la table, du côté de l'échiquier le plus proche de cette case. */
-function besideBoard(square: Square): Vector3 {
-  const { x, z } = squareCenter(square);
-  return new Vector3(Math.sign(x) * BESIDE, 0, z);
+/**
+ * Où se pose sur la table une pièce de cette couleur, à cette place : à la droite de
+ * l'adversaire, qui l'a prise, du milieu de l'échiquier vers lui.
+ */
+export function asidePlace(color: Color, place: number): Vector3 {
+  // Les blancs, qui prennent les noires, ont les z positifs, et les x positifs à leur droite.
+  const side = color === 'b' ? 1 : -1;
+  const file = Math.floor(place / ASIDE.perFile);
+  const x = BOARD_SIDE / 2 + ASIDE.fromBoard + file * ASIDE.spacing;
+  const z = ASIDE.fromMiddle + (place % ASIDE.perFile) * ASIDE.spacing;
+  return new Vector3(side * x, 0, side * z);
 }
 
 /** Les pièces d'une position, chacune sur sa case, dans le repère de l'échiquier. */
-export function createPieces(position: Position): PieceSet {
+export function createPieces(position: Position, aside?: Aside): PieceSet {
   const pieces = new PieceSet();
-  pieces.name = 'pieces';
-  pieces.show(position);
+  pieces.show(position, aside);
   return pieces;
 }

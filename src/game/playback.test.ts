@@ -1,7 +1,8 @@
 import { Chess } from 'chess.js';
 import { describe, expect, it } from 'vitest';
 import type { Gesture } from './gestures';
-import { type Game, positionAfter, readPgn } from './pgn';
+import type { Aside } from './aside';
+import { type Game, asideAfter, positionAfter, readPgn } from './pgn';
 import { Playback, type Stage } from './playback';
 import type { Position } from './position';
 import specialMoves from './special-moves.pgn?raw';
@@ -192,6 +193,33 @@ describe('Playback', () => {
     playback.previous();
     expect(playback.atStart).toBe(true);
     expect(stage.shown.at(-1)).toEqual(game.start);
+  });
+
+  it('montre, à chaque saut, les pièces sorties de l’échiquier avec la position', () => {
+    const shown: Aside[] = [];
+    const stage = new FakeStage();
+    const show = stage.show.bind(stage);
+    const playback = new Playback(
+      Object.assign(stage, {
+        show: (position: Position, aside: Aside) => {
+          show(position);
+          shown.push(aside);
+        },
+      }),
+      opening,
+    );
+    playback.goTo(3);
+    playback.previous();
+    playback.load(game);
+
+    const pawn = { color: 'b', type: 'p' };
+    expect(asideAfter(opening, 3)).toEqual({ w: [], b: [pawn] });
+    expect(shown).toEqual([
+      { w: [], b: [] },
+      { w: [], b: [pawn] },
+      { w: [], b: [] },
+      { w: [], b: [] },
+    ]);
   });
 
   it('joue le coup suivant sans attendre après un retour en arrière', () => {
