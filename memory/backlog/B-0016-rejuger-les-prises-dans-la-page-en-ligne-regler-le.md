@@ -15,15 +15,23 @@ combien une pièce passe au-dessus des autres, « Saisie » le temps pour la pre
 « Vitesse du trajet » le reste. Chaque changement vaut pour le coup suivant. « Copier les réglages »
 donne les valeurs à renvoyer à l'agent, qui en fait celles de la page.
 
-Une question reste sans réponse depuis B-0013@663e6f17 : quand un pion devient dame et que la dame de
-son camp a été prise, c'est elle qui revient de la table, comme dans une vraie partie. L'autre choix :
-une dame neuve apparaît, et la dame prise reste sur la table jusqu'à la fin, comme D-0009@c313a7d5 le
-disait des pièces prises.
+Le 29 décembre 2026, avant la fusion, Théo a dit : « Ça me fait toujours bizarre d'enlever la piece
+avant de prendre juste apres, y'a d'autres façons de faire ? » La page en ligne était encore
+l'ancienne, où la pièce prise s'en va d'abord. À lui redemander sur la nouvelle. S'il n'y croit
+toujours pas, trois autres façons, la pièce qui prend arrivant chaque fois avant que l'autre parte :
 
-Une réponse suffit : « ça me va » ou ce qui cloche, et « la dame prise » ou « une dame neuve ». La
-première coche la dernière case de B-0002@36ceab91.
+- **Au-dessus** : elle vient se tenir au-dessus de la case, l'autre sort par-dessous, elle descend.
+  Toujours possible, mais elle monte haut, ce que Théo reprochait. Conseillée si la nouvelle ne va pas.
+- **En poussant** : elle pousse l'autre hors de sa case, et la main ramasse ensuite la pièce poussée.
+  La plus proche d'un joueur pressé, mais souvent sans place, les cases voisines étant prises.
+- **Sur place** : la pièce prise s'efface quand l'autre arrive, et réapparaît sur la table. La plus
+  simple, la moins réaliste.
+
+La promotion est tranchée : la dame prise revient de la table (D-0011@f379d86d), comme aujourd'hui.
+
+La réponse sur les prises coche la dernière case de B-0002@36ceab91.
 
 ## Satisfait quand
 
 - [ ] Théo dit que les prises lui vont, ou ce qui cloche
-- [ ] Théo dit si une dame prise revient en jeu, ou si une neuve apparaît
+- [x] Théo dit si une dame prise revient en jeu, ou si une neuve apparaît

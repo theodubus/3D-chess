@@ -721,7 +721,7 @@ describe('la main', () => {
   const pieces = new PieceSet();
   const crowd = positionOf(new Chess('r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1'));
 
-  // Les prises les plus serrées, et ce qui survole le plus : le roque et un cavalier.
+  // Les prises les plus serrées, un roque et un cavalier au milieu d'autres pièces.
   it.each(corners)('ne fait rien se toucher, réglée à ses bornes : %j', (hand) => {
     pieces.hand = hand;
     for (const type of ['r', 'q', 'k'] as const) {
@@ -737,10 +737,14 @@ describe('la main', () => {
       { kind: 'remove', square: 'f6' },
       { kind: 'move', from: 'f3', to: 'f6' },
     ]);
-    const highest = Math.max(...crowded.steps.flatMap((places) => [...places.values()].map(({ y }) => y)));
-
     expect(touchedBy(crowded)).toEqual([]);
-    // La tour du roque passe par-dessus le roi, de cette hauteur.
+
+    pieces.show(positionOf(new Chess('4k3/8/8/8/8/8/8/5RKR w - - 0 1')));
+    const over = film(pieces, [{ kind: 'move', from: 'h1', to: 'e1' }]);
+    const highest = Math.max(...over.steps.flatMap((places) => [...places.values()].map(({ y }) => y)));
+
+    expect(touchedBy(over)).toEqual([]);
+    // Une tour qui survole un roi passe au-dessus de lui, de cette hauteur.
     expect(highest - BOARD.thickness - extentOf(find('white-king')).height).toBeCloseTo(hand.clearance / 1000, 3);
   });
 });
