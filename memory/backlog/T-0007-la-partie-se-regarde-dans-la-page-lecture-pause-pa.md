@@ -4,7 +4,9 @@
 > statut : ouvert · origine : J-2026-12-29-N · besoin : B-0002 · après : T-0006 · lu : backlog@ee18347e
 
 Les commandes, utilisables au doigt comme à la souris, et le PGN collé ou ouvert depuis un
-fichier. Revenir en arrière compte dans le pas à pas.
+fichier. Revenir en arrière compte dans le pas à pas. chess.js refuse un fichier de plusieurs
+parties : choisir de le dire, ou de lire la première. Il refuse aussi deux commentaires de suite,
+`{ a } { b }`, qu'un export annoté peut contenir : essayer de vrais exports.
 
 ## Fait quand
 

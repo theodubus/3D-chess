@@ -10,6 +10,6 @@ versionné. Il range aussi un lien vers le code source et vers `licences.txt`.
 
 ## Fait quand
 
-- [ ] un test montre que la caméra ne passe ni sous la table ni à travers elle, et que la table reste entière au départ
+- [ ] un test montre que la caméra ne passe ni sous la table ni à travers elle, et que la vue de départ garde entier ce que D-0005 choisit : l'échiquier, ou la table
 - [ ] un test montre que les valeurs copiées depuis le panneau, remises dans le fichier de configuration, redonnent la même vue
 - [ ] essayé par Playwright, au doigt et à la souris

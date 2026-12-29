@@ -4,8 +4,8 @@
 > statut : ouvert · origine : J-2026-12-29-B · lu : backlog@e3b0c442 · après : B-0001
 
 La table, le plateau, les pièces et leurs ombres ; un PGN collé ou ouvert se lit avec
-lecture, pause, pas à pas et vitesse. Les pièces viennent d'un modèle CC0 vérifié, ou
-sont générées en code, sauf le cavalier, qui demande un modèle.
+lecture, pause, pas à pas et vitesse. Les pièces sont générées en code, le cavalier compris
+(ADR-0002@8bf5de72).
 
 ## Satisfait quand
 

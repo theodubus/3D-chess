@@ -1,3 +1,4 @@
+import { Chess } from 'chess.js';
 import {
   CircleGeometry,
   Color,
@@ -7,11 +8,14 @@ import {
   MeshStandardMaterial,
   Scene,
 } from 'three';
-import { createTable } from './table';
+import { positionOf } from '../game/position';
+import { createBoard } from './board';
+import { createPieces } from './pieces';
+import { TABLE, createTable } from './table';
 
 const FLOOR_RADIUS = 4;
 // Demi-côté de la zone où la lumière calcule des ombres : la table et ses abords.
-const SHADOW_HALF_SIZE = 1.5;
+const SHADOW_HALF_SIZE = 1.1;
 
 /** La scène complète, sans caméra ni rendu : elle se construit sans navigateur. */
 export function createScene(): Scene {
@@ -27,7 +31,12 @@ export function createScene(): Scene {
   floor.receiveShadow = true;
   scene.add(floor);
 
-  scene.add(createTable());
+  const board = createBoard();
+  board.position.y = TABLE.height;
+  board.add(createPieces(positionOf(new Chess())));
+  const table = createTable();
+  table.add(board);
+  scene.add(table);
 
   const ambient = new HemisphereLight(0xfff1dc, 0x3a2f28, 0.9);
   ambient.name = 'ambient-light';
@@ -44,8 +53,9 @@ export function createScene(): Scene {
   key.shadow.camera.bottom = -SHADOW_HALF_SIZE;
   key.shadow.camera.near = 0.5;
   key.shadow.camera.far = 8;
-  // Sans ce décalage, une surface éclairée s'ombre elle-même par bandes.
-  key.shadow.normalBias = 0.01;
+  // Sans ce décalage, une surface éclairée s'ombre elle-même par bandes ; plus
+  // grand, il décollerait les pièces de leur ombre.
+  key.shadow.normalBias = 0.002;
   scene.add(key);
 
   return scene;

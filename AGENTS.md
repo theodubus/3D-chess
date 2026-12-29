@@ -6,7 +6,8 @@ par le moteur ShallowRed, compilé en WebAssembly et jamais modifié ici.
 
 - **Pile** : TypeScript, Vite, three.js ; règles d'échecs par chess.js ; tests par vitest.
 - **Structure** : `index.html` et `src/main.ts` branchent la page au navigateur ;
-  `src/scene/` construit la scène et la dessine, testé sans navigateur, chaque test à
+  `src/game/` lit une partie et en fait des gestes, sans connaître la scène ; `src/scene/`
+  construit la scène et la dessine. Les deux sont testés sans navigateur, chaque test à
   côté de son module.
 - **Commandes** : `npm ci`, puis `npm run dev` (la page), `lint`, `typecheck`, `test`,
   `build`, `preview` (la page construite). `.github/workflows/project.yml` lance lint,
