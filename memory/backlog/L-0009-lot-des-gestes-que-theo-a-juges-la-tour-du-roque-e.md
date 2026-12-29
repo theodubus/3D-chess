@@ -6,3 +6,9 @@
 Ce que Théo a trouvé bizarre dans les gestes, dans `src/scene/pieces.ts` et `src/scene/carry.ts`. La
 tour du roque n'attend rien. S'il choisit une autre façon de prendre (B-0016), sa tâche rejoint ce lot
 avant qu'il parte, ou le suivant. T-0018 s'y ajoute : sans elle, il juge parfois la mauvaise version.
+
+## Revues
+
+### Passe 1 — 2026-12-29
+
+Commits : 62cb634..b790fdd
