@@ -1,7 +1,7 @@
 <!-- socle: couche=backlog zone=publique -->
 # T-0028 — Les deux joueurs mènent toutes les pièces à la main, sans que rien ne se traverse
 
-> statut : ouvert · origine : J-2026-12-29-BX · besoin : B-0004 · lu : backlog@942f7c95 · après : T-0027
+> statut : en cours · origine : J-2026-12-29-BX · besoin : B-0004 · lu : backlog@942f7c95 · après : T-0027
 
 Le premier critère de Théo (D-0017), pour les deux couleurs : aller chercher la pièce, la porter, la poser, revenir. Une
 prise se mène d'une seule main, comme dans l'essai ; le roque aussi. Une promotion se fait de la main gauche, la seule qui
