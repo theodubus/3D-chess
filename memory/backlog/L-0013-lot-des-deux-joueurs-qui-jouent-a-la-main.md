@@ -5,3 +5,9 @@
 
 Tout ce qui fait bouger un corps : le modèle, son squelette, la main qui va à la pièce et ce qu'elle évite. À la fin, la page
 en ligne montre deux joueurs qui jouent une partie, et Théo la voit avant que les petits gestes commencent.
+
+## Revues
+
+### Passe 1 — 2026-12-29
+
+Commits : 43a2e92..816d6f8
