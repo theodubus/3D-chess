@@ -4,5 +4,6 @@
     "types": ["node"],
     "erasableSyntaxOnly": true
   },
-  "include": ["."]
+  "include": ["."],
+  "exclude": ["look/sheet-page.ts"]
 }

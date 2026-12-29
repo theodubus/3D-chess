@@ -21,12 +21,39 @@ const SIMD_PROBE = new Uint8Array([
 ]);
 const hasSimd = () => WebAssembly.validate(SIMD_PROBE);
 
-async function download(name: string) {
-  // GitHub Pages dit de garder un fichier dix minutes : sans cette question au serveur, une page
-  // neuve pourrait parler à l'ancien moteur.
-  const response = await fetch(`engine/${name}.wasm`, { cache: 'no-cache' });
-  if (!response.ok) throw new Error(`Le moteur n’a pas pu être téléchargé (${String(response.status)}).`);
-  return response.arrayBuffer();
+export type ModuleName = 'shallowred-threads' | 'shallowred-simd' | 'shallowred';
+
+/** Reçoit le nom du module qui se télécharge, et combien d'octets en sont arrivés, décompressés. */
+export type OnDownload = (name: ModuleName, received: number) => void;
+
+// À qui s'est connecté en dernier : deux connexions attendent le même téléchargement.
+let onDownload: OnDownload = () => undefined;
+
+/** Compte les octets qui passent. */
+function counter(name: ModuleName) {
+  let received = 0;
+  return new TransformStream<Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>>({
+    transform(chunk, controller) {
+      received += chunk.length;
+      onDownload(name, received);
+      controller.enqueue(chunk);
+    },
+  });
+}
+
+async function download(name: ModuleName) {
+  let status: number;
+  try {
+    // GitHub Pages dit de garder un fichier dix minutes : sans cette question au serveur, une page
+    // neuve pourrait parler à l'ancien moteur.
+    const response = await fetch(`engine/${name}.wasm`, { cache: 'no-cache' });
+    status = response.status;
+    if (response.ok && response.body)
+      return await new Response(response.body.pipeThrough(counter(name))).arrayBuffer();
+  } catch (cause) {
+    throw new Error('Le téléchargement du moteur a échoué. Vérifiez la connexion, puis réessayez.', { cause });
+  }
+  throw new Error(`Le moteur n’a pas pu être téléchargé (${String(status)}).`);
 }
 
 /** Ne charge qu'une fois par page ; un échec laisse réessayer. */
@@ -57,9 +84,9 @@ const START_LIMIT = 15_000;
 const NEVER = 2_147_483_647;
 
 /**
- * Démarre le moteur à fils, ou échoue en arrêtant ses Workers. La copie, elle, attend sans fin un
- * Worker qui ne démarre pas, et laisse perdre son erreur comme son propre délai : tant que le moteur
- * n'a pas répondu, les deux se jugent donc ici, sans qu'elle en sache rien.
+ * Démarre le moteur à fils, ou échoue en arrêtant ses Workers. Tant qu'il n'a pas répondu, une erreur
+ * ou un silence se jugent ici : la copie les perdait et attendait sans fin, jusqu'au commit 2054b35 de
+ * son dépôt. Elle les voit maintenant ; ce filet reste devant elle.
  */
 async function startThreads(onFailure: (message: string) => void): Promise<Engine> {
   const loaded = await loadThreads();
@@ -111,7 +138,11 @@ let threadsFailed = false;
  * isolée (`scripts/isolation.ts`), la mémoire partagée qu'elle donne, et le SIMD. Les modules ne se
  * téléchargent qu'ici, à la première connexion. `onFailure` : le moteur s'est arrêté ensuite.
  */
-export async function connectEngine(onFailure: (message: string) => void): Promise<Connection> {
+export async function connectEngine(
+  onFailure: (message: string) => void,
+  progress: OnDownload = () => undefined,
+): Promise<Connection> {
+  onDownload = progress;
   const isolated = globalThis.crossOriginIsolated && typeof SharedArrayBuffer === 'function';
   if (isolated && hasSimd() && !threadsFailed) {
     try {

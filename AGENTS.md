@@ -12,7 +12,7 @@ par le moteur ShallowRed, compilé en WebAssembly et jamais modifié ici.
   retouchées. Tout est testé sans navigateur, chaque test à côté de son module.
 - **Commandes** : `npm ci`, puis `npm run dev` (la page), `lint`, `typecheck`, `test`,
   `build`, `preview` (la page construite), `engine` (le moteur, facultatif ; ses essais, au
-  README). `.github/workflows/project.yml` lance tout sur chaque pull request, puis publie la
+  README), `look:page` (des captures). `.github/workflows/project.yml` lance tout sur chaque pull request, puis publie la
   page à chaque fusion : https://theodubus.github.io/3D-chess/.
 - **Avant de concevoir ou d'écrire du code**, lire le cadrage,
   `memory/archives/cadrage.md`, en entier : ses décisions du 29 octobre 2026, puis le

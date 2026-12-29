@@ -35,6 +35,12 @@ const FACING: Record<Color, number> = { w: Math.PI / 7, b: (8 * Math.PI) / 7 };
 // serrées sans se toucher.
 const ASIDE = { fromBoard: 0.035, fromMiddle: 0.03, spacing: 0.048, perFile: 6 };
 
+/** Une chose posée sur la table, au-dessus de laquelle les pièces passent. */
+export interface Obstacle {
+  /** Jusqu'où elle monte sous une pièce de ce rayon, à cet endroit : 0 si elle n'y touche pas. */
+  topUnder(at: Vector3, radius: number): number;
+}
+
 /** Une pièce de la scène, qui sait laquelle elle est. */
 export class PieceMesh extends Mesh<BufferGeometry, MeshStandardMaterial> {
   constructor(
@@ -75,6 +81,7 @@ export class PieceSet extends Group {
   readonly aside = new Group();
   /** La main qui porte les pièces, lue au début de chaque geste : la changer change le suivant. */
   hand: Hand = HAND;
+  obstacle: Obstacle | undefined;
   private rows: Record<Color, Row<PieceMesh>> = { w: [], b: [] };
   private readonly forms = new Map<PieceSymbol, Form>();
   private readonly materials = {
@@ -247,9 +254,11 @@ export class PieceSet extends Group {
     const { radius } = this.formOf(type);
     const laidAside = Object.values(this.rows).flat().filter((mesh) => mesh !== undefined);
     const others = [...this.standing.values(), ...laidAside];
-    return ({ x, z }) => {
+    return (at) => {
+      const { x, z } = at;
       const fromMiddle = Math.max(Math.abs(x), Math.abs(z));
       let top = meets(fromMiddle, BOARD_SIDE / 2 + radius) ? BOARD.thickness : 0;
+      top = Math.max(top, this.obstacle?.topUnder(at, radius) ?? 0);
       for (const { piece, position } of others) {
         const other = this.formOf(piece.type);
         const apart = Math.hypot(x - position.x, z - position.z);

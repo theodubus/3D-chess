@@ -8,6 +8,6 @@ voie à fils puis le repli, une cadence courte et des gestes rapides. Puis la pa
 
 ## Fait quand
 
-- [ ] un script joue une partie entière sur la page construite, par chaque voie, et compare à chaque demi-coup la scène, chess.js et le dernier coup du moteur
-- [ ] ce script tourne en CI, ou l'ADR dit pourquoi il n'y tourne pas
+- [x] un script joue une partie entière sur la page construite, par chaque voie, et compare à chaque demi-coup la scène, chess.js et le dernier coup du moteur
+- [x] ce script tourne en CI, ou l'ADR dit pourquoi il n'y tourne pas
 - [ ] Théo a le lien de la page en ligne, ouverte d'abord par l'agent, avec quoi y regarder

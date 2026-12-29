@@ -1,5 +1,5 @@
 // @ts-nocheck
-// https://github.com/theodubus/chess/blob/9543aeb807199d96c2911389a5951cb48cca6e91/ui/src/engine/web/threads/threadWorker.ts
+// https://github.com/theodubus/chess/blob/2054b35899fc1b609fc9281b1fc076ac37a945a7/ui/src/engine/web/threads/threadWorker.ts
 // Copié sans changement par `npm run engine`, sous licence AGPL-3.0-or-later : ne pas modifier ici.
 /**
  * Un Worker du moteur à fils, dans le navigateur : le fil UCI ou un Worker

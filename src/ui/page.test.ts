@@ -3,6 +3,8 @@ import { Chess, type Piece, SQUARES, type Square } from 'chess.js';
 import { type Camera, DirectionalLight, type Object3D } from 'three';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import html from '../../index.html?raw';
+import type { ClockBudget } from '../../vendor/shallowred/src/GameClock';
+import type { Player, StartPlayer } from '../engine/player';
 import { positionOf } from '../game/position';
 import specialMoves from '../game/special-moves.pgn?raw';
 import { BOARD, squareCenter } from '../scene/board';
@@ -85,14 +87,14 @@ function tune(name: string, value: number) {
   field.dispatchEvent(new Event('input'));
 }
 
-/** Recharge la page, avec ces réglages. */
-function open(settings: Settings = SETTINGS) {
+/** Recharge la page, avec ces réglages, et ce qui y trouve un moteur. */
+function open(settings: Settings = SETTINGS, findPlayer?: () => Promise<StartPlayer | undefined>) {
   document.documentElement.innerHTML = html.replace(/<script[^]*<\/script>|<link[^>]*>/g, '');
   const view = elementOf('#view', HTMLCanvasElement);
   vi.spyOn(view, 'clientWidth', 'get').mockReturnValue(640);
   vi.spyOn(view, 'clientHeight', 'get').mockReturnValue(360);
   renderer = fakeRenderer();
-  startPage(renderer, specialMoves, settings);
+  startPage(renderer, specialMoves, settings, findPlayer);
 }
 
 /** Laisse la page dessiner jusqu'à ce que rien ne bouge ; rend le temps passé, en secondes. */
@@ -521,6 +523,226 @@ describe('les réglages', () => {
     vi.advanceTimersByTime(1000);
 
     expect(renderer.render.mock.calls.length).toBeGreaterThan(drawn + 30);
+  });
+});
+
+/** Un moteur qui joue ces coups, puis réfléchit sans fin, et note ce qu'on lui laisse de temps. */
+class FakePlayer implements Player {
+  readonly budgets: ClockBudget[] = [];
+  readonly dispose = vi.fn(() => Promise.resolve());
+  /** Donne le coup qu'il cherche encore, ou le fait échouer. */
+  answer: (move: string) => void = () => undefined;
+  break: (error: Error) => void = () => undefined;
+
+  private readonly moves: string[];
+
+  constructor(moves: string[]) {
+    this.moves = [...moves];
+  }
+
+  search(_: string, budget: () => ClockBudget): Promise<string> {
+    this.budgets.push(budget());
+    const move = this.moves.shift();
+    if (move !== undefined) return Promise.resolve(move);
+    return new Promise((resolve, reject) => {
+      this.answer = resolve;
+      this.break = reject;
+    });
+  }
+}
+
+describe('la partie en direct', () => {
+  const FOOLS_MATE = ['f2f3', 'e7e5', 'g2g4', 'd8h4'];
+  const notice = () => elementOf('#notice', HTMLElement);
+  const shown = (selector: string) => !elementOf(selector, HTMLElement).hidden;
+  const pass = (seconds: number) => vi.advanceTimersByTimeAsync(seconds * 1000);
+  const clock = () => renderer.render.mock.lastCall?.[0].getObjectByName('clock');
+  const select = (selector: string, value: string) => {
+    const field = elementOf(selector, HTMLSelectElement);
+    field.value = value;
+    field.dispatchEvent(new Event('change'));
+  };
+
+  /** Ouvre la page avec un moteur qui joue ces coups, et lance une partie. */
+  async function launch(moves: string[], { control = '60000 0', gestures = 'stops', before = () => {} } = {}) {
+    const player = new FakePlayer(moves);
+    open(SETTINGS, () => Promise.resolve(() => Promise.resolve(player)));
+    await pass(0);
+    before();
+    click('#live-open');
+    select('#live-control', control);
+    select('#live-clock', gestures);
+    click('#live-start');
+    await pass(0);
+    return player;
+  }
+
+  it('n’est proposée que si la page a un moteur', async () => {
+    open(SETTINGS, () => Promise.resolve(undefined));
+    await pass(0);
+    expect(shown('#live-open')).toBe(false);
+    open();
+    await pass(0);
+    resized();
+    expect([shown('#live-open'), clock()?.visible]).toEqual([false, false]);
+
+    await launch([]);
+    expect(shown('#live-panel')).toBe(false);
+    click('#stop');
+    await pass(0.1);
+    expect(shown('#live-open')).toBe(true);
+  });
+
+  it('prend la place de la lecture : ses commandes, et la pendule sur la table', async () => {
+    await launch([], {
+      before: () => {
+        paste(`${specialMoves}\n\n1. d4 *`);
+        vi.advanceTimersByTime(2000);
+      },
+    });
+    await pass(0.1);
+
+    expect([shown('#choices'), shown('#stop'), shown('#notice')]).toEqual([false, true, false]);
+    for (const name of ['#start', '#previous', '#next']) expect(button(name).disabled).toBe(true);
+    expect([status(), playLabel()]).toEqual(['Position de départ', 'Pause']);
+    expect(document.activeElement).toBe(button('#play'));
+    expect(clock()?.visible).toBe(true);
+    await pass(5);
+    expect(seen()).toEqual(expected(0));
+  });
+
+  it.each([
+    ['stops', '180000 2000', 180_000, 2000],
+    ['runs', '60000 0', 60_000, 0],
+  ])('suit les choix du volet jusqu’à la pendule : %s, %s', async (gestures, control, initial, increment) => {
+    const player = await launch(FOOLS_MATE.slice(0, 2), { control, gestures });
+    await pass(3);
+    const [white, black, again] = player.budgets;
+
+    expect(white).toEqual({ wtime: initial, btime: initial, winc: increment, binc: increment });
+    // Le geste des blancs dure une demi-seconde, que la pendule compte ou non ; la réflexion, rien.
+    const spent = initial + increment - (black?.wtime ?? NaN);
+    if (gestures === 'stops') expect(spent).toBe(0);
+    else expect(spent).toBeGreaterThan(400);
+    expect(spent).toBeLessThan(700);
+    expect(again?.wtime).toBe(black?.wtime);
+  });
+
+  it('va jusqu’au mat, le dit, et se rejoue ensuite comme les autres', async () => {
+    const player = await launch(FOOLS_MATE);
+    await pass(1.5);
+    expect(notice().hidden).toBe(true);
+    await pass(5);
+
+    const pgn = '1. f3 e5 2. g4 Qh4# 0-1';
+    expect(notice().textContent).toBe('Échec et mat : les noirs gagnent.');
+    expect([shown('#notice'), shown('#choices'), shown('#stop')]).toEqual([true, true, false]);
+    expect([status(), playLabel(), seen()]).toEqual(['2… Qh4#', 'Lecture', expected(4, pgn)]);
+    expect(player.dispose).toHaveBeenCalledOnce();
+    const drawn = renderer.render.mock.calls.length;
+    settle();
+    expect(renderer.render).toHaveBeenCalledTimes(drawn);
+
+    click('#previous');
+    settle();
+    expect([status(), seen(), clock()?.visible]).toEqual(['2. g4', expected(3, pgn), true]);
+    click('#start');
+    click('#play');
+    settle();
+    expect(seen()).toEqual(expected(4, pgn));
+
+    paste('1. d4 *');
+    settle();
+    expect([notice().hidden, clock()?.visible]).toEqual([true, false]);
+  });
+
+  it('se suspend et reprend par le bouton de lecture', async () => {
+    await launch(FOOLS_MATE);
+    await pass(0.2);
+    click('#play');
+    await pass(0.1);
+    const drawn = renderer.render.mock.calls.length;
+    await pass(30);
+    expect([playLabel(), status()]).toEqual(['Lecture', '1. f3']);
+    expect(renderer.render).toHaveBeenCalledTimes(drawn);
+    expect(seen).toThrow('pièce hors de toute case');
+
+    click('#play');
+    expect(playLabel()).toBe('Pause');
+    await pass(5);
+    expect(status()).toBe('2… Qh4#');
+  });
+
+  it('va à la vitesse des commandes, choisie avant ou pendant', async () => {
+    /** Le temps que prennent les quatre coups, en secondes. */
+    const last = async () => {
+      const start = performance.now();
+      while (!shown('#notice')) await pass(0.05);
+      return (performance.now() - start) / 1000;
+    };
+    await launch(FOOLS_MATE);
+    const normal = await last();
+    await launch(FOOLS_MATE, { before: () => { select('#speed', '4'); } });
+    const chosenBefore = await last();
+    await launch(FOOLS_MATE);
+    select('#speed', '4');
+    const chosenDuring = await last();
+
+    expect(normal / chosenBefore).toBeGreaterThan(3);
+    expect(chosenDuring).toBeCloseTo(chosenBefore, 1);
+  });
+
+  it('s’arrête à la demande, la pièce en l’air posée, et rend le clavier', async () => {
+    const player = await launch(FOOLS_MATE);
+    await pass(0.2);
+    button('#stop').focus();
+    click('#stop');
+    expect(shown('#stop')).toBe(true);
+    await pass(1);
+
+    expect(notice().textContent).toBe('Partie arrêtée.');
+    expect(seen()).toEqual(expected(1, '1. f3 *'));
+    expect(document.activeElement).toBe(button('#play'));
+    expect([player.budgets.length, player.dispose.mock.calls.length]).toEqual([1, 1]);
+    // Un second toucher, arrivé quand tout est fini.
+    click('#stop');
+    settle();
+    expect(notice().textContent).toBe('Partie arrêtée.');
+  });
+
+  it('laisse le clavier où il est quand elle finit seule', async () => {
+    await launch(FOOLS_MATE);
+    elementOf('#speed', HTMLSelectElement).focus();
+    await pass(5);
+    expect(shown('#notice')).toBe(true);
+    expect(document.activeElement).toBe(elementOf('#speed', HTMLSelectElement));
+  });
+
+  it('ne dessine, pendant une réflexion, que lorsque la pendule change', async () => {
+    const player = await launch(FOOLS_MATE.slice(0, 1));
+    await pass(2);
+    renderer.render.mockClear();
+    await pass(10);
+    expect(renderer.render.mock.calls.length).toBeGreaterThanOrEqual(9);
+    expect(renderer.render.mock.calls.length).toBeLessThanOrEqual(11);
+
+    player.answer('e7e5');
+    await pass(1);
+    expect(renderer.render.mock.calls.length).toBeGreaterThan(30);
+    expect(seen()).toEqual(expected(2, '1. f3 e5 *'));
+  });
+
+  it('dit une panne du moteur, même pendant la pause', async () => {
+    const player = await launch(FOOLS_MATE.slice(0, 1));
+    await pass(2);
+    click('#play');
+    await pass(2);
+    player.break(new Error('Le moteur s’est arrêté.'));
+    await pass(0.1);
+
+    expect(notice().textContent).toBe('Partie interrompue. Le moteur s’est arrêté.');
+    expect([playLabel(), shown('#choices')]).toEqual(['Lecture', true]);
+    expect(player.dispose).toHaveBeenCalledOnce();
   });
 });
 

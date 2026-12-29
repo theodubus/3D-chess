@@ -46,6 +46,8 @@ jobs:
       # Le vrai moteur répond, dans Node puis dans la page construite, avec le Chrome de la machine.
       - run: npm run check:transport
       - run: npm run check:browser
+      # Une partie entière, par chaque voie du moteur (ADR-0016).
+      - run: npm run check:game
       - run: npm run build
       # Rien ne se publie sans le moteur qu'on a comparé.
       - run: npm run check:engine

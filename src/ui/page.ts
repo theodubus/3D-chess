@@ -1,12 +1,17 @@
+import type { Player, StartPlayer } from '../engine/player';
+import { LiveGame } from '../game/live';
 import { readPgn } from '../game/pgn';
 import { Playback } from '../game/playback';
 import { TableCamera } from '../scene/camera';
 import { HAND } from '../scene/carry';
+import { TableClock } from '../scene/clock';
 import { createPieces } from '../scene/pieces';
 import { createScene, setLight } from '../scene/scene';
 import { SETTINGS, type Settings } from '../scene/settings';
 import { type ViewRenderer, renderView } from '../scene/view';
 import { elementOf } from './element';
+import { describeEnd } from './ending';
+import { connectLivePanel } from './live-panel';
 import { connectPgnPanel } from './pgn-panel';
 import { connectSettingsPanel } from './settings-panel';
 import { watchVersion } from './version';
@@ -15,14 +20,26 @@ import { watchVersion } from './version';
 // elle était au lieu de rattraper d'un coup le temps passé.
 const LONGEST_FRAME = 100;
 
-/** Branche les commandes de la page sur cette partie, et la partie sur la scène. */
-export function startPage(renderer: ViewRenderer, pgn: string, settings: Settings = SETTINGS): void {
+/**
+ * Branche les commandes de la page sur cette partie, et la partie sur la scène. Une partie en
+ * direct n'est proposée que si `findPlayer` trouve un moteur.
+ */
+export function startPage(
+  renderer: ViewRenderer,
+  pgn: string,
+  settings: Settings = SETTINGS,
+  findPlayer: () => Promise<StartPlayer | undefined> = () => Promise.resolve(undefined),
+): void {
   const game = readPgn(pgn);
   const pieces = createPieces(game.start);
-  const scene = createScene(pieces);
+  const clock = new TableClock();
+  clock.visible = false;
+  const scene = createScene(pieces, settings.light, clock);
   const view = elementOf('#view', HTMLCanvasElement);
   const camera = new TableCamera(settings.near, view);
   const playback = new Playback(pieces, game);
+  /** La partie en direct, tant qu'elle dure, et qui y joue : la lecture ne reprend qu'après. */
+  let live: { leader: LiveGame; player: Player } | undefined;
 
   const status = elementOf('#status', HTMLOutputElement);
   const start = elementOf('#start', HTMLButtonElement);
@@ -30,36 +47,70 @@ export function startPage(renderer: ViewRenderer, pgn: string, settings: Setting
   const play = elementOf('#play', HTMLButtonElement);
   const next = elementOf('#next', HTMLButtonElement);
   const speed = elementOf('#speed', HTMLSelectElement);
+  const choices = elementOf('#choices', HTMLElement);
+  const stop = elementOf('#stop', HTMLButtonElement);
   const notice = elementOf('#notice', HTMLElement);
 
+  const say = (text: string) => {
+    notice.textContent = text;
+    notice.hidden = text === '';
+  };
+
   const refresh = () => {
-    const { ply } = playback;
+    const { ply } = live?.leader ?? playback;
     const move = ply
       ? `${String(ply.number)}${ply.color === 'w' ? '.' : '…'} ${ply.san}`
       : 'Position de départ';
     // Récrit à chaque image, le même texte serait relu par un lecteur d'écran.
     if (status.textContent !== move) status.textContent = move;
-    start.disabled = playback.atStart;
-    previous.disabled = playback.atStart;
-    next.disabled = playback.atEnd;
-    play.setAttribute('aria-label', playback.playing ? 'Pause' : 'Lecture');
+    start.disabled = live !== undefined || playback.atStart;
+    previous.disabled = start.disabled;
+    next.disabled = live !== undefined || playback.atEnd;
+    const playing = live ? !live.leader.paused : playback.playing;
+    play.setAttribute('aria-label', playing ? 'Pause' : 'Lecture');
+    choices.hidden = live !== undefined;
+    stop.hidden = live === undefined;
   };
 
-  // Les images ne se demandent que tant que quelque chose bouge.
+  /**
+   * Montre où en est la partie en direct ; vrai si la pendule a changé. Finie, elle passe à la
+   * lecture, qui la rejoue comme les autres.
+   */
+  const followLive = ({ leader, player }: { leader: LiveGame; player: Player }) => {
+    const { game, remaining, running, end, moving } = leader;
+    if (end && !moving) {
+      live = undefined;
+      void player.dispose();
+      playback.load(game);
+      playback.goTo(game.plies.length);
+      say(describeEnd(end));
+      if (document.activeElement === stop) play.focus();
+    }
+    return clock.show(remaining, running);
+  };
+
+  // Les images ne se demandent que tant que quelque chose bouge, ou peut se mettre à bouger : le
+  // moteur répond quand il veut. Elles ne se dessinent que si quelque chose y a changé.
   let drawing = false;
+  let stale: boolean | undefined;
   let last: number | undefined;
   const draw = (now: number) => {
     const seconds = Math.min(now - (last ?? now), LONGEST_FRAME) / 1000;
-    playback.advance(seconds);
+    const playing = live?.leader ?? playback;
+    if (playing.moving || camera.turning) stale = true;
+    playing.advance(seconds);
     camera.turn(seconds);
-    renderer.render(scene, camera);
+    if (live && followLive(live)) stale = true;
+    if (stale) renderer.render(scene, camera);
+    stale = false;
     refresh();
-    drawing = playback.moving || camera.turning;
+    drawing = live !== undefined || playback.moving || camera.turning;
     last = drawing ? now : undefined;
     if (drawing) requestAnimationFrame(draw);
   };
   const wake = () => {
     refresh();
+    stale = true;
     if (!drawing) requestAnimationFrame(draw);
     drawing = true;
   };
@@ -77,8 +128,13 @@ export function startPage(renderer: ViewRenderer, pgn: string, settings: Setting
     playback.previous();
   });
   onClick(play, () => {
-    if (playback.playing) playback.pause();
+    if (live?.leader.paused) live.leader.resume();
+    else if (live) live.leader.pause();
+    else if (playback.playing) playback.pause();
     else playback.play();
+  });
+  onClick(stop, () => {
+    live?.leader.stop();
   });
   onClick(next, () => {
     playback.next();
@@ -93,6 +149,7 @@ export function startPage(renderer: ViewRenderer, pgn: string, settings: Setting
   let handSpeed = settings.speed;
   const setSpeed = () => {
     playback.speed = Number(speed.value) * handSpeed;
+    if (live) live.leader.speed = playback.speed;
   };
   speed.addEventListener('change', setSpeed);
   const apply = (tuned: Settings) => {
@@ -115,10 +172,24 @@ export function startPage(renderer: ViewRenderer, pgn: string, settings: Setting
   if (camera.turning) wake();
 
   connectPgnPanel((chosen, others) => {
-    notice.hidden = !others;
+    say(others ? 'Ce PGN contient plusieurs parties : voici la première.' : '');
+    clock.visible = false;
     playback.load(chosen);
     playback.play();
     wake();
+  });
+  void findPlayer().then((startPlayer) => {
+    if (!startPlayer) return;
+    elementOf('#live-open', HTMLButtonElement).hidden = false;
+    connectLivePanel(startPlayer, (player, chosen) => {
+      say('');
+      clock.visible = true;
+      live = { leader: new LiveGame(pieces, player, chosen), player };
+      setSpeed();
+      wake();
+      // Le bouton qui vient d'ouvrir le volet s'efface : le clavier passe à la commande d'après.
+      play.focus();
+    });
   });
 
   new ResizeObserver(() => {

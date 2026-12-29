@@ -22,11 +22,11 @@
       </div>
     </main>
 
-    <section id="pgn-panel" aria-label="Choisir une partie" hidden>
+    <section id="pgn-panel" class="panel" aria-label="Choisir une partie" hidden>
       <div id="examples" role="group" aria-label="Parties en exemple"></div>
       <label for="pgn-text">Ou collez une partie en PGN</label>
       <textarea id="pgn-text" rows="3" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="1. e4 e5 2. Nf3 …"></textarea>
-      <p id="pgn-error" role="alert" hidden></p>
+      <p id="pgn-error" class="error" role="alert" hidden></p>
       <div class="row">
         <button id="pgn-read" type="button">Jouer cette partie</button>
         <label class="button">
@@ -37,8 +37,30 @@
       </div>
     </section>
 
+    <section id="live-panel" class="panel" aria-label="Lancer une partie en direct" hidden>
+      <p>ShallowRed joue contre lui-même. La première partie télécharge le moteur : 7 Mo.</p>
+      <div id="live-settings">
+        <label for="live-control">Temps de chaque joueur</label>
+        <select id="live-control"></select>
+        <label for="live-clock">Pendule pendant un geste</label>
+        <select id="live-clock">
+          <option value="stops">Arrêtée</option>
+          <option value="runs">Qui tourne</option>
+        </select>
+      </div>
+      <div id="live-loading" hidden>
+        <p id="live-task" role="status"></p>
+        <progress id="live-progress" aria-labelledby="live-task"></progress>
+      </div>
+      <p id="live-error" class="error" role="alert" hidden></p>
+      <div class="row">
+        <button id="live-start" type="button">Commencer</button>
+        <button id="live-close" type="button">Fermer</button>
+      </div>
+    </section>
+
     <footer>
-      <p id="notice" role="status" hidden>Ce PGN contient plusieurs parties : voici la première.</p>
+      <p id="notice" role="status" hidden></p>
       <p id="update" role="status" hidden>
         Une version plus récente est en ligne.
         <button id="reload" type="button">Recharger</button>
@@ -66,7 +88,11 @@
           <option value="2">2 ×</option>
           <option value="4">4 ×</option>
         </select>
-        <button id="pgn-open" type="button" aria-expanded="false" aria-controls="pgn-panel">Autre partie</button>
+        <div id="choices" class="row">
+          <button id="pgn-open" type="button" aria-expanded="false" aria-controls="pgn-panel">Autre partie</button>
+          <button id="live-open" type="button" aria-expanded="false" aria-controls="live-panel" hidden>En direct</button>
+        </div>
+        <button id="stop" type="button" hidden>Arrêter la partie</button>
       </div>
     </footer>
     <script type="module" src="/src/main.ts"></script>

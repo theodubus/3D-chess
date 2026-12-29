@@ -11,6 +11,7 @@ import {
 } from 'three';
 import { positionOf } from '../game/position';
 import { createBoard } from './board';
+import type { TableClock } from './clock';
 import { type PieceSet, createPieces } from './pieces';
 import { type Light, SETTINGS } from './settings';
 import { TABLE, createTable } from './table';
@@ -23,11 +24,13 @@ const LIGHT_DISTANCE = 4;
 
 /**
  * La scène complète, sans caméra ni rendu : elle se construit sans navigateur.
- * Qui anime les pièces donne les siennes ; sinon, elles sont à leur départ.
+ * Qui anime les pièces donne les siennes ; sinon, elles sont à leur départ. La pendule, si
+ * on en donne une, se pose sur la table, et les pièces l'évitent tant qu'elle se voit.
  */
 export function createScene(
   pieces: PieceSet = createPieces(positionOf(new Chess())),
   light: Light = SETTINGS.light,
+  clock?: TableClock,
 ): Scene {
   const scene = new Scene();
   scene.background = new Color(0x1d1a17);
@@ -47,6 +50,11 @@ export function createScene(
   pieces.aside.position.y = TABLE.height;
   const table = createTable();
   table.add(board, pieces.aside);
+  if (clock) {
+    clock.position.y = TABLE.height;
+    table.add(clock);
+    pieces.obstacle = clock;
+  }
   scene.add(table);
 
   const ambient = new HemisphereLight(0xfff1dc, 0x3a2f28);

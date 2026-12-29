@@ -1,0 +1,163 @@
+// Une partie en direct va-t-elle au bout dans la page construite, sans que la scène, chess.js et le
+// moteur se séparent ? Par le moteur à fils, puis par le repli : `npm run check:game`, après
+// `npm run engine`.
+//
+// Rien n'est changé à la page : on y clique comme un visiteur. Elle est écoutée de dehors, à chaque
+// coup que rend le moteur ; le précédent est alors posé, puisqu'il ne cherche qu'ensuite.
+import assert from 'node:assert/strict';
+import { Chess } from 'chess.js';
+import type { Browser, BrowserContextOptions, Page } from 'playwright-core';
+import type { Object3D } from 'three';
+import { launchChromium } from '../chromium.ts';
+import { serveSite } from './site.ts';
+
+/** Deux secondes, et un cinquième par coup : une cadence que la page n'offre pas, pour finir vite. */
+const QUICK = '2000 200';
+
+/** Ce que la page montrait à un instant : les pièces, écrites comme dans une FEN, et le dernier coup. */
+interface Shown {
+  pieces: string;
+  status: string;
+}
+interface Watch {
+  /** Chaque coup rendu par le moteur, et ce que la page montrait en le recevant. */
+  moves: ({ move: string } & Shown)[];
+  /** Les Workers que la page a démarrés, par leur fichier. */
+  workers: string[];
+  look: () => Shown;
+}
+type Watched = Window & { watch: Watch };
+
+/** Passe dans la page avant ses propres scripts. */
+function listen() {
+  let scene: Object3D | undefined;
+  const watch: Watch = {
+    moves: [],
+    workers: [],
+    look: () => {
+      const pieces = scene?.getObjectByName('pieces')?.children ?? [];
+      const ranks = [8, 7, 6, 5, 4, 3, 2, 1].map((rank) =>
+        'abcdefgh'.split('').map((file) => {
+          const square = scene?.getObjectByName(`square-${file}${String(rank)}`);
+          // Une dalle a son centre un demi-millimètre sous la pièce posée dessus.
+          const here = pieces.filter((piece) => square && piece.position.distanceTo(square.position) < 0.001);
+          const letters = here.map((mesh) => {
+            const { color, type } = (mesh as unknown as { piece: { color: string; type: string } }).piece;
+            return color === 'w' ? type.toUpperCase() : type;
+          });
+          return letters.join('+') || ' ';
+        }),
+      );
+      const written = ranks.map((rank) => rank.join('').replace(/ +/g, (empty) => String(empty.length)));
+      const seated = ranks.flat().filter((letters) => letters !== ' ').length;
+      return {
+        pieces: seated === pieces.length ? written.join('/') : `${written.join('/')}, et une pièce hors de toute case`,
+        status: document.querySelector('#status')?.textContent ?? '',
+      };
+    },
+  };
+
+  // three.js annonce ici chaque scène, pour l'outil qui l'inspecte.
+  const devtools = new EventTarget();
+  devtools.addEventListener('observe', (event) => {
+    const { detail } = event as CustomEvent<Object3D & { isScene?: boolean }>;
+    if (detail.isScene) scene = detail;
+  });
+  class ListenedWorker extends Worker {
+    constructor(url: string | URL, options?: WorkerOptions) {
+      super(url, options);
+      watch.workers.push(String(url));
+      this.addEventListener('message', ({ data }: MessageEvent<{ line?: string }>) => {
+        const move = /^bestmove (\S+)/.exec(data.line ?? '')?.[1];
+        if (move) watch.moves.push({ move, ...watch.look() });
+      });
+    }
+  }
+  Object.assign(window, { watch, __THREE_DEVTOOLS__: devtools, Worker: ListenedWorker });
+}
+
+/** Ce que chess.js attend de la page après ces coups. */
+function expected(chess: Chess): Shown {
+  const last = chess.history({ verbose: true }).at(-1);
+  const number = last ? new Chess(last.before).moveNumber() : 0;
+  return {
+    pieces: chess.fen().split(' ')[0] ?? '',
+    status: last ? `${String(number)}${last.color === 'w' ? '.' : '…'} ${last.san}` : 'Position de départ',
+  };
+}
+
+/** Comment la page doit annoncer cette fin. */
+function ending(chess: Chess): string {
+  if (chess.isCheckmate()) return `Échec et mat : les ${chess.turn() === 'w' ? 'noirs' : 'blancs'} gagnent.`;
+  if (chess.isStalemate()) return 'Pat : partie nulle.';
+  if (chess.isInsufficientMaterial()) return 'Plus assez de pièces pour mater : partie nulle.';
+  if (chess.isThreefoldRepetition()) return 'Même position pour la troisième fois : partie nulle.';
+  if (chess.isDrawByFiftyMoves()) return 'Cinquante coups sans prise ni coup de pion : partie nulle.';
+  return 'Temps écoulé';
+}
+
+async function start(page: Page, home: string) {
+  await page.addInitScript(listen);
+  await page.goto(home, { waitUntil: 'commit' });
+  await page.locator('#live-open').click();
+  // La page lit la cadence et la vitesse dans la valeur du choix : on y écrit plus court et plus vite.
+  await page.locator('#live-control').evaluate((field: HTMLSelectElement, quick) => {
+    if (field.selectedOptions[0]) field.selectedOptions[0].value = quick;
+  }, QUICK);
+  await page.locator('#speed').evaluate((field: HTMLSelectElement) => {
+    if (field.selectedOptions[0]) field.selectedOptions[0].value = '40';
+    field.dispatchEvent(new Event('change'));
+  });
+  await page.locator('#live-start').click();
+}
+
+async function playsGame(browser: Browser, home: string, worker: string, options: BrowserContextOptions) {
+  // Petite, l'image se dessine vite sans carte graphique.
+  const context = await browser.newContext({ viewport: { width: 320, height: 480 }, ...options });
+  const page = await context.newPage();
+  let error: Error | undefined;
+  const broken = new Promise<void>((resolve) => {
+    page.once('pageerror', (thrown) => {
+      error = thrown;
+      resolve();
+    });
+  });
+  const began = Date.now();
+  await start(page, home);
+  const notice = page.locator('#notice');
+  // Une page qui casse ne finira pas sa partie : ce qu'elle montrait dit déjà où.
+  await Promise.race([notice.waitFor({ timeout: 240_000 }), broken]);
+
+  const { moves, workers, last } = await page.evaluate(() => {
+    const { watch } = window as unknown as Watched;
+    return { moves: watch.moves, workers: watch.workers, last: watch.look() };
+  });
+  assert.ok(workers.length > 0 && workers.every((url) => url.includes(`/${worker}-`)), workers.join(' '));
+  const chess = new Chess();
+  for (const { move, ...shown } of moves) {
+    assert.deepEqual(shown, expected(chess), `avant ${move}, demi-coup ${String(chess.history().length + 1)}`);
+    chess.move(move);
+  }
+  assert.ifError(error);
+  const said = (await notice.textContent()) ?? '';
+  // Rendu trop tard, le dernier coup n'a pas été joué.
+  if (said.startsWith('Temps écoulé') && last.pieces !== expected(chess).pieces) chess.undo();
+  assert.deepEqual(last, expected(chess), 'à la fin');
+  assert.ok(said.startsWith(ending(chess)), `${said} — ${chess.fen()}`);
+  await context.close();
+  const seconds = Math.round((Date.now() - began) / 1000);
+  console.log(`${worker} : ${String(chess.history().length)} demi-coups en ${String(seconds)} s. ${said}`);
+}
+
+const site = await serveSite();
+const browser = await launchChromium();
+try {
+  await Promise.all([
+    playsGame(browser, site.home, 'threadWorker', {}),
+    // Sans service worker, la page n'est pas isolée : le moteur n'y a qu'un fil.
+    playsGame(browser, site.home, 'worker', { serviceWorkers: 'block' }),
+  ]);
+} finally {
+  await browser.close();
+  site.close();
+}

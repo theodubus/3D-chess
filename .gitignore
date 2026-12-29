@@ -13,3 +13,6 @@ __pycache__/
 
 # Le moteur construit (`npm run engine`), jamais versionné
 /public/engine/
+
+# Ce qu'enregistrent `npm run look:sheet` et `npm run look:page`
+/captures/

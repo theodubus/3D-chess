@@ -2,6 +2,7 @@ import { EXAMPLES } from '../game/examples';
 import { type Game, PgnError, readPgn } from '../game/pgn';
 import { firstGame } from '../game/pgn-text';
 import { elementOf } from './element';
+import { Panel } from './panel';
 
 /** Une partie que la page a su lire, et si son texte en contenait d'autres. */
 export type OnGame = (game: Game, others: boolean) => void;
@@ -11,20 +12,13 @@ export type OnGame = (game: Game, others: boolean) => void;
  * fichier. Un texte refusé y dit pourquoi, et la partie en cours n'en sait rien.
  */
 export function connectPgnPanel(onGame: OnGame): void {
-  const opener = elementOf('#pgn-open', HTMLButtonElement);
-  const panel = elementOf('#pgn-panel', HTMLElement);
   const text = elementOf('#pgn-text', HTMLTextAreaElement);
   const file = elementOf('#pgn-file', HTMLInputElement);
   const problem = elementOf('#pgn-error', HTMLElement);
 
-  const toggle = (open: boolean) => {
-    panel.hidden = !open;
-    opener.setAttribute('aria-expanded', String(open));
+  const panel = new Panel('pgn', text, () => {
     problem.hidden = true;
-    if (!open) opener.focus();
-    // Au doigt, viser le texte ouvrirait le clavier, par-dessus les exemples.
-    else if (!window.matchMedia('(pointer: coarse)').matches) text.focus();
-  };
+  });
   const refuse = (message: string) => {
     problem.textContent = message;
     problem.hidden = false;
@@ -39,7 +33,7 @@ export function connectPgnPanel(onGame: OnGame): void {
       refuse(error.message);
       return;
     }
-    toggle(false);
+    panel.toggle(false);
     onGame(game, others);
   };
 
@@ -54,12 +48,6 @@ export function connectPgnPanel(onGame: OnGame): void {
     elementOf('#examples', HTMLElement).append(button);
   }
 
-  opener.addEventListener('click', () => {
-    toggle(panel.hasAttribute('hidden'));
-  });
-  elementOf('#pgn-close', HTMLButtonElement).addEventListener('click', () => {
-    toggle(false);
-  });
   elementOf('#pgn-read', HTMLButtonElement).addEventListener('click', () => {
     read(text.value);
   });
