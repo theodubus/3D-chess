@@ -1,11 +1,12 @@
 <!-- socle: couche=backlog zone=publique -->
 # B-0004 — Deux personnages assis jouent la partie à la main
 
-> statut : ouvert · origine : J-2026-12-29-B · lu : backlog@e3b0c442 · après : B-0003, B-0005
+> statut : ouvert · origine : J-2026-12-29-B · lu : backlog@e3b0c442 · après : B-0003, B-0005, B-0019
 
 D'abord les deux personnages assis et au repos, qui respirent et regardent le plateau ;
 puis le bras qui va chercher la pièce, qui suit la main. Les critères de fin se fixent
-avec Théo, sur ce qu'il aura vu. Le son (pièce posée, pendule) se décide à ce niveau.
+avec Théo, sur ce qu'il aura vu. Le son (pièce posée, pendule) : plus tard, dit Théo (D-0016) ;
+à lui redemander une fois que les deux joueurs jouent.
 
 ## Ce que l'essai a appris (B-0015, J-2026-12-29-AX à AZ)
 
@@ -40,5 +41,9 @@ tout le temps n'est pas très naturel : à faire vivre ici, avec les petits gest
 
 ## Satisfait quand
 
-- [ ] les critères de fin sont fixés avec Théo, et remplacent cette ligne
+Les trois premières cases sont les critères de Théo pour passer à la suite (D-0017).
+
+- [ ] les deux joueurs jouent une partie entière à la main, sans que rien ne se traverse
+- [ ] celui qui attend respire et regarde l'échiquier
+- [ ] le bras gauche ne reste pas figé
 - [ ] Théo a validé le lien

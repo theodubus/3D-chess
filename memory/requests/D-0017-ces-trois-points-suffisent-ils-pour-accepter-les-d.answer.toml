@@ -1,0 +1,10 @@
+# Réponse humaine donnée dans la conversation, consignée par l'agent avec
+# le texte exact de l'humain (`citation`). Relue avec le diff.
+# Elle porte sur le texte exact de D-0017-ces-trois-points-suffisent-ils-pour-accepter-les-d.md, dont l'empreinte suit.
+reponse = "valider"
+texte = ""
+par = "Théo"
+date = "2026-12-29"
+canal = "conversation"
+citation = "oui, ces trois points suffisent"
+empreinte = "sha256:63f19df3334d0061a0f28c1364e67d99f43046070a73d1b626787fdbeabb2bf1"

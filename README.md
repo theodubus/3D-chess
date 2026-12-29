@@ -12,5 +12,18 @@ page prévient quand une plus récente est en ligne.
 Avec Node 22.12 ou plus récent : `npm ci`, puis `npm run dev`. Chaque fusion dans `main`
 publie la page, une fois les contrôles de `.github/workflows/project.yml` passés.
 
+La page embarque ShallowRed, le moteur d'échecs de <https://github.com/theodubus/chess>, sous la
+même licence AGPL-3.0-or-later : elle ne s'en sert pas encore. Il n'est pas versionné ici. `npm run engine`
+le construit en WebAssembly depuis son dépôt, au commit que nomme `scripts/engine/pin.json`, et ne le
+garde que s'il répond exactement comme son binaire ; il faut pour cela rustup et Node 22.18, et environ
+deux minutes. Sans lui, tout le reste marche. Pour changer de commit, changer ce fichier et relancer la
+commande. `npm run check:engine` refuse une page construite sans ce moteur, et la publication en dépend.
+
+Le code qui fait parler la page et le moteur vient du même dépôt, au même commit : `npm run engine` le recopie
+sans le changer dans `vendor/shallowred/`, et `src/engine/connect.ts` s'en sert. Pour que le moteur ait
+plusieurs fils, la page s'isole par un service worker, au prix d'une recharge à la toute première visite ; là où
+c'est impossible, il tourne sur un seul fil. Deux essais le font répondre pour de vrai : `npm run check:transport`
+dans Node, et `npm run check:browser` dans la page construite, avec un Chrome déjà installé.
+
 Licence : [AGPL-3.0-or-later](LICENSE). Celles du code embarqué dans la page sont publiées
-avec elle, dans `licences.txt`.
+avec elle, dans `licences.txt`, et celles du moteur dans `engine/licences.txt`.

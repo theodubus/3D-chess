@@ -31,8 +31,24 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run typecheck
+      # Sans le moteur : les tests n'en ont pas besoin.
       - run: npm test
+      # Le moteur se construit au commit épinglé et se compare à son binaire, ou vient du
+      # cache d'une exécution qui l'a fait : un échec, ici ou plus bas, n'y met rien (ADR-0012).
+      # Les copies de son transport sont dans la clé : en changer une refait tout, copies comprises.
+      - uses: actions/cache@v5
+        with:
+          path: public/engine
+          key: engine-${{ hashFiles('scripts/engine/pin.json', 'scripts/engine/build.ts', 'scripts/engine/files.ts', 'scripts/engine/licences.ts', 'scripts/engine/transport.ts', 'vendor/shallowred/**') }}
+      - run: npm run engine
+      # Une copie retouchée à la main n'est plus celle du moteur (ADR-0013).
+      - run: git diff --exit-code -- vendor
+      # Le vrai moteur répond, dans Node puis dans la page construite, avec le Chrome de la machine.
+      - run: npm run check:transport
+      - run: npm run check:browser
       - run: npm run build
+      # Rien ne se publie sans le moteur qu'on a comparé.
+      - run: npm run check:engine
       - uses: actions/upload-pages-artifact@v5
         if: github.event_name == 'push'
         with:

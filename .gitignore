@@ -10,3 +10,6 @@ __pycache__/
 /dist/
 /reports/
 /.stryker-tmp/
+
+# Le moteur construit (`npm run engine`), jamais versionné
+/public/engine/

@@ -1,0 +1,10 @@
+# Réponse humaine donnée dans la conversation, consignée par l'agent avec
+# le texte exact de l'humain (`citation`). Relue avec le diff.
+# Elle porte sur le texte exact de D-0016-le-son-vient-plus-tard.md, dont l'empreinte suit.
+reponse = "valider"
+texte = ""
+par = "Théo"
+date = "2026-12-29"
+canal = "conversation"
+citation = "Fini ça veut dire tout est ok ? Ou y'a encore des retouches a venir ? \n\nLe son plus tard"
+empreinte = "sha256:cae9a533518c201a53c8b44e995babe04681f29e77d1ed0df72e4a7d528126fd"
