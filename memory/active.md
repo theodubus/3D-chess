@@ -5,12 +5,11 @@ Réécrit au fil du travail et borné. Ce qui en sort s'archive dans le journal.
 
 ## En cours
 
-Aucun lot. Théo a jugé la page : gestes peu naturels, pièces levées trop haut, prises qui
-disparaissent. L-0006 y répond, prêt à commencer (D-0009 validée).
+L-0006, le lot du geste (D-0009 validée) : T-0010, une pièce avance au ras de l'échiquier ; puis
+T-0011, une prise reste sur la table.
 
 ## Prochaines étapes
 
-1. La revue de cap, due après cinq lots : skill `socle-direction-review`.
-2. L-0006 : T-0010, une pièce avance au ras de l'échiquier ; T-0011, une prise reste sur la table.
-   Puis redonner la page à juger à Théo, dernière case de B-0002.
+1. Le lot clos, redonner la page à juger à Théo, dernière case de B-0002.
+2. Sa réponse aux trois suggestions de la revue de cap (J-2026-12-29-AF).
 3. Ensuite B-0003, la partie jouée en direct par ShallowRed, à découper en tâches.
