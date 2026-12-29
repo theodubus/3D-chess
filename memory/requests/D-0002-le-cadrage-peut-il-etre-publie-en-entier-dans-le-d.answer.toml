@@ -1,0 +1,10 @@
+# Réponse humaine donnée dans la conversation, consignée par l'agent avec
+# le texte exact de l'humain (`citation`). Relue avec le diff.
+# Elle porte sur le texte exact de D-0002-le-cadrage-peut-il-etre-publie-en-entier-dans-le-d.md, dont l'empreinte suit.
+reponse = "valider"
+texte = ""
+par = "Théo"
+date = "2026-12-29"
+canal = "conversation"
+citation = "main est créée, tu peux publier le cadrage en entier"
+empreinte = "sha256:70a62ff26afadd6c741b81c41787755810c3d79290916fda3939642a760a9ad5"
