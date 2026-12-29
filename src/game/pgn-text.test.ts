@@ -11,8 +11,8 @@ describe('withoutAsides', () => {
     ['une ligne ignorée', '% a\n1. e4', '   \n1. e4'],
     [
       'un commentaire, mais rien dans les balises',
-      '[Event "Rapide (10+0) ; {x}"]\n[ Site   "a \\" (" ]\n{ a } 1. e4',
-      '[Event "Rapide (10+0) ; {x}"]\n[ Site   "a \\" (" ]\n      1. e4',
+      '[Event "Rapide (10+0) ; {x}"]\n[ Site   "a \\" (" ]\n{ a } 1. e4 (1. d4) e5',
+      '[Event "Rapide (10+0) ; {x}"]\n[ Site   "a \\" (" ]\n      1. e4         e5',
     ],
   ])('efface %s, sans rien déplacer', (_, text, bare) => {
     expect(withoutAsides(text)).toBe(bare);

@@ -5,11 +5,12 @@ Réécrit au fil du travail et borné. Ce qui en sort s'archive dans le journal.
 
 ## En cours
 
-L-0004, l'animation : T-0006 et T-0007 sont faites, la scène joue une partie et la page la
-commande (ADR-0003, ADR-0004). Reste sa revue, puis sa livraison.
+L-0005, la caméra et les parties d'exemple, à commencer : T-0009, puis T-0008. Une partie se
+regarde déjà dans la page (L-0004, clos).
 
 ## Prochaines étapes
 
-1. Le lien à Théo, une fois la page publiée : la première partie qu'il peut regarder.
-2. T-0008, quelques parties en exemple ; T-0009, la caméra et ses réglages.
-3. Dans T-0009, la page s'ouvre de près et deux boutons placent la caméra (D-0005, D-0006).
+1. T-0009 : la page s'ouvre de près, la caméra se tourne à la main, deux boutons « loin » et
+   « près » la placent (D-0005, D-0006), un panneau règle la vue.
+2. T-0008 : des parties connues à choisir, dans le volet du PGN.
+3. Puis Théo juge le lien, dernière case de B-0002 ; ensuite B-0003, le direct.
