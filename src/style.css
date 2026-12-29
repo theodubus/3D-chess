@@ -1,0 +1,12 @@
+html,
+body {
+  height: 100%;
+  margin: 0;
+  background: #1d1a17;
+}
+
+#view {
+  display: block;
+  width: 100%;
+  height: 100%;
+}

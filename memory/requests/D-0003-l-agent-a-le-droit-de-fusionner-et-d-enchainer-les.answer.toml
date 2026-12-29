@@ -1,0 +1,10 @@
+# Réponse humaine donnée dans la conversation, consignée par l'agent avec
+# le texte exact de l'humain (`citation`). Relue avec le diff.
+# Elle porte sur le texte exact de D-0003-l-agent-a-le-droit-de-fusionner-et-d-enchainer-les.md, dont l'empreinte suit.
+reponse = "valider"
+texte = ""
+par = "Théo"
+date = "2026-12-29"
+canal = "conversation"
+citation = "Tu as le droit de fusionner \nTu as le droit d'enchainer les sessions (il me semble que c'est par defaut dans le socle, non ?)\n\nJ'ai fait les étapes (sauf la 4) et aussi allow auto merge"
+empreinte = "sha256:6ada1636ed6dbbd08d26fe7700323c93280f29ce87d9850804305a0e0d4c8255"
