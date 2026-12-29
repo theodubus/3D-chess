@@ -5,3 +5,9 @@
 
 Ce qui touche au moteur et à la CI, avant toute partie : d'où viennent les modules, et la preuve qu'ils répondent
 dans une page comme le binaire (B-0003@fce29415). Rien ne change encore pour qui regarde la page.
+
+## Revues
+
+### Passe 1 — 2026-12-29
+
+Commits : ea6fa0d..638f71f
