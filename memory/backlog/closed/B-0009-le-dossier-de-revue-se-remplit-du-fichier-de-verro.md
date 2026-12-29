@@ -1,7 +1,7 @@
 <!-- socle: couche=backlog zone=publique -->
 # B-0009 — Le dossier de revue se remplit du fichier de verrou npm, et le code du lot n'y paraît pas
 
-> statut : ouvert · origine : commit:69d3ff5 · pour : socle · lu : backlog@0a02e1f7
+> statut : fait · origine : commit:69d3ff5 · pour : socle · lu : backlog@0a02e1f7 · ref : ce commit
 
 Premier lot d'un projet npm, relu par `python3 .socle/socle review` avant son push. Attendu :
 un dossier qui montre le code à relire. Obtenu : un diff rangé par ordre alphabétique, dont
@@ -20,4 +20,4 @@ Vu avec le socle 0.7.0.
 
 ## Satisfait quand
 
-- [ ] l'humain a envoyé l'issue
+- [x] l'humain a envoyé l'issue
