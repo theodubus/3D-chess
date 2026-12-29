@@ -5,10 +5,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import html from '../../index.html?raw';
 import { positionOf } from '../game/position';
 import specialMoves from '../game/special-moves.pgn?raw';
-import { squareCenter } from '../scene/board';
+import { BOARD, squareCenter } from '../scene/board';
 import { TableCamera } from '../scene/camera';
 import { PieceMesh } from '../scene/pieces';
-import { SETTINGS, type Settings } from '../scene/settings';
+import { SETTINGS as PUBLISHED, type Settings } from '../scene/settings';
+import SETTINGS from '../scene/settings.test.json';
 import { elementOf } from './element';
 import { startPage } from './page';
 
@@ -85,7 +86,7 @@ function tune(name: string, value: number) {
 }
 
 /** Recharge la page, avec ces réglages. */
-function open(settings?: Settings) {
+function open(settings: Settings = SETTINGS) {
   document.documentElement.innerHTML = html.replace(/<script[^]*<\/script>|<link[^>]*>/g, '');
   const view = elementOf('#view', HTMLCanvasElement);
   vi.spyOn(view, 'clientWidth', 'get').mockReturnValue(640);
@@ -99,6 +100,26 @@ function settle(): number {
   const start = performance.now();
   vi.runAllTimers();
   return (performance.now() - start) / 1000;
+}
+
+/** Joue le coup suivant, et rend la place des pièces à chaque image, leur sommet et la durée. */
+function film(during?: () => void) {
+  const images: number[][][] = [];
+  renderer.render.mockImplementation((scene) => {
+    const pieces = ['pieces', 'aside'].flatMap((name) => scene.getObjectByName(name)?.children ?? []);
+    images.push(pieces.map(({ position }) => position.toArray()));
+  });
+  const start = performance.now();
+  click('#next');
+  vi.advanceTimersByTime(100);
+  during?.();
+  settle();
+  const highest = Math.max(...images.flat().map(([, y = NaN]) => y));
+  return {
+    images,
+    millimetres: (highest - BOARD.thickness) * 1000,
+    seconds: (performance.now() - start) / 1000,
+  };
 }
 
 function paste(pgn: string) {
@@ -136,7 +157,7 @@ beforeEach(() => {
   );
   document.documentElement.innerHTML = html.replace(/<script[^]*<\/script>|<link[^>]*>/g, '');
   renderer = fakeRenderer();
-  startPage(renderer, specialMoves);
+  startPage(renderer, specialMoves, SETTINGS);
 });
 
 afterEach(() => {
@@ -434,6 +455,53 @@ describe('les réglages', () => {
       expect(again[name], name).toBeCloseTo(view[name], 2);
     }
     expect(key()).toEqual(light);
+  });
+
+  // Deux coups de pion de même longueur : 1. e4, puis 1… d5.
+  it.each([
+    ['Hauteur (mm)', 20, 20, 0.56],
+    ['Saisie (s)', 1, 8, 1.18],
+    ['Vitesse du trajet', 0.5, 8, 0.7],
+  ])('changent le geste suivant, jamais celui qui est commencé : %s', (name, value, millimetres, seconds) => {
+    const before = film();
+    open();
+    const begun = film(() => {
+      tune(name, value);
+    });
+    const next = film();
+
+    expect(before.millimetres).toBeCloseTo(8, 1);
+    expect(before.seconds).toBeCloseTo(0.53, 1);
+    expect(begun).toEqual(before);
+    expect(next.millimetres).toBeCloseTo(millimetres, 1);
+    expect(next.seconds).toBeCloseTo(seconds, 1);
+  });
+
+  it('redonnent le même geste, image par image, copiés puis remis dans le fichier de configuration', () => {
+    const writeText = vi.fn<(text: string) => Promise<void>>().mockResolvedValue();
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    tune('Hauteur (mm)', 23);
+    tune('Saisie (s)', 0.55);
+    tune('Vitesse du trajet', 1.35);
+    elementOf('#settings .lil-root > .lil-children > .lil-controller button', HTMLButtonElement).click();
+    settle();
+    // Jusqu'à la prise en passant.
+    const gestures = () => Array.from({ length: 5 }, () => film());
+    const tuned = gestures();
+
+    open(JSON.parse(writeText.mock.lastCall?.[0] ?? '') as Settings);
+    expect(gestures()).toEqual(tuned);
+    open();
+    expect(gestures()).not.toEqual(tuned);
+  });
+
+  it('sont ceux du fichier de configuration quand la page n’en reçoit pas d’autres', () => {
+    document.documentElement.innerHTML = html.replace(/<script[^]*<\/script>|<link[^>]*>/g, '');
+    startPage(renderer, specialMoves);
+    resized();
+
+    expect(lastView().radius).toBeCloseTo(PUBLISHED.near.radius, 9);
+    expect(key().intensity).toBe(PUBLISHED.light.key);
   });
 
   it('font tourner la page dès l’ouverture, s’ils le disent', () => {

@@ -21,6 +21,16 @@ export interface Light {
   ambient: number;
 }
 
+/** Comment une main porte une pièce ; `HAND` et ses bornes sont dans `carry.ts`. */
+export interface Hand {
+  /** De combien la pièce passe au-dessus de ce qu'elle survole, l'échiquier compris, en millimètres. */
+  clearance: number;
+  /** Le temps pour la saisir et la poser, en secondes. */
+  handling: number;
+  /** Combien de fois plus vite va le trajet, saisie et pose mises à part. */
+  travel: number;
+}
+
 /** Ce que règle le panneau de la page, et que garde `settings.json`. */
 export interface Settings {
   /** La vue du bouton « Près », celle de l'ouverture. */
@@ -32,6 +42,8 @@ export interface Settings {
   light: Light;
   /** Combien de fois plus vite vont les gestes, à la vitesse 1 des commandes. */
   speed: number;
+  /** Absent des réglages copiés avant qu'il existe : le geste est alors celui de `HAND`. */
+  hand?: Hand;
 }
 
 export const SETTINGS: Settings = values;

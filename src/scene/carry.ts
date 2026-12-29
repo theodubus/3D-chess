@@ -1,5 +1,6 @@
 import { MathUtils, Vector3 } from 'three';
 import { STEP_SECONDS } from '../game/steps';
+import type { Hand } from './settings';
 
 /** Une pièce portée d'un point à un autre, dans le repère de l'échiquier. */
 export interface Carry {
@@ -12,6 +13,8 @@ export interface Carry {
   fall?: number;
   /** Sa taille au départ : 0 pour une pièce qui apparaît. */
   scaleFrom: number;
+  /** La main qui la porte, et donne au geste son rythme : `HAND`, sinon. */
+  hand?: Hand;
 }
 
 /** La place que prend une pièce, d'où qu'on la tourne : un cylindre autour de son axe. */
@@ -26,12 +29,24 @@ export interface Exit {
   delay: number;
 }
 
+/** Le geste, tant que les réglages n'en disent rien. */
+export const HAND: Hand = { clearance: 8, handling: 0.35, travel: 1 };
+
+/**
+ * Jusqu'où une main se règle : le moins, le plus, et de combien en combien. Sa hauteur
+ * ne descend pas à zéro, où la pièce frotterait l'échiquier ; et plus lent encore, le
+ * trajet d'une prise se préparerait assez longtemps pour arrêter l'image.
+ */
+export const HAND_LIMITS = {
+  clearance: [2, 40, 1],
+  handling: [0.1, 1, 0.05],
+  travel: [0.5, 4, 0.05],
+} as const satisfies Record<keyof Hand, readonly [min: number, max: number, step: number]>;
+
 // Une pièce qui apparaît le fait en cette part du geste, pendant qu'on la soulève.
 const FADE = 0.3;
-// De combien une pièce passe au-dessus de ce qu'elle survole, l'échiquier compris.
-const CLEARANCE = 0.008;
-// Le rythme d'une main : un temps pour saisir et poser, le reste au trajet.
-const HANDLING_SECONDS = 0.35;
+const MILLIMETRE = 0.001;
+// Le rythme du trajet, quand `travel` vaut 1.
 const SECONDS_PER_METRE = 1.4;
 // La finesse avec laquelle un trajet se prépare, en mètres.
 const SAMPLE = 0.001;
@@ -55,8 +70,8 @@ function smooth(value: number): number {
 }
 
 /** La durée du geste, en secondes : elle croît avec le chemin que fait la pièce. */
-export function carrySeconds({ from, to, lift }: Carry): number {
-  return HANDLING_SECONDS + SECONDS_PER_METRE * (from.distanceTo(to) + 2 * lift);
+export function carrySeconds({ from, to, lift, hand = HAND }: Carry): number {
+  return hand.handling + (SECONDS_PER_METRE / hand.travel) * (from.distanceTo(to) + 2 * lift);
 }
 
 /** La même durée, en pas entiers de l'animation. */
@@ -92,22 +107,23 @@ export function carryPath(carry: Carry): Vector3[] {
  * Le trajet le plus bas et le plus doux qui ne touche rien. `topAt` dit jusqu'où
  * monte ce que la pièce toucherait à cet endroit. Elle suit un seul arc, et ne
  * monte ou ne descend plus vite que si une autre est tout près d'un des deux bouts.
- * `lowest` la fait passer plus haut qu'il ne faudrait.
+ * `lowest` la fait passer plus haut qu'il ne faudrait ; `hand` est la main qui la porte.
  */
 export function planCarry(
   from: Vector3,
   to: Vector3,
   topAt: (at: Vector3) => number,
   lowest = 0,
+  hand = HAND,
 ): Required<Carry> {
   let lift = lowest;
   const samples = Math.ceil(from.distanceTo(to) / SAMPLE);
   for (let sample = 0; sample <= samples; sample += 1) {
     const at = from.clone().lerp(to, sample / samples);
-    lift = Math.max(lift, topAt(at) - at.y + CLEARANCE);
+    lift = Math.max(lift, topAt(at) - at.y + hand.clearance * MILLIMETRE);
   }
 
-  const arc = { from, to, lift, scaleFrom: 1 };
+  const arc = { from, to, lift, scaleFrom: 1, hand };
   const steps = carrySteps(arc);
   const middle = Math.floor(steps / 2);
   const touches = (carry: Carry, first: number, last: number) => {
@@ -125,7 +141,8 @@ export function planCarry(
 /**
  * Comment sort une pièce prise, pendant que l'autre arrive : le plus tard possible,
  * sans que les deux se touchent. Au plus bas, si elle s'écarte assez vite ; sinon,
- * quand l'autre vient droit sur elle, elle s'enlève par-dessus.
+ * quand l'autre vient droit sur elle, elle s'enlève par-dessus. La même main porte
+ * les deux.
  */
 export function planExit(
   from: Vector3,
@@ -134,6 +151,7 @@ export function planExit(
   taken: Extent,
   taker: Extent & { carry: Carry },
 ): Exit {
+  const { hand } = taker.carry;
   const arriving = carryPath(taker.carry);
   const latest = Math.floor(LATEST_EXIT * arriving.length);
   const reach = taken.radius + taker.radius + GAP;
@@ -143,7 +161,8 @@ export function planExit(
     for (let step = 0; step < delay + leaving.length; step += 1) {
       const at = arriving[step] ?? taker.carry.to;
       const takenAt = leaving[step - delay] ?? from;
-      if (Math.hypot(at.x - takenAt.x, at.z - takenAt.z) >= reach) continue;
+      // Sans `Math.hypot`, bien plus lente : une prise peut passer ici des millions de fois.
+      if ((at.x - takenAt.x) ** 2 + (at.z - takenAt.z) ** 2 >= reach ** 2) continue;
       if (at.y >= takenAt.y + taken.height + GAP) continue;
       if (takenAt.y < at.y + taker.height + GAP) return true;
     }
@@ -158,7 +177,7 @@ export function planExit(
   };
   /** La sortie à cette hauteur au moins, sa montée la plus douce d'abord. */
   const exitOver = (lift: number, steepest: number): Exit | undefined => {
-    const carry = planCarry(from, to, topAt, lift);
+    const carry = planCarry(from, to, topAt, lift, hand);
     const least = Math.min(steepest, carry.rise);
     for (const rise of SHARES.filter((share) => share <= carry.rise && share >= least)) {
       const exit = exitBy({ ...carry, rise });
@@ -167,7 +186,7 @@ export function planExit(
     return undefined;
   };
 
-  const lowest = planCarry(from, to, topAt);
+  const lowest = planCarry(from, to, topAt, 0, hand);
   const beside = exitBy(lowest);
   if (beside) return beside;
 
@@ -177,6 +196,6 @@ export function planExit(
     if (above) return above;
   }
   // Si rien ne passe, elle part aussitôt, au plus raide.
-  const steepest = { ...planCarry(from, to, topAt, over), rise: STEEPEST };
+  const steepest = { ...planCarry(from, to, topAt, over, hand), rise: STEEPEST };
   return exitOver(over, STEEPEST) ?? { carry: steepest, delay: 1 };
 }

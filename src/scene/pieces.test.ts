@@ -9,8 +9,10 @@ import { type Position, positionOf } from '../game/position';
 import specialMoves from '../game/special-moves.pgn?raw';
 import { STEP_SECONDS, StepClock } from '../game/steps';
 import { BOARD, BOARD_SIDE, squareCenter } from './board';
+import { HAND_LIMITS } from './carry';
 import { PieceMesh, PieceSet, asidePlace, createPieces } from './pieces';
 import { createScene } from './scene';
+import type { Hand } from './settings';
 import { TABLE } from './table';
 
 const startingPieces = createPieces(positionOf(new Chess())).children.filter(
@@ -480,7 +482,27 @@ describe('PieceSet', () => {
   });
 });
 
-/** Joue une prise en entier, chaque geste annonçant le suivant, et rend la place de tous à chaque pas. */
+/**
+ * Joue ces gestes en entier, chacun annonçant le suivant, et rend la place de tous à
+ * chaque pas, et le pas où finit chaque geste.
+ */
+function film(pieces: PieceSet, gestures: readonly Gesture[], eachStep?: () => void) {
+  const all = [...pieces.children, ...pieces.aside.children].filter((child) => child instanceof PieceMesh);
+  const places = () => new Map(all.map((mesh) => [mesh, mesh.position.clone()]));
+  const steps = [places()];
+  const ends = gestures.map((gesture, index) => {
+    pieces.begin(gesture, gestures[index + 1]);
+    for (let done = false; !done; ) {
+      done = pieces.step();
+      steps.push(places());
+      eachStep?.();
+    }
+    return steps.length - 1;
+  });
+  return { steps, ends };
+}
+
+/** Joue une prise en entier, et dit quelle pièce prend l'autre, et quand celle-ci s'en va. */
 function capture(pieces: PieceSet, [remove, move]: readonly Gesture[]) {
   if (remove?.kind !== 'remove' || move?.kind !== 'move') throw new Error('ce n’est pas une prise');
   const at = (square: Square) => {
@@ -490,18 +512,7 @@ function capture(pieces: PieceSet, [remove, move]: readonly Gesture[]) {
   };
   const taker = at(move.from);
   const taken = at(remove.square);
-  const all = [...pieces.children, ...pieces.aside.children].filter((child) => child instanceof PieceMesh);
-  const places = () => new Map(all.map((mesh) => [mesh, mesh.position.clone()]));
-  const steps = [places()];
-  const play = () => {
-    while (!pieces.step()) steps.push(places());
-    steps.push(places());
-  };
-  pieces.begin(remove, move);
-  play();
-  const leaves = steps.length - 1;
-  pieces.begin(move);
-  play();
+  const { steps, ends: [leaves] } = film(pieces, [remove, move]);
   return { taker, taken, steps, leaves };
 }
 
@@ -513,11 +524,12 @@ function movingSteps(steps: Map<PieceMesh, Vector3>[], mesh: PieceMesh): number[
   });
 }
 
-/** Les pièces, et l'échiquier, que touchent les deux pièces d'une prise. */
-function touchedBy({ taker, taken, steps }: ReturnType<typeof capture>): string[] {
+/** Les pièces, et l'échiquier, que touchent celles qui bougent. */
+function touchedBy({ steps }: Pick<ReturnType<typeof film>, 'steps'>): string[] {
   const touched = new Set<string>();
+  const moving = [...(steps[0]?.keys() ?? [])].filter((mesh) => movingSteps(steps, mesh).length > 0);
   for (const places of steps) {
-    for (const mesh of [taker, taken]) {
+    for (const mesh of moving) {
       const at = places.get(mesh) ?? new Vector3(NaN);
       const { radius, height } = extentOf(mesh);
       const overBoard = Math.max(Math.abs(at.x), Math.abs(at.z)) < BOARD_SIDE / 2 + radius;
@@ -664,6 +676,59 @@ describe('une prise', () => {
     expect(seenOn(pieces)).toEqual(positionOf(new Chess()));
     expect(perform(pieces, { kind: 'remove', square: 'e7' })).toBeGreaterThan(1);
     expect(perform(pieces, { kind: 'move', from: 'e2', to: 'e7' })).toBeGreaterThan(1);
+  });
+});
+
+describe('la main', () => {
+  const [take, land] = [{ kind: 'remove', square: 'd4' }, { kind: 'move', from: 'e4', to: 'd4' }] as const;
+  /** Une pièce blanche à côté d'une dame : pour la prendre, elle vient droit sur elle. */
+  const facing = (type: 'r' | 'q' | 'k') =>
+    new Map<Square, Piece>([['e4', { type, color: 'w' }], ['d4', { type: 'q', color: 'b' }]]);
+
+  it('mène jusqu’au bout la prise qu’elle a commencée, et change au geste suivant', () => {
+    const [kept, changed] = [createPieces(facing('r')), createPieces(facing('r'))];
+    const { steps } = film(kept, [take, land]);
+    const slow = film(changed, [take, land], () => {
+      changed.hand = { clearance: 20, handling: 1, travel: 0.5 };
+    }).steps;
+    const placesOf = (places: Map<PieceMesh, Vector3>[]) => places.map((each) => [...each.values()]);
+
+    expect(placesOf(slow)).toEqual(placesOf(steps));
+    const back: Gesture = { kind: 'move', from: 'd4', to: 'e4' };
+    // Une case de 5,5 cm, et deux fois la hauteur : 0,45 seconde, puis 1,27.
+    expect(perform(kept, back) * STEP_SECONDS).toBeCloseTo(0.35 + 1.4 * (0.055 + 0.016), 1);
+    expect(perform(changed, back) * STEP_SECONDS).toBeCloseTo(1 + 2.8 * (0.055 + 0.04), 1);
+  });
+
+  const ends = (name: keyof Hand) => HAND_LIMITS[name].slice(0, 2);
+  const corners: Hand[] = ends('clearance').flatMap((clearance) =>
+    ends('handling').flatMap((handling) => ends('travel').map((travel) => ({ clearance, handling, travel }))),
+  );
+
+  const pieces = new PieceSet();
+  const crowd = positionOf(new Chess('r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1'));
+
+  // Les prises les plus serrées, et ce qui survole le plus : le roque et un cavalier.
+  it.each(corners)('ne fait rien se toucher, réglée à ses bornes : %j', (hand) => {
+    pieces.hand = hand;
+    for (const type of ['r', 'q', 'k'] as const) {
+      pieces.show(facing(type));
+      expect(touchedBy(film(pieces, [take, land])), type).toEqual([]);
+    }
+
+    pieces.show(crowd);
+    const crowded = film(pieces, [
+      { kind: 'move', from: 'e1', to: 'g1' },
+      { kind: 'move', from: 'h1', to: 'f1' },
+      { kind: 'move', from: 'b6', to: 'c8' },
+      { kind: 'remove', square: 'f6' },
+      { kind: 'move', from: 'f3', to: 'f6' },
+    ]);
+    const highest = Math.max(...crowded.steps.flatMap((places) => [...places.values()].map(({ y }) => y)));
+
+    expect(touchedBy(crowded)).toEqual([]);
+    // La tour du roque passe par-dessus le roi, de cette hauteur.
+    expect(highest - BOARD.thickness - extentOf(find('white-king')).height).toBeCloseTo(hand.clearance / 1000, 3);
   });
 });
 

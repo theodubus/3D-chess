@@ -4,8 +4,9 @@ import { type Aside, type Row, emptyAside, freePlace, takeBack } from '../game/a
 import type { Gesture } from '../game/gestures';
 import type { Position } from '../game/position';
 import { BOARD, BOARD_SIDE, squareCenter } from './board';
-import { type Carry, type Extent, carryPose, carrySteps, planCarry, planExit } from './carry';
+import { type Carry, type Extent, HAND, carryPose, carrySteps, planCarry, planExit } from './carry';
 import { createPieceGeometry } from './piece-shapes';
+import type { Hand } from './settings';
 
 const NAMES: Record<PieceSymbol, string> = {
   p: 'pawn',
@@ -62,6 +63,8 @@ interface Carrying {
 export class PieceSet extends Group {
   /** Les pièces sorties de l'échiquier, posées sur la table ; dans le même repère. */
   readonly aside = new Group();
+  /** La main qui porte les pièces, lue au début de chaque geste : la changer change le suivant. */
+  hand: Hand = HAND;
   private rows: Record<Color, Row<PieceMesh>> = { w: [], b: [] };
   private readonly forms = new Map<PieceSymbol, Form>();
   private readonly materials = {
@@ -125,7 +128,7 @@ export class PieceSet extends Group {
         }
         const mesh = pick(this.standing, gesture.square);
         const { to, land } = this.wayOut(mesh);
-        this.carry(mesh, planCarry(mesh.position.clone(), to, this.topUnder(mesh.piece)), land);
+        this.carry(mesh, this.planTo(to, mesh), land);
         return;
       }
       case 'move': {
@@ -192,10 +195,13 @@ export class PieceSet extends Group {
   }
 
   private carryTo(square: Square, mesh: PieceMesh, scaleFrom = 1): Carry {
-    const plan = planCarry(mesh.position.clone(), squareCenter(square), this.topUnder(mesh.piece));
-    const carry = { ...plan, scaleFrom };
+    const carry = { ...this.planTo(squareCenter(square), mesh), scaleFrom };
     this.carry(mesh, carry, () => this.standing.set(square, mesh));
     return carry;
+  }
+
+  private planTo(to: Vector3, mesh: PieceMesh): Carry {
+    return planCarry(mesh.position.clone(), to, this.topUnder(mesh.piece), 0, this.hand);
   }
 
   private carry(mesh: PieceMesh, carry: Carry, land: () => void, delay = 0): void {

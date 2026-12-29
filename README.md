@@ -3,7 +3,7 @@
 Une page web où deux personnages stylisés, assis à une table, joueront une partie
 d'échecs en 3D. Pour l'instant, l'échiquier rejoue seul une partie, pièce par pièce :
 une partie célèbre choisie dans la page, ou n'importe quel PGN collé ou ouvert. La caméra se
-tourne au doigt ou à la souris ; vue, lumières et vitesse se règlent dans la page, et leurs
+tourne au doigt ou à la souris ; vue, lumières et geste se règlent dans la page, et leurs
 valeurs de départ sont dans `src/scene/settings.json`.
 <https://theodubus.github.io/3D-chess/>
 

@@ -1,6 +1,7 @@
 import { readPgn } from '../game/pgn';
 import { Playback } from '../game/playback';
 import { TableCamera } from '../scene/camera';
+import { HAND } from '../scene/carry';
 import { createPieces } from '../scene/pieces';
 import { createScene, setLight } from '../scene/scene';
 import { SETTINGS, type Settings } from '../scene/settings';
@@ -97,6 +98,7 @@ export function startPage(renderer: ViewRenderer, pgn: string, settings: Setting
     camera.place(tuned.near);
     camera.turns = tuned.turns;
     setLight(scene, tuned.light);
+    pieces.hand = { ...HAND, ...tuned.hand };
     handSpeed = tuned.speed;
     setSpeed();
   };
