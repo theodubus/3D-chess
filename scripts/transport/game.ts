@@ -11,8 +11,8 @@ import type { Object3D } from 'three';
 import { launchChromium } from '../chromium.ts';
 import { serveSite } from './site.ts';
 
-/** Deux secondes, et un cinquième par coup : une cadence que la page n'offre pas, pour finir vite. */
-const QUICK = '2000 200';
+/** Cinq secondes, et un cinquième par coup : une cadence que la page n'offre pas, pour finir vite. */
+const QUICK = '5000 200';
 
 /** Ce que la page montrait à un instant : les pièces, écrites comme dans une FEN, et le dernier coup. */
 interface Shown {
