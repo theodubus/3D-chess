@@ -749,6 +749,17 @@ describe('la main', () => {
     expect(highest - BOARD.thickness - extentOf(find('white-king')).height).toBeCloseTo(hand.clearance / 1000, 3);
   });
 
+  it('ne fait contourner qu’un roi : la tour survole tout droit une autre pièce', () => {
+    pieces.hand = HAND;
+    pieces.show(new Map<Square, Piece>([['h1', { type: 'r', color: 'w' }], ['g1', { type: 'q', color: 'w' }]]));
+    const [rook, queen] = meshesOf(pieces);
+    if (!rook || !queen) throw new Error('pièce absente');
+    const places = film(pieces, [{ kind: 'move', from: 'h1', to: 'f1' }]).steps.map((at) => at.get(rook));
+
+    expect(new Set(places.map((at) => at?.z.toFixed(9)))).toEqual(new Set([squareCenter('g1').z.toFixed(9)]));
+    expect(Math.max(...places.map((at) => at?.y ?? NaN))).toBeGreaterThan(BOARD.thickness + extentOf(queen).height);
+  });
+
   it.each([
     ['petit roque blanc', 'w', 'O-O'],
     ['grand roque blanc', 'w', 'O-O-O'],

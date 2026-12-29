@@ -137,7 +137,7 @@ export function wayBehind(king: Vector3, from: Vector3, to: Vector3, distance: n
     .moveTo(from.x, from.z)
     // Un premier arc commence où il veut : three.js ne le relie pas au départ.
     .lineTo(king.x + distance * Math.cos(start), king.z + distance * Math.sin(start))
-    .absarc(king.x, king.z, distance, start, end, start > end)
+    .absarc(king.x, king.z, distance, start, end, Math.sign(from.x - king.x) !== outward)
     .lineTo(to.x, to.z);
 }
 

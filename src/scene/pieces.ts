@@ -220,17 +220,16 @@ export class PieceSet extends Group {
   }
 
   /**
-   * Le chemin d'une tour qui finit un roque : elle seule se pose juste derrière un roi
-   * qu'elle croise. Elle le contourne, au lieu de passer haut par-dessus.
+   * Le chemin d'une tour qui finit un roque : elle contourne son roi, au lieu de passer
+   * haut par-dessus. Aucune autre pièce ne se pose juste derrière un roi qu'elle croise.
    */
   private castlingWay({ piece, position }: PieceMesh, to: Vector3): Path | undefined {
-    if (piece.type !== 'r') return undefined;
     const { radius } = this.formOf('k');
     const last = to.clone().add(position.clone().sub(to).setLength(BOARD.squareSide));
     const king = [...this.standing.values()].find(
       (mesh) => mesh.piece.type === 'k' && meets(mesh.position.distanceTo(last), radius),
     );
-    return king && wayBehind(king.position, position, to, radius + this.formOf('r').radius + GAP);
+    return king && wayBehind(king.position, position, to, radius + this.formOf(piece.type).radius + GAP);
   }
 
   private carry(mesh: PieceMesh, carry: Carry, land: () => void, delay = 0): void {

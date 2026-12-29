@@ -149,6 +149,8 @@ describe('wayBehind', () => {
     ['grand, blanc', -0.0825, -0.1925, -0.0275, 1],
     ['petit, noir', 0.1375, 0.1925, 0.0825, -1],
     ['grand, noir', -0.0825, -0.1925, -0.0275, -1],
+    // Aucun roque ne va ainsi, mais le chemin ne dépend que du roi, pas du milieu de l'échiquier.
+    ['à l’envers, blanc', 0.1375, 0.0825, 0.1925, 1],
   ] as const;
   const wayOf = (kingX: number, fromX: number, toX: number, side: number) => {
     const at = (x: number) => new Vector3(x, 0.02, side * 0.1925);
