@@ -1,0 +1,10 @@
+# Réponse humaine donnée dans la conversation, consignée par l'agent avec
+# le texte exact de l'humain (`citation`). Relue avec le diff.
+# Elle porte sur le texte exact de D-0007-le-seuil-du-quota-de-la-semaine-passe-a-85.md, dont l'empreinte suit.
+reponse = "valider"
+texte = ""
+par = "Théo"
+date = "2026-12-29"
+canal = "conversation"
+citation = "Tu peux pas me demander autorisation pour Wikipedia ? \nAussi je veux changer le seuil quota hebdo pour 85%"
+empreinte = "sha256:57bdffcbae6844adb34a2e999be1bf67dd6e288ec475060add781200dca747a7"
