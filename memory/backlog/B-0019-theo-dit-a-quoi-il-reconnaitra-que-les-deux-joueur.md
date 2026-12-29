@@ -7,10 +7,13 @@ Après la partie en direct viennent les deux joueurs assis (B-0004), le cœur du
 critères de fin se fixent avec toi, sur ce que tu as vu : tu as vu un joueur seul, deux fois, et tu l'acceptes comme
 base (D-0013, D-0014). Ta réponse n'arrête rien aujourd'hui ; elle permet de découper la suite sans attendre.
 
-- **Que faut-il voir pour que tu dises « c'est fini » ?** Par exemple, et c'est ce que l'agent propose : les deux
+« Fini » veut dire ici : assez bien pour passer à la suite. Ce n'est pas « plus rien à changer » : tes retouches restent
+possibles après, comme pour l'échiquier.
+
+- **Que faut-il voir pour passer à la suite ?** Par exemple, et c'est ce que l'agent propose : les deux
   joueurs jouent une partie entière à la main, sans que rien ne se traverse ; celui qui attend respire et regarde
   l'échiquier ; le bras gauche ne reste pas figé. Dis ce qui manque, ou ce qui est de trop.
-- **Du son ?** Une pièce qu'on pose, la pendule qu'on frappe. Oui, non, ou plus tard.
+- **Du son ?** Plus tard, a répondu Théo (D-0016) : à lui redemander quand les deux joueurs jouent.
 
 ## Satisfait quand
 

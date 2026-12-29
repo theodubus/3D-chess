@@ -5,7 +5,8 @@
 
 D'abord les deux personnages assis et au repos, qui respirent et regardent le plateau ;
 puis le bras qui va chercher la pièce, qui suit la main. Les critères de fin se fixent
-avec Théo, sur ce qu'il aura vu. Le son (pièce posée, pendule) se décide à ce niveau.
+avec Théo, sur ce qu'il aura vu. Le son (pièce posée, pendule) : plus tard, dit Théo (D-0016) ;
+à lui redemander une fois que les deux joueurs jouent.
 
 ## Ce que l'essai a appris (B-0015, J-2026-12-29-AX à AZ)
 
