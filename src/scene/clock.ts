@@ -2,6 +2,7 @@ import type { Color } from 'chess.js';
 import {
   ExtrudeGeometry,
   Group,
+  MathUtils,
   Mesh,
   MeshBasicMaterial,
   MeshStandardMaterial,
@@ -153,6 +154,15 @@ export class TableClock extends Group implements Obstacle {
     const beside = Math.max(Math.abs(x - CLOCK.x) - CLOCK.width / 2, 0);
     const before = Math.max(Math.abs(z - CLOCK.z) - CLOCK.depth / 2, 0);
     return this.visible && Math.hypot(beside, before) < radius ? CLOCK.height : 0;
+  }
+
+  depthAt({ x, y, z }: Vector3, margin: number): number {
+    if (!this.visible || y < 0) return 0;
+    // Ses pans se rejoignent vers le haut.
+    const half = MathUtils.lerp(CLOCK.depth, CLOCK.ridge, Math.min(1, y / CLOCK.height)) / 2;
+    const beside = CLOCK.width / 2 - Math.abs(x - CLOCK.x);
+    const before = half - Math.abs(z - CLOCK.z);
+    return Math.max(0, margin + Math.min(beside, before, CLOCK.height - y));
   }
 }
 

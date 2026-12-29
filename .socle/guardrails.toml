@@ -185,6 +185,7 @@ spec_paths = ["memory/decisions/**"]
 "src/scene/body.ts" = { pending = true }
 "src/scene/chair.ts" = { pending = true }
 "src/scene/grasp.ts" = { pending = true }
+"src/scene/habits.ts" = { pending = true }
 "src/scene/limb.ts" = { pending = true }
 "src/scene/players.ts" = { pending = true }
 "src/scene/profile.ts" = { pending = true }

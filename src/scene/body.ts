@@ -36,6 +36,10 @@ const SHARES = [0.45, 0.3, 0.25] as const;
 const SHRUG = 0.4;
 // Ce que fait une inspiration : le dos se redresse, en degrés, et les épaules montent, en radians.
 const BREATH = { back: 2.2, up: 0.06 };
+/** Où est le menton d'un joueur qui regarde l'échiquier, le dos un peu penché. */
+export const CHIN = new Vector3(0, 1.0, 0.31);
+// Le menton, vu de l'os de la tête.
+const JAW = new Vector3(0, -0.005, 0.078);
 // Un bras qui va chercher ne se tend pas tout à fait : passé cette part, le dos se penche.
 const COMFORT = 0.94;
 
@@ -65,6 +69,9 @@ export class Body extends Group {
   private readonly hips: Object3D;
   /** Le bassin d'un joueur bien assis. */
   private readonly seated: Frame;
+  /** Ce qui porte le bassin, et ne bouge jamais ; puis son demi-tour, défait. */
+  private readonly above: Frame;
+  private readonly unturned: Quaternion;
   private readonly legs: Leg[];
   /** Le cou au repos, vu du joueur, puis vu de la poitrine. */
   private readonly neckRest: Quaternion;
@@ -104,6 +111,8 @@ export class Body extends Group {
     this.head = bone('head');
     this.hips = hips;
     this.seated = this.frameOf(hips);
+    this.above = this.frameOf(hips.parent ?? this);
+    this.unturned = this.above.turn.clone().invert();
     this.spine = ['spine001', 'spine002', 'spine003'].map((name) => ({
       bone: bone(name),
       rest: this.frameOf(bone(name)).turn,
@@ -140,10 +149,11 @@ export class Body extends Group {
     // Une inspiration redresse le dos d'un rien, et hausse les épaules.
     const chest = this.bendBack(lean, yaw, BREATH.back * posture.breath);
     for (const leg of this.legs) this.bendLeg(leg);
+    const moved = this.turnHead(chest, posture.gaze).sub(CHIN);
     for (const side of ['right', 'left'] as const) {
-      this.arms[side].reach(chest, shrugFor(lean), wrists[side], posture[side], BREATH.up * posture.breath);
+      const wrist = wrists[side].addScaledVector(moved, posture[side].chin);
+      this.arms[side].reach(chest, shrugFor(lean), wrist, posture[side], BREATH.up * posture.breath);
     }
-    this.turnHead(chest, posture.gaze);
   }
 
   /** De combien le dos se penche dans cette posture, en degrés. */
@@ -155,8 +165,11 @@ export class Body extends Group {
     return this.leanFor(wrists, clampSoft(this.yawFor(wrists)), posture.lean);
   }
 
-  /** Montre des points de la peau de cet avant-bras et de sa main, dans la dernière posture. */
-  feel(side: Side, seen: (at: Vector3) => void, ceiling?: number): void {
+  /**
+   * Montre des points de la peau de cet avant-bras et de sa main, dans la dernière posture, tant que
+   * `seen` ne rend pas vrai ; rien d'un os entier plus haut que `ceiling`.
+   */
+  feel(side: Side, seen: (at: Vector3) => unknown, ceiling?: number): void {
     this.arms[side].feel(seen, ceiling);
   }
 
@@ -181,12 +194,8 @@ export class Body extends Group {
   private settle(rise: number): Frame {
     const at = this.seated.at.clone().addScaledVector(RISE.by, rise);
     const turn = around(X, -MathUtils.degToRad(RISE.tilt * rise)).multiply(this.seated.turn);
-    const { parent } = this.hips;
-    if (!parent) return { at, turn };
-    const above = this.frameOf(parent);
-    const unturned = above.turn.clone().invert();
-    this.hips.position.copy(at).sub(above.at).applyQuaternion(unturned);
-    this.hips.quaternion.copy(unturned.multiply(turn));
+    this.hips.position.copy(at).sub(this.above.at).applyQuaternion(this.unturned);
+    this.hips.quaternion.copy(this.unturned).multiply(turn);
     return { at, turn };
   }
 
@@ -206,28 +215,26 @@ export class Body extends Group {
 
   /** Le dos se penche juste assez pour que chaque bras y arrive sans se tendre. */
   private leanFor(wrists: Partial<Record<Side, Vector3>>, yaw: number, easy: number): number {
-    const far = (lean: number) => {
+    /** De combien l'épaule la plus loin de ce qu'elle cherche est trop loin, en mètres. */
+    const missing = (lean: number) => {
       const chest = this.bendBack(lean, yaw);
-      return (['right', 'left'] as const).some((side) => {
+      const distances = (['right', 'left'] as const).map((side) => {
         const { [side]: arm } = this.arms;
         const { [side]: wrist } = wrists;
-        if (!wrist) return false;
+        if (!wrist) return -Infinity;
         const { shoulder } = arm.shrug(chest, wrist, shrugFor(lean));
-        return shoulder.distanceTo(wrist) > COMFORT * (arm.lengths[0] + arm.lengths[1]);
+        return shoulder.distanceTo(wrist) - COMFORT * (arm.lengths[0] + arm.lengths[1]);
       });
+      return Math.max(...distances);
     };
-    let [least, most]: [number, number] = [-30, MOST_LEAN];
-    for (let half = 0; half < 11; half += 1) {
-      const middle = (least + most) / 2;
-      if (far(middle)) least = middle;
-      else most = middle;
-    }
+    const least = crossing(missing, -30, MOST_LEAN);
     // Un passage arrondi d'une règle à l'autre : le dos ne part pas d'un coup sec.
     const soft = 4;
     return easy + soft * Math.log1p(Math.exp((least - easy) / soft));
   }
 
-  private turnHead(chest: Frame, gaze: Vector3): void {
+  /** Tourne la tête vers ce qu'elle regarde, et rend où est le menton. */
+  private turnHead(chest: Frame, gaze: Vector3): Vector3 {
     // Le cou se redresse à moitié : on ne lit pas l'échiquier le menton dans la poitrine.
     const carried = chest.turn.clone().multiply(this.neckLocal);
     const neck = turnBone(this.neck, chest, carried.slerp(this.neckRest, 0.45));
@@ -235,7 +242,8 @@ export class Body extends Group {
     const ahead = new Vector3(0, 0, 1).applyQuaternion(chest.turn);
     // La tête fait les trois quarts du chemin ; les yeux feraient le reste.
     const look = gaze.clone().sub(at).normalize().lerp(ahead, 0.25);
-    turnBone(this.head, neck, facing(look).multiply(around(Y, Math.PI)));
+    const head = turnBone(this.head, neck, facing(look).multiply(around(Y, Math.PI)));
+    return JAW.clone().applyQuaternion(head.turn).add(head.at);
   }
 
   /** Le genou se plie pour laisser le pied à plat sur le sol, où que soit le bassin. */
@@ -267,6 +275,31 @@ export class Body extends Group {
     if (bone === this || !bone.parent) return { at: new Vector3(), turn: new Quaternion() };
     return frameOf(bone, this.frameOf(bone.parent));
   }
+}
+
+/**
+ * Où une fonction qui décroît passe par zéro, entre deux bornes : à la borne la plus proche, si elle
+ * n'y passe pas. Une corde qui ne garde pas deux fois le même bout y arrive en six pas.
+ */
+function crossing(value: (at: number) => number, from: number, to: number): number {
+  let [low, high] = [{ at: from, value: value(from) }, { at: to, value: value(to) }];
+  if (low.value <= 0) return from;
+  if (high.value >= 0) return to;
+  let kept: 'low' | 'high' | undefined;
+  for (let turn = 0; turn < 6; turn += 1) {
+    const at = low.at + ((high.at - low.at) * low.value) / (low.value - high.value);
+    const next = { at, value: value(at) };
+    if (next.value > 0) {
+      low = next;
+      if (kept === 'high') high.value /= 2;
+      kept = 'high';
+    } else {
+      high = next;
+      if (kept === 'low') low.value /= 2;
+      kept = 'low';
+    }
+  }
+  return high.at;
 }
 
 /** Le dos ne se tourne pas à l'infini : au-delà d'un tiers de tour, il s'arrête en douceur. */

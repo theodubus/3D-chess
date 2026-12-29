@@ -287,3 +287,30 @@ describe('topUnder', () => {
     expect(crossed).toBeGreaterThan(0);
   });
 });
+
+describe('depthAt', () => {
+  const clock = new TableClock();
+  const depth = (x: number, y: number, z: number, margin = 0) =>
+    clock.depthAt(new Vector3(CLOCK.x + x, y, CLOCK.z + z), margin);
+
+  it('mesure jusqu’au bord le plus proche, et suit la pente de ses pans', () => {
+    expect(depth(CLOCK.width / 2 - 0.002, 0.04, 0)).toBeCloseTo(0.002, 9);
+    expect(depth(0.002 - CLOCK.width / 2, 0.04, 0)).toBeCloseTo(0.002, 9);
+    expect(depth(0, CLOCK.height - 0.003, 0)).toBeCloseTo(0.003, 9);
+    expect(depth(0, 0, CLOCK.depth / 2 - 0.004)).toBeCloseTo(0.004, 9);
+    expect(depth(0, 0, 0.004 - CLOCK.depth / 2)).toBeCloseTo(0.004, 9);
+    // À mi-hauteur, les deux pans se sont rapprochés d'autant.
+    expect(depth(0, CLOCK.height / 2, (CLOCK.depth + CLOCK.ridge) / 4 - 0.001)).toBeCloseTo(0.001, 9);
+    expect(depth(0, CLOCK.height / 2, (CLOCK.depth + CLOCK.ridge) / 4 + 0.001)).toBe(0);
+  });
+
+  it('rend 0 dehors, la grossit de la marge, et ne sent plus rien une fois masquée', () => {
+    expect(depth(CLOCK.width / 2 + 0.002, 0.04, 0)).toBe(0);
+    expect(depth(CLOCK.width / 2 + 0.002, 0.04, 0, 0.005)).toBeCloseTo(0.003, 9);
+    expect(depth(0, CLOCK.height + 0.002, 0, 0.005)).toBeCloseTo(0.003, 9);
+    expect(depth(0, -0.001, 0, 0.005)).toBe(0);
+    clock.visible = false;
+    expect(depth(0, 0.04, 0)).toBe(0);
+    clock.visible = true;
+  });
+});

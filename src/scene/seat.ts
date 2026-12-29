@@ -1,17 +1,14 @@
 import type { Color } from 'chess.js';
 import { MathUtils, Vector3 } from 'three';
 import { STEP_SECONDS } from '../game/steps';
-import { BOARD } from './board';
 import type { HandPosture, Side } from './arm';
-import type { Body, Posture } from './body';
+import { type Body, CHIN, type Posture } from './body';
 import { EASY, type Grasp, HOLDS, between, chooseGrasp, handAt, touch, turned } from './grasp';
+import { Habits, MIDDLE, type Place } from './habits';
 import type { PieceMesh, PieceSet } from './pieces';
 import { TABLE } from './table';
 
-/** Le milieu de l'échiquier, que regarde qui n'a rien d'autre à suivre. */
-export const MIDDLE = new Vector3(0, TABLE.height + BOARD.thickness, 0);
-
-const LAID = { turn: turned(0, 0.08), flat: 1, open: 0.3, held: 0.008 };
+const LAID = { turn: turned(0, 0.08), flat: 1, fist: 0, open: 0.3, held: 0.008, chin: 0 };
 /** Où attendent les mains : les avant-bras au bord de la table, devant l'échiquier. */
 export const REST: Record<Side, HandPosture> = {
   right: { ...LAID, grip: new Vector3(0.085, 0.752, 0.352), turn: turned(1.3, 0.08), elbow: -0.65 },
@@ -22,18 +19,36 @@ export const SUPPORT: Record<Side, HandPosture> = {
   right: { ...REST.right, grip: new Vector3(0.17, 0.752, 0.335), turn: turned(1, 0.08), elbow: -0.3 },
   left: { ...LAID, grip: new Vector3(-0.335, 0.752, 0.29), elbow: -0.1 },
 };
+/** Le menton posé sur le dos de la main gauche, le coude au bord de la table. */
+export const CHIN_REST: HandPosture = {
+  ...LAID,
+  // Le poignet, un peu à gauche et au-dessous du menton, puis le point sous la main.
+  grip: new Vector3(-0.085, -0.01, 0.02).add(CHIN).add(new Vector3(0.03, -0.042, -0.12).applyQuaternion(turned(-1.25, 0.1))),
+  turn: turned(-1.25, 0.1),
+  flat: 0,
+  fist: 1,
+  elbow: -1.4,
+  chin: 1,
+};
+/** La main gauche posée à côté de l'échiquier, l'avant-bras sur la table. */
+export const SIDE_REST: HandPosture = { ...LAID, grip: new Vector3(-0.31, 0.752, 0.29), turn: turned(-0.3, 0.08), elbow: -0.75 };
+/** Où va la main gauche, selon l'habitude du moment. */
+const PLACES: Record<Place, HandPosture> = { edge: REST.left, side: SIDE_REST, chin: CHIN_REST };
 /** Où se retire une main quand l'autre joueur vient prendre une pièce juste devant elle. */
 export const RETREAT: Record<Side, HandPosture> = {
   right: { ...REST.right, grip: REST.right.grip.clone().setZ(0.4) },
   left: { ...REST.left, grip: REST.left.grip.clone().setZ(0.4) },
 };
-// De combien le dos se penche au repos, en degrés, et à partir d'où il passe au-dessus de l'autre main.
-const LEAN = { rest: 10, far: 27 };
+// De combien le dos se penche au repos, puis sur sa main, en degrés, et à partir d'où il passe au-dessus
+// de l'autre main.
+const LEAN = { rest: 10, chin: 18, far: 27 };
 // Plus près d'une main, en mètres, celle qui joue passerait à travers ; en face, elle arrive par devant.
 const CROWDED = { own: 0.15, rival: 0.23 };
 
 // Le temps d'aller chercher une pièce et de revenir : un départ, puis tant par mètre.
 const TRIP = { least: 0.28, perMetre: 0.8 };
+// La part du chemin du menton à la table après laquelle l'autre main peut partir.
+const DOWN = 0.75;
 // De combien la main passe au-dessus de la ligne droite, en mètres : au plus bas qui ne touche rien.
 const HIGH = { least: 0.01, most: 0.2, by: 0.015 };
 // Les parts d'un trajet où l'on regarde s'il touche quelque chose.
@@ -49,6 +64,7 @@ interface Trip {
   to: HandPosture;
   /** De combien elle passe au-dessus de la ligne droite. */
   high: number;
+  /** Le pas où elle en est ; négatif tant qu'elle attend de partir. */
   step: number;
   steps: number;
 }
@@ -79,6 +95,7 @@ export class Seat {
   posture: Posture = resting();
   /** Qui est assis en face, s'il y a quelqu'un. */
   rival: Seat | undefined;
+  habits: Habits;
   private readonly trips: Partial<Record<Side, Trip>> = {};
   private readonly turn: 1 | -1;
 
@@ -88,6 +105,7 @@ export class Seat {
     private readonly pieces: PieceSet,
   ) {
     this.turn = color === 'w' ? 1 : -1;
+    this.habits = new Habits(this.turn);
   }
 
   /** Un point de la scène, vu de cette place ; l'inverse est le même calcul. */
@@ -98,6 +116,7 @@ export class Seat {
   /** Se remet d'un coup au repos. */
   settle(): void {
     this.posture = resting();
+    this.habits = new Habits(this.turn);
     this.trips.right = undefined;
     this.trips.left = undefined;
   }
@@ -113,15 +132,21 @@ export class Seat {
     if (!trip) return true;
     trip.step += 1;
     const there = trip.step === trip.steps;
-    this.put(side, there ? trip.to : along(trip, trip.step / trip.steps));
+    this.put(side, there ? trip.to : along(trip, Math.max(0, trip.step / trip.steps)));
     if (there) this.trips[side] = undefined;
     return there;
   }
 
-  /** Lance la main vers la pièce, et rend comment elle la tiendra jusqu'au bout de son trajet. */
+  /**
+   * Lance la main vers la pièce, et rend comment elle la tiendra jusqu'au bout de son trajet. Si
+   * l'autre main quitte le menton, celle-ci attend qu'elle soit presque à la table.
+   */
   seek(side: Side, mesh: PieceMesh, left?: PieceMesh): Grasp {
     const grasp = this.graspFor(side, mesh);
     this.goTo(side, this.handOn(side, mesh, mesh.position, grasp), left);
+    const other = this.trips[otherSide(side)];
+    const trip = this.trips[side];
+    if (trip && other?.from.chin) trip.step = Math.round(DOWN * other.steps) * -1;
     return grasp;
   }
 
@@ -132,7 +157,8 @@ export class Seat {
 
   /** Ramène la main au repos ; `left` est la pièce qu'elle vient de poser. */
   goHome(side: Side, left?: PieceMesh): void {
-    if (this.bound(side) !== REST[side]) this.goTo(side, REST[side], left);
+    const home = side === 'left' ? PLACES[this.habits.place] : REST.right;
+    if (this.bound(side) !== home) this.goTo(side, home, left);
   }
 
   /**
@@ -157,9 +183,9 @@ export class Seat {
   makeWay(mesh: PieceMesh): void {
     const route = this.pieces.routeOf(mesh, 5).map((at) => this.see(at));
     for (const side of ['right', 'left'] as const) {
-      const { grip } = REST[side];
+      const { grip } = this.bound(side);
       const crowded = route.some(({ x, z }) => Math.hypot(x - grip.x, z - grip.z) < CROWDED.rival);
-      if (crowded && this.bound(side) === REST[side]) this.goTo(side, RETREAT[side]);
+      if (crowded && this.bound(side) !== RETREAT[side]) this.goTo(side, RETREAT[side]);
     }
   }
 
@@ -174,12 +200,12 @@ export class Seat {
    */
   private freeze(): void {
     for (const seat of [this, this.rival]) {
-      seat?.body.pose({ ...seat.posture, right: seat.bound('right'), left: seat.bound('left') });
+      seat?.body.pose(leaning({ ...seat.posture, right: seat.bound('right'), left: seat.bound('left') }));
     }
   }
 
   private put(side: Side, hand: HandPosture): void {
-    this.posture = { ...this.posture, [side]: hand };
+    this.posture = leaning({ ...this.posture, [side]: hand });
   }
 
   /** La main sur cette pièce, son pied posé là, dans le repère de la scène. */
@@ -204,15 +230,14 @@ export class Seat {
 
   /** La prise qui passe le mieux de bout en bout du trajet de cette pièce. */
   private graspFor(side: Side, mesh: PieceMesh): Grasp {
-    // Les deux bouts d'abord, les doigts ouverts : c'est là, entre d'autres pièces, qu'une prise se
-    // refuse le plus.
-    const [from, ...way] = this.pieces.routeOf(mesh, 13);
-    const to = way.pop();
-    const ends = [from, to].filter((at) => at !== undefined);
-    const hands = [
-      ...ends.map((at) => (grasp: Grasp) => this.handOn(side, mesh, at, grasp, 1)),
-      ...way.map((at) => (grasp: Grasp) => this.handOn(side, mesh, at, grasp)),
-    ];
+    // Les deux bouts d'abord, les doigts ouverts, puis le milieu : c'est là, entre d'autres pièces ou
+    // près d'un roi qui roque, qu'une prise se refuse le plus.
+    const route = this.pieces.routeOf(mesh, 13);
+    const places = [0, 12, 6, 1, 2, 3, 4, 5, 7, 8, 9, 10, 11];
+    const hands = places.flatMap((place) => {
+      const at = route[place];
+      return at ? [(grasp: Grasp) => this.handOn(side, mesh, at, grasp, place % 12 === 0 ? 1 : 0)] : [];
+    });
     this.freeze();
     return chooseGrasp(this.body, this.posture, side, hands, this.depthFor(side, this.pieces.inAir));
   }
@@ -241,6 +266,11 @@ export class Seat {
     const seconds = TRIP.least + TRIP.perMetre * (from.grip.distanceTo(to.grip) + high);
     this.trips[side] = { from, to, high, step: 0, steps: Math.ceil(seconds / STEP_SECONDS) };
   }
+}
+
+/** Le dos se penche autant que le menton s'appuie sur la main. */
+function leaning(posture: Posture): Posture {
+  return { ...posture, lean: MathUtils.lerp(LEAN.rest, LEAN.chin, posture.left.chin) };
 }
 
 function resting(): Posture {

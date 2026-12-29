@@ -11,7 +11,7 @@ pièces, et ce que faisaient les doigts n'était pas mesuré (J-2026-12-29-AX@b6
 
 ## Décision
 
-- **Avant de bouger, la main essaie.** À chaque trajet, elle pose sa peau, sept cents points lus sur la maille, contre le vrai
+- **Avant de bouger, la main essaie.** À chaque trajet, elle pose sa peau, cinq cents points lus sur la maille, contre le vrai
   contour de ce qui est sur la table et contre les trois autres bras. Elle garde la prise la plus naturelle qui ne touche rien
   du départ à l'arrivée, parmi cent quarante, puis la hauteur la plus basse pour aller et revenir.
 - **Une prise se mène d'une seule main**, à la place d'ADR-0008@eefb40cc quand un joueur est assis : elle porte la pièce qui
@@ -30,7 +30,7 @@ pièces, et ce que faisaient les doigts n'était pas mesuré (J-2026-12-29-AX@b6
 
 ## Conséquences
 
-Sur les cinq parties en exemple, le plus grand écart mesuré est de trois millimètres, un bout de doigt contre la pièce qu'il
-lâche ; un test l'arrête à trois et demi. Un coup dure deux secondes, contre une. Chercher un chemin prend quelques centièmes
-de seconde au départ d'un coup, sur un ordinateur. Les constantes sont dans `src/scene/seat.ts` et `src/scene/grasp.ts` ;
+Sur les cinq parties en exemple, le plus grand écart mesuré est de deux millimètres, un bout de doigt contre la pièce qu'il
+lâche ; un test l'arrête à trois. Un coup dure deux secondes, contre une. Chercher un chemin prend un ou deux centièmes de
+seconde au départ d'un coup, et jusqu'à sept pour un roque, sur un ordinateur ; plus sur un téléphone. Les constantes sont dans `src/scene/seat.ts` et `src/scene/grasp.ts` ;
 sans joueur assis, les trajets d'avant restent, avec leurs tests.

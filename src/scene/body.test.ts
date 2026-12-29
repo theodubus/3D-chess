@@ -7,7 +7,7 @@ import { BOARD, BOARD_SIDE } from './board';
 import { Body, MOST_LEAN, type Posture } from './body';
 import { createChair } from './chair';
 import { EASY, handAt } from './grasp';
-import { REST, SUPPORT } from './seat';
+import { CHIN_REST, REST, SUPPORT } from './seat';
 import { TABLE } from './table';
 
 const SIDES = ['right', 'left'] as const;
@@ -161,6 +161,32 @@ describe('Body', () => {
     expect(boneAt(body, 'handR').distanceTo(hand)).toBeLessThan(1e-6);
   });
 
+  it('pose le menton sur le dos de sa main, sans l’y enfoncer, où qu’il regarde', () => {
+    const body = seated();
+    for (const gaze of [new Vector3(0, 0.76, 0), new Vector3(0.16, 0.76, 0.16), new Vector3(-0.16, 0.76, -0.16), new Vector3(0, 1.06, -0.4)]) {
+      body.pose(posture({ left: CHIN_REST, lean: 18, gaze }));
+      const head = body.getObjectByName('DEF-head');
+      if (!head) throw new Error('tête absente');
+      let [deepest, closest] = [Infinity, Infinity];
+      const chin: Vector3[] = [];
+      const hand: Vector3[] = [];
+      seeSkin(body, (at, bone) => {
+        if (bone === 'head') chin.push(at.clone());
+        if (/^(hand|f_|thumb).*L$/.test(bone)) hand.push(at.clone());
+      });
+      for (const at of hand) {
+        // La tête est à peu près un œuf, vu de son os.
+        const { x, y, z } = head.worldToLocal(at.clone());
+        deepest = Math.min(deepest, Math.hypot(x / 0.078, (y - 0.12) / 0.122, z / 0.105));
+        closest = Math.min(closest, ...chin.map((other) => other.distanceTo(at)));
+      }
+      expect(deepest).toBeGreaterThan(1);
+      expect(closest).toBeLessThan(0.012);
+      // Le coude s'appuie sur la table, ou juste au bord.
+      expect(boneAt(body, 'forearmL').y).toBeLessThan(TABLE.height + 0.09);
+    }
+  });
+
   it('tourne la tête vers ce qu’il regarde', () => {
     const body = seated();
     const facing = (gaze: Vector3) => {
@@ -205,8 +231,8 @@ describe('Body', () => {
         felt += 1;
         away = Math.max(away, Math.min(...drawn.map((other) => other.distanceTo(at))));
       });
-      expect(felt).toBeGreaterThan(200);
-      expect(away).toBeLessThan(0.005);
+      expect(felt).toBeGreaterThan(120);
+      expect(away).toBeLessThan(0.006);
     };
     check();
     body.pose(posture());

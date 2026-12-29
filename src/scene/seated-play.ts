@@ -8,10 +8,10 @@ import type { Side } from './arm';
 import type { Body, Posture } from './body';
 import type { Grasp } from './grasp';
 import type { PieceMesh, PieceSet } from './pieces';
-import { MIDDLE, Seat, gripOf } from './seat';
+import { Seat, gripOf } from './seat';
 
-// Le regard met ce temps, en secondes, à rejoindre ce qu'il cherche.
-const GLANCE = 0.15;
+// Le regard met ce temps, en secondes, à rejoindre ce qui bouge, ou ce sur quoi il erre.
+const GLANCE = { moving: 0.15, idle: 0.35 };
 /** Le temps d'une respiration, en secondes, et son avance chez les noirs : pas toutes deux ensemble. */
 const BREATH = { seconds: 3.8, ahead: { w: 0, b: 0.43 } } as const;
 
@@ -38,7 +38,10 @@ export class SeatedPlay implements Stage {
   private lead: Lead | undefined;
   /** Vrai si la main a encore à faire dans ce coup, après ce geste. */
   private more = false;
-  private readonly clock = new StepClock();
+  /** Le temps du jeu, à sa vitesse, et celui de la vie, qui va toujours pareil. */
+  private readonly clocks = { play: new StepClock(), life: new StepClock() };
+  /** À qui de jouer, une fois le coup en cours joué. */
+  private toMove: Color = 'w';
   /** Le temps passé à respirer, en secondes. */
   private breathing = 0;
 
@@ -51,6 +54,8 @@ export class SeatedPlay implements Stage {
     seat.rival = rival;
     if (rival) rival.rival = seat;
     this.seats[color] = seat;
+    // Le contour des pièces se lit maintenant : au premier coup, il arrêterait l'image.
+    this.pieces.solids();
   }
 
   /** Vrai dès que quelqu'un est assis : il respire, et l'image change à chaque instant. */
@@ -78,6 +83,7 @@ export class SeatedPlay implements Stage {
   show(position: Position, aside: Aside): void {
     this.pieces.show(position, aside);
     this.lead = undefined;
+    this.toMove = 'w';
     for (const seat of Object.values(this.seats)) seat.settle();
   }
 
@@ -90,10 +96,14 @@ export class SeatedPlay implements Stage {
     }
     const color = this.pieces.moverOf(gesture, following);
     const seat = color && this.seats[color];
+    this.toMove = color === 'w' ? 'b' : 'w';
     this.pieces.begin(gesture, following, seat !== undefined);
     if (!seat) return;
 
+    seat.habits.play();
     const side = sideFor(gesture, following);
+    // Une main au menton revient à la table pendant que l'autre va chercher la pièce.
+    if (side === 'right') seat.goHome('left');
     if (this.lead && this.lead.side !== side) seat.goHome(this.lead.side, this.lead.mesh);
     this.seek(seat, side, this.lead?.mesh);
   }
@@ -118,9 +128,10 @@ export class SeatedPlay implements Stage {
   /** Fait passer ce temps réel, en secondes, sur ce qui n'attend pas le geste en cours. */
   live(seconds: number): void {
     this.breathing += seconds;
-    const steps = this.clock.take(seconds * this.speed);
-    for (let step = 0; step < steps; step += 1) {
-      for (const seat of Object.values(this.seats)) this.idle(seat);
+    const [played, lived] = [this.clocks.play.take(seconds * this.speed), this.clocks.life.take(seconds)];
+    for (const seat of Object.values(this.seats)) {
+      for (let step = 0; step < played; step += 1) this.follow(seat);
+      for (let step = 0; step < lived; step += 1) this.idle(seat);
     }
   }
 
@@ -152,17 +163,28 @@ export class SeatedPlay implements Stage {
     this.lead = undefined;
   }
 
-  /** Un pas de qui ne joue pas de cette main : elle rentre, et le regard suit le jeu. */
-  private idle(seat: Seat): void {
+  /** Un pas des mains qui ne mènent pas de pièce : elles vont où elles allaient. */
+  private follow(seat: Seat): void {
     const { lead } = this;
     for (const side of ['right', 'left'] as const) {
       if (lead?.seat !== seat || lead.side !== side) seat.follow(side);
     }
+  }
+
+  /** Un pas de la vie de qui ne joue pas : sa main change de place, et son regard suit le jeu ou erre. */
+  private idle(seat: Seat): void {
+    const { lead } = this;
     const [moving] = this.pieces.inAir;
-    let at = MIDDLE;
+    const quiet = !lead && !moving;
+    if (lead?.seat !== seat) {
+      seat.habits.pass(STEP_SECONDS, quiet && this.toMove === seat.color);
+      if (quiet && !seat.moving) seat.goHome('left');
+    }
+    let at = seat.see(seat.habits.gaze);
     if (lead) at = lead.seat.see(lead.seat.posture[lead.side].grip);
     else if (moving) at = gripOf(moving, moving.position);
-    seat.posture.gaze.lerp(seat.see(at), 1 - Math.exp(-STEP_SECONDS / GLANCE));
+    const share = 1 - Math.exp(-STEP_SECONDS / (quiet ? GLANCE.idle : GLANCE.moving));
+    seat.posture.gaze.lerp(seat.see(at), share);
   }
 }
 

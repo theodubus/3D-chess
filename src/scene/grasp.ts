@@ -50,7 +50,7 @@ export function turned(yaw: number, dive: number, roll = 0): Quaternion {
 export function handAt(side: Side, grip: Vector3, { dive, yaw, elbow }: Grasp, held: number, open = 0): HandPosture {
   const sign = side === 'right' ? 1 : -1;
   const toward = Math.atan2(sign * SHOULDER.x - grip.x, SHOULDER.z - grip.z);
-  return { grip, turn: turned(0.6 * toward + sign * yaw, dive), flat: 0, open, held, elbow };
+  return { grip, turn: turned(0.6 * toward + sign * yaw, dive), flat: 0, fist: 0, open, held, elbow, chin: 0 };
 }
 
 /** Jusqu'où un point est enfoncé dans ce qu'un bras ne doit pas traverser, en mètres. */
@@ -59,23 +59,32 @@ export type Depth = (at: Vector3) => number;
 // Plus haut que la plus haute pièce posée sur l'échiquier : rien n'y arrête un bras.
 const CEILING = TABLE.height + 0.13;
 
-/** Ce que le bras traverse dans cette posture : la somme des enfoncements de sa peau. */
-export function touch(body: Body, posture: Posture, side: Side, depth: Depth): number {
+/**
+ * Ce que le bras traverse dans cette posture : la somme des enfoncements de sa peau. Passé `enough`,
+ * le reste ne se compte plus.
+ */
+export function touch(body: Body, posture: Posture, side: Side, depth: Depth, enough = Infinity): number {
   body.tryArm(side, posture);
   let sum = 0;
   body.feel(
     side,
     (at) => {
       sum += depth(at);
+      return sum > enough;
     },
     CEILING,
   );
   return sum;
 }
 
+// Le nombre d'endroits où chaque prise s'essaie d'abord, puis de prises à essayer partout si aucune
+// ne passe : les essayer toutes, partout, arrêterait l'image.
+const FIRST = 3;
+const BEST = 20;
+
 /**
  * La prise la plus naturelle qui ne traverse rien à aucun de ces endroits, ou celle qui traverse
- * le moins.
+ * le moins. Les premiers endroits sont ceux où elle se refuse le plus.
  */
 export function chooseGrasp(
   body: Body,
@@ -84,17 +93,32 @@ export function chooseGrasp(
   hands: readonly ((grasp: Grasp) => HandPosture)[],
   depth: Depth,
 ): Grasp {
-  let best = { grasp: EASY, sum: Infinity };
-  for (const grasp of GRASPS) {
-    let sum = 0;
-    for (const hand of hands) {
-      sum += touch(body, { ...posture, [side]: hand(grasp) }, side, depth);
-      if (sum >= best.sum) break;
+  /** Ce que cette prise traverse à ces endroits ; passé `enough`, elle ne vaut plus rien. */
+  const through = (grasp: Grasp, places: typeof hands, enough: number, already = 0) => {
+    let sum = already;
+    for (const hand of places) {
+      if (sum > enough) break;
+      sum += touch(body, { ...posture, [side]: hand(grasp) }, side, depth, enough - sum);
     }
-    if (sum < best.sum) best = { grasp, sum };
-    if (sum === 0) break;
+    return sum;
+  };
+  const [first, others] = [hands.slice(0, FIRST), hands.slice(FIRST)];
+  // Les meilleures jusqu'ici, de la première à la dernière : une prise pire que toutes s'arrête là.
+  const best: { grasp: Grasp; sum: number }[] = [];
+  for (const grasp of GRASPS) {
+    const sum = through(grasp, first, best[BEST - 1]?.sum ?? Infinity);
+    if (sum === 0 && through(grasp, others, 0) === 0) return grasp;
+    const rank = best.findIndex((other) => other.sum > sum);
+    if (rank >= 0) best.splice(rank, 0, { grasp, sum });
+    else best.push({ grasp, sum });
+    best.length = Math.min(best.length, BEST);
   }
-  return best.grasp;
+  let least = { grasp: EASY, sum: Infinity };
+  for (const { grasp, sum } of best) {
+    const total = through(grasp, others, least.sum, sum);
+    if (total < least.sum) least = { grasp, sum: total };
+  }
+  return least.grasp;
 }
 
 /** Une main entre deux postures. */
@@ -104,8 +128,10 @@ export function between(from: HandPosture, to: HandPosture, share: number): Hand
     grip: from.grip.clone().lerp(to.grip, share),
     turn: from.turn.clone().slerp(to.turn, share),
     flat: mix(from.flat, to.flat),
+    fist: mix(from.fist, to.fist),
     open: mix(from.open, to.open),
     held: mix(from.held, to.held),
     elbow: mix(from.elbow, to.elbow),
+    chin: mix(from.chin, to.chin),
   };
 }

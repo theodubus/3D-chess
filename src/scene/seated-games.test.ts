@@ -36,7 +36,11 @@ function standing(pieces: PieceSet): string[] {
 
 // Vingt secondes par passage : rejouées pour chaque mutant, ces parties prendraient des jours. Les
 // tests de chaque module jugent les mutants à leur place.
-describe.skipIf('STRYKER_MUTATOR_WORKER' in process.env).each(EXAMPLES)('$name, jouée à la main par les deux joueurs', ({ pgn }) => {
+describe.skipIf('STRYKER_MUTATOR_WORKER' in process.env).each([
+  ...EXAMPLES.map((example) => ({ ...example, thinking: 0 })),
+  // Comme en direct : assez de temps à chaque coup pour poser le menton sur sa main et bouger.
+  ...EXAMPLES.slice(-1).map((example) => ({ ...example, name: `${example.name}, en réfléchissant`, thinking: 5 })),
+])('$name, jouée à la main par les deux joueurs', ({ pgn, thinking }) => {
   it('se joue en entier sans que rien ne se traverse, et la scène reste celle de chess.js', () => {
     const game = readPgn(pgn);
     const pieces = createPieces(game.start);
@@ -54,10 +58,15 @@ describe.skipIf('STRYKER_MUTATOR_WORKER' in process.env).each(EXAMPLES)('$name, 
     let heads = Infinity;
     let plies = 0;
     let led = 0;
+    /** Les pas qui restent à réfléchir, un peu plus ou un peu moins à chaque coup. */
+    let rest = 0;
 
-    playback.play();
-    for (let step = 1; playback.moving; step += 1) {
+    playback.next();
+    for (let step = 1; !playback.atEnd || playback.moving; step += 1) {
       const before = playback.ply;
+      if (playback.moving) rest = (0.4 + thinking * (0.5 + (plies % 5) / 4)) / STEP_SECONDS;
+      else if (rest > 0) rest -= 1;
+      else playback.next();
       playback.advance(STEP_SECONDS);
       play.live(STEP_SECONDS);
       const { ply } = playback;
@@ -92,10 +101,11 @@ describe.skipIf('STRYKER_MUTATOR_WORKER' in process.env).each(EXAMPLES)('$name, 
     expect(standing(pieces)).toEqual(standing(createPieces(positionAfter(game, plies))));
     expect(pieces.children.every((mesh) => mesh.position.y === squareCenter('a1').y)).toBe(true);
     expect(led).toBeGreaterThan(40 * plies);
-    // Trois millimètres et demi : le bout arrondi d'un doigt contre la pièce qu'il lâche, ou contre
+    // Trois millimètres : le bout arrondi d'un doigt contre la pièce qu'il lâche, ou contre
     // sa voisine quand le roi et la tour roquent à deux doigts l'un de l'autre. Cela ne se voit pas.
-    expect(things.depth, things.at).toBeLessThan(0.0035);
-    expect(themselves).toMatchObject({ depth: 0 });
+    expect(things.depth, things.at).toBeLessThan(0.003);
+    // Un bras n'est ici qu'un cylindre, plus large que lui par endroits.
+    expect(themselves.depth, themselves.at).toBeLessThan(0.004);
     expect(other).toMatchObject({ depth: 0 });
     expect(heads).toBeGreaterThan(0.45);
   }, 30_000);

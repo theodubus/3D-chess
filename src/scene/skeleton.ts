@@ -77,7 +77,7 @@ export function boundTurns({ skeleton }: SkinnedMesh): Map<string, Quaternion> {
 }
 
 // Le côté des cubes où la peau ne garde qu'un point, le plus loin de l'os.
-const GRAIN = 0.009;
+const GRAIN = 0.012;
 
 /** Des points de la peau que mène chaque os, vus de lui : assez pour sentir ce qu'elle touche. */
 export function readSkin(model: Object3D): Map<Object3D, Vector3[]> {

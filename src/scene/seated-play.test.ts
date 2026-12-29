@@ -10,7 +10,8 @@ import { STEP_SECONDS } from '../game/steps';
 import { squareCenter } from './board';
 import { Body } from './body';
 import { PieceMesh, type PieceSet, createPieces } from './pieces';
-import { MIDDLE, REST, RETREAT, gripOf } from './seat';
+import { MIDDLE } from './habits';
+import { CHIN_REST, REST, RETREAT, SIDE_REST, gripOf } from './seat';
 import { SeatedPlay } from './seated-play';
 
 const model = await loadPlayerModel();
@@ -189,10 +190,10 @@ describe('SeatedPlay', () => {
     // Le geste est fini : les mains commencent à peine à rentrer.
     expect(posture()?.right.grip.distanceTo(RETREAT.right.grip)).toBeLessThan(1e-3);
     expect(posture()?.left.grip.distanceTo(RETREAT.left.grip)).toBeLessThan(1e-3);
-    wait(play, 2);
+    wait(play, 1);
     expect(posture()).toMatchObject(REST);
     perform(play, [{ kind: 'move', from: 'd1', to: 'd4' }]);
-    wait(play, 2);
+    wait(play, 1);
     perform(play, [{ kind: 'move', from: 'd4', to: 'd5' }], () => {
       expect(posture()?.right).toBe(REST.right);
     });
@@ -208,8 +209,6 @@ describe('SeatedPlay', () => {
     });
     expect(on(pieces, 'a5')).toBe(mesh);
     expect(play.postureOf('w')?.gaze.x).toBeLessThan(-0.1);
-    wait(play, 2);
-    expect(play.postureOf('w')?.gaze.distanceTo(MIDDLE)).toBeLessThan(1e-3);
   });
 
   it('sans personne, mène les pièces comme elles se mènent seules', () => {
@@ -251,18 +250,78 @@ describe('SeatedPlay', () => {
     };
     const [white = 0, black = 0] = heights();
     play.speed = 40;
-    play.live(1.9);
+    // La moitié d'une respiration, avant qu'un regard ne quitte le milieu de l'échiquier.
+    play.live(0.7);
     const [later = 0, other = 0] = heights();
-    expect(later).toBeGreaterThan(white + 0.003);
+    expect(later).toBeGreaterThan(white + 0.001);
     expect(other).toBeLessThan(black);
-    play.live(1.9);
-    expect(heights()[0]).toBeCloseTo(white, 6);
 
     play.speed = 1;
     perform(play, [{ kind: 'move', from: 'e2', to: 'e4' }]);
     play.speed = 40;
     play.live(0.05);
     expect(play.postureOf('w')?.right).toBe(REST.right);
+  });
+
+  it('pose le menton sur sa main pour réfléchir, puis la rend à la table avant de jouer', () => {
+    const { play, bodies } = sit();
+    const left = () => play.postureOf('w')?.left;
+    // C'est aux blancs : ils réfléchissent, et y vont d'eux-mêmes en quelques secondes.
+    for (let waited = 0; left() !== CHIN_REST; waited += 1) {
+      if (waited > 60) throw new Error('la main ne va jamais au menton');
+      wait(play, 1);
+    }
+    expect(play.postureOf('w')?.lean).toBeGreaterThan(play.postureOf('b')?.lean ?? Infinity);
+    play.pose();
+    const hand = bodies.w?.getObjectByName('DEF-handL')?.getWorldPosition(new Vector3());
+    const head = bodies.w?.getObjectByName('DEF-head')?.getWorldPosition(new Vector3());
+    expect(hand?.distanceTo(head ?? new Vector3())).toBeLessThan(0.18);
+
+    play.begin({ kind: 'move', from: 'e2', to: 'e4' });
+    const started = gripOfHand(play, 'w', 'right');
+    let lowered = false;
+    for (let step = 0; step < 2000 && !play.leading?.holding; step += 1) {
+      play.step();
+      play.live(STEP_SECONDS);
+      const moving = gripOfHand(play, 'w', 'right').distanceTo(started) > 1e-6;
+      if (moving && !lowered) {
+        lowered = true;
+        expect(left()?.grip.y).toBeLessThan(0.85);
+      }
+    }
+    expect(lowered).toBe(true);
+    wait(play, 1);
+    expect(left()?.chin).toBe(0);
+  });
+
+  it('change de place la main gauche de qui attend, et fait errer son regard', () => {
+    const { play } = sit();
+    const places = new Set<unknown>();
+    const gazes = new Set<string>();
+    for (let second = 0; second < 90; second += 1) {
+      wait(play, 1);
+      const { left, gaze } = play.postureOf('b') ?? {};
+      for (const known of [REST.left, SIDE_REST, CHIN_REST]) if (left === known) places.add(known);
+      gazes.add(gaze?.toArray().map((value) => value.toFixed(2)).join() ?? '');
+    }
+    expect(places.size).toBe(3);
+    expect(gazes.size).toBeGreaterThan(15);
+    expect(play.postureOf('b')?.right).toBe(REST.right);
+  });
+
+  it('refait la même chose à chaque fois, et de nouveau quand on remontre la position', () => {
+    const story = ({ play, chess }: ReturnType<typeof sit>) => {
+      play.show(positionOf(chess), emptyAside());
+      return Array.from({ length: 30 }, () => {
+        wait(play, 1);
+        const { left, gaze } = play.postureOf('w') ?? {};
+        return [left?.grip.toArray(), gaze?.toArray()];
+      });
+    };
+    const one = sit();
+    const first = story(one);
+    expect(story(sit())).toEqual(first);
+    expect(story(one)).toEqual(first);
   });
 
   it('se remet au repos quand on montre une autre position, même au milieu d’un geste', () => {

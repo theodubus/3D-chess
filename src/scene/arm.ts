@@ -14,12 +14,16 @@ export interface HandPosture {
   turn: Quaternion;
   /** La forme des doigts : 0 quand ils pincent, 1 quand la main est posée à plat. */
   flat: number;
+  /** De combien les doigts se replient dans la paume : 1 pour un poing. */
+  fist: number;
   /** 0 quand les doigts tiennent, 1 quand ils sont écartés. */
   open: number;
   /** Le rayon de ce que tiennent les doigts, en mètres. */
   held: number;
   /** De combien le coude se lève, en radians : 0 à l'horizontale, vers le dehors, -π/2 s'il pend. */
   elbow: number;
+  /** De combien la main suit le menton, de 0 à 1 : une tête posée dessus ne la traverse pas. */
+  chin: number;
 }
 
 /** Une part du bras, arrondie aux deux bouts : d'un point à un autre, et son épaisseur. */
@@ -35,34 +39,32 @@ function volume(from: Vector3, to: Vector3, thickness: number): Volume {
   return { from, along, length: along.length(), thickness };
 }
 
+type Pair = readonly [number, number];
+type Triple = readonly [number, number, number];
+
 // Le point que pincent les doigts, vu du poignet d'une main droite ; posée à plat, un point
 // entre le pouce et l'index, sous la main.
 const PINCH = {
   grab: new Vector3(-0.028, -0.082, -0.132),
   flat: new Vector3(-0.03, -0.042, -0.12),
 } as const;
-// Où va le bout de chaque doigt quand la main pince : à côté de ce point, et devant ou derrière
-// la pièce, ou replié sous la paume, vu du poignet ; où il se pose, vu du poignet, quand la main
-// est à plat ; et de combien se plie sa dernière phalange.
-const FINGERS = [
-  { name: 'f_index', pinch: [-0.004, 1], laid: [-0.036, -0.04, -0.186], hook: 0.3 },
-  { name: 'f_middle', pinch: [0.016, 1], laid: [-0.008, -0.04, -0.192], hook: 0.3 },
+// Où va le bout de chaque doigt : replié sous la paume, `tucked`, ou posé quand la main est à plat,
+// `laid`, vus du poignet ; et quand la main pince, à côté du point pincé, et devant ou derrière la
+// pièce, `pinch`. Les deux derniers ne pincent pas : ils restent repliés. `hook` est le pli de la
+// dernière phalange.
+const FINGERS: readonly { name: string; tucked: Triple; laid: Triple; pinch?: Pair; hook: number }[] = [
+  { name: 'f_index', tucked: [-0.03, -0.05, -0.1], laid: [-0.036, -0.04, -0.186], pinch: [-0.004, 1], hook: 0.3 },
+  { name: 'f_middle', tucked: [-0.006, -0.052, -0.102], laid: [-0.008, -0.04, -0.192], pinch: [0.016, 1], hook: 0.3 },
   { name: 'f_ring', tucked: [0.016, -0.05, -0.098], laid: [0.017, -0.04, -0.18], hook: 0.5 },
   { name: 'f_pinky', tucked: [0.036, -0.046, -0.088], laid: [0.04, -0.038, -0.154], hook: 0.5 },
-  { name: 'thumb', pinch: [-0.006, -1], laid: [-0.066, -0.036, -0.092], hook: 0.15 },
-] as const satisfies readonly (
-  | { name: string; pinch: Pair; laid: Triple; hook: number }
-  | { name: string; tucked: Triple; laid: Triple; hook: number }
-)[];
+  { name: 'thumb', tucked: [-0.03, -0.056, -0.075], laid: [-0.066, -0.036, -0.092], pinch: [-0.006, -1], hook: 0.15 },
+];
 // Plus loin de son os qu'aucun point de la peau du bras.
 const THICK = 0.075;
 // L'épaisseur du coude, en mètres : de combien il reste au-dessus de la table.
 const ELBOW = 0.06;
 /** La moitié de l'épaisseur de la pulpe des doigts, en mètres. */
 export const PULP = 0.004;
-
-type Pair = readonly [number, number];
-type Triple = readonly [number, number, number];
 
 const X = new Vector3(1, 0, 0);
 const Y = new Vector3(0, 1, 0);
@@ -127,8 +129,8 @@ export class Arm {
     });
   }
 
-  /** Montre des points de la peau de l'avant-bras et de la main, vus du joueur. */
-  feel(seen: (at: Vector3) => void, ceiling = Infinity): void {
+  /** Montre des points de la peau de l'avant-bras et de la main, vus du joueur, tant que `seen` ne rend pas vrai. */
+  feel(seen: (at: Vector3) => unknown, ceiling = Infinity): void {
     const hand = this.frames.get(this.hand);
     if (!hand) return;
     // Les doigts se connaissent dans la main posée à plat : ce qui la tourne les tourne.
@@ -141,7 +143,9 @@ export class Arm {
       // La hauteur du plus haut et du plus bas bout de l'os dit s'il peut toucher quelque chose.
       const along = Y.clone().applyQuaternion(frame.turn).y;
       if (frame.at.y + Math.min(0, reach * along) - THICK > ceiling) continue;
-      for (const point of points) seen(at.copy(point).applyQuaternion(frame.turn).add(frame.at));
+      for (const point of points) {
+        if (seen(at.copy(point).applyQuaternion(frame.turn).add(frame.at)) === true) return;
+      }
     }
   }
 
@@ -161,35 +165,35 @@ export class Arm {
   }
 
   /** Ferme les doigts, et rend le point qu'ils pincent, vu d'une main à la paume en bas. */
-  close({ turn, flat, open, held }: HandPosture): Vector3 {
+  close({ turn, flat, fist, open, held }: HandPosture): Vector3 {
     const pinch = PINCH.grab;
     // Le pouce et l'index se font face à la même hauteur, si fort que plonge la main.
     const ahead = new Vector3(0, 0, -1).applyQuaternion(turn).setY(0).normalize();
     ahead.applyQuaternion(turn.clone().invert());
     ahead.x *= this.sign;
     const palm: Frame = { at: new Vector3(), turn: this.grasp };
-    const tips = this.fingers.map((bones, index) => {
-      const finger = FINGERS[index] ?? FINGERS[0];
-      const target = new Vector3();
-      if ('pinch' in finger) {
-        const [beside, before] = finger.pinch;
-        const gap = held + PULP + 0.009 * open;
-        target.set(beside, 0.004 * open, 0).add(pinch).addScaledVector(ahead, before * gap);
-      } else {
-        const [x, y, z] = finger.tucked;
-        target.set(x, y, z);
+    // Une main plus plate, ou plus raide, présente un doigt par sa phalange : il s'écarte d'autant.
+    const dive = Math.asin(-new Vector3(0, 0, -1).applyQuaternion(turn).y);
+    FINGERS.forEach(({ name, tucked, laid: down, pinch: around, hook }, index) => {
+      const bones = this.fingers[index];
+      if (!bones) throw new Error(`doigt absent : ${name}`);
+      const target = new Vector3(...tucked);
+      if (around) {
+        const [beside, before] = around;
+        const gap = held + PULP + 0.009 * open + Math.max(0, before > 0 ? 0.008 * (0.7 - dive) : 0.0095 * (dive - 0.8));
+        const pinching = pinch.clone().add(new Vector3(beside, 0.004 * open, 0)).addScaledVector(ahead, before * gap);
+        target.lerp(pinching, 1 - fist);
       }
-      const [x, y, z] = finger.laid;
-      target.lerp(new Vector3(x, y, z), flat);
-      const pole = finger.name === 'thumb' ? new Vector3(-1, -0.4, 0.5) : new Vector3(0, 0.8, -1);
+      target.lerp(new Vector3(...down), flat * (1 - fist));
+      const pole = name === 'thumb' ? new Vector3(-1, -0.4, 0.5) : new Vector3(0, 0.8, -1);
       target.x *= this.sign;
       pole.x *= this.sign;
-      return curl(bones, palm, target, finger.hook, pole, this.palm);
+      curl(bones, palm, target, hook, pole, this.palm);
     });
-    const [index = new Vector3(), , , , thumb = index] = tips;
-    const flatly = PINCH.flat.clone();
-    flatly.x *= this.sign;
-    return index.clone().add(thumb).multiplyScalar(0.5).lerp(flatly, flat);
+    // Le milieu entre le bout du pouce et celui de l'index.
+    const at = pinch.clone().add(new Vector3(-0.005, 0.004 * open, 0)).lerp(PINCH.flat, Math.max(flat, fist));
+    at.x *= this.sign;
+    return at;
   }
 
   /**
@@ -252,7 +256,7 @@ function clears({ x, y, z }: Vector3): boolean {
   return y >= TABLE.height + ELBOW - 2.5 * outside;
 }
 
-/** Plie un doigt de trois os jusqu'à `target`, et rend où est allé son bout. */
+/** Plie un doigt de trois os jusqu'à `target`, et note où sont ses os. */
 function curl(
   [first, middle, last, end]: Finger,
   parent: Frame,
@@ -260,7 +264,7 @@ function curl(
   hook: number,
   pole: Vector3,
   frames: Map<Object3D, Frame>,
-): Vector3 {
+): void {
   // Les deux dernières phalanges, l'une pliée sur l'autre, comptent pour un seul os.
   const along = last.position.length() + end.position.length() * Math.cos(hook);
   const across = end.position.length() * Math.sin(hook);
@@ -273,5 +277,4 @@ function curl(
   const two = turnBone(middle, one, chord.multiply(around(X, -Math.atan2(across, along))));
   const three = turnBone(last, two, two.turn.clone().multiply(around(X, hook)));
   frames.set(first, one).set(middle, two).set(last, three);
-  return frameOf(end, three).at;
 }

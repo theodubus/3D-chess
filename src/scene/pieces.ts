@@ -25,8 +25,6 @@ import { TABLE } from './table';
 const FINGER = 0.018;
 // Plus haut que toute pièce posée sur l'échiquier.
 const TALLEST = 0.125;
-// Le rayon d'un point de la peau : à 0, il ne toucherait jamais la pendule.
-const POINT = 0.0001;
 // Plus loin de son axe qu'aucune pièce ne s'étend.
 const WIDEST = 0.028;
 // À une main, la pièce prise ne bouge que si les doigts l'atteignent, et vite.
@@ -56,6 +54,8 @@ const ASIDE = { fromBoard: 0.035, fromMiddle: 0.03, spacing: 0.048, perFile: 6 }
 export interface Obstacle {
   /** Jusqu'où elle monte sous une pièce de ce rayon, à cet endroit : 0 si elle n'y touche pas. */
   topUnder(at: Vector3, radius: number): number;
+  /** De combien un point y est enfoncé, en mètres, si on la grossit de `margin` ; 0 s'il est dehors. */
+  depthAt(at: Vector3, margin: number): number;
 }
 
 /** Une pièce de la scène, qui sait laquelle elle est. */
@@ -248,7 +248,7 @@ export class PieceSet extends Group {
       if (y > TALLEST) return 0;
       const onBoard = BOARD_SIDE / 2 - Math.max(Math.abs(x), Math.abs(z));
       let depth = Math.max(0, Math.min(onBoard, BOARD.thickness - y));
-      if (obstacle) depth = Math.max(depth, obstacle.topUnder(at, Math.max(margin, POINT)) - y);
+      if (obstacle) depth = Math.max(depth, obstacle.depthAt(at, margin));
       for (const solid of near.get(cellOf(x, z)) ?? []) {
         // Vu de la pièce, qui est tournée vers sa droite.
         const [dx, dz] = [x - solid.x, z - solid.z];
