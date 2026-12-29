@@ -120,10 +120,24 @@ describe('TableClock', () => {
     written.addEventListener('dispose', () => (freed += 1));
 
     clock.show({ w: 59_500, b: 0 }, 'w');
+    clock.show({ w: 59_500, b: 0 }, null);
     expect(digits.geometry).toBe(written);
     clock.show({ w: 58_500, b: 0 }, 'w');
     expect(digits.geometry).not.toBe(written);
     expect(freed).toBe(1);
+  });
+
+  it('dit si son image a changé', () => {
+    const clock = new TableClock();
+    expect(clock.show({ w: 0, b: 0 }, null)).toBe(false);
+    expect(clock.show({ w: 60_000, b: 60_000 }, 'w')).toBe(true);
+    expect(clock.show({ w: 59_100, b: 60_000 }, 'w')).toBe(false);
+    // Chacun des deux temps, et celui qui tourne, y suffit seul.
+    expect(clock.show({ w: 59_000, b: 60_000 }, 'w')).toBe(true);
+    expect(clock.show({ w: 59_000, b: 50_000 }, 'w')).toBe(true);
+    expect(clock.show({ w: 59_000, b: 50_000 }, null)).toBe(true);
+    expect(clock.show({ w: 59_000, b: 50_000 }, 'b')).toBe(true);
+    expect(clock.show({ w: 59_000, b: 50_000 }, 'b')).toBe(false);
   });
 
   it('allume le cadran de celui qui réfléchit, et garde de quoi lire l’autre', () => {

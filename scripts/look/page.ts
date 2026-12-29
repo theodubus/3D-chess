@@ -33,7 +33,7 @@ const browser = await launchChromium();
 let errors = 0;
 try {
   mkdirSync(dirname(values.out), { recursive: true });
-  for (const [name, options] of Object.entries(FORMATS)) {
+  const capture = async ([name, options]: [string, BrowserContextOptions]) => {
     const page = await (await browser.newContext(options)).newPage();
     page.on('pageerror', (error) => {
       errors += 1;
@@ -66,7 +66,8 @@ try {
     const path = `${values.out}-${name}.png`;
     await page.screenshot({ path });
     console.log(path);
-  }
+  };
+  await Promise.all(Object.entries(FORMATS).map(capture));
 } finally {
   await browser.close();
   await server?.close();

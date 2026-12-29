@@ -212,3 +212,36 @@ it('dit qu’un module manque, et le redemande à la connexion suivante', async 
   expect((await connectEngine(vi.fn())).route).toBe('single');
   expect(fetched).toHaveBeenCalledTimes(2);
 });
+
+it('compte ce qui arrive du module, pour celle des connexions qui l’attend en dernier', async () => {
+  const connectEngine = await openPage();
+  let send: ReadableStreamDefaultController<Uint8Array> | undefined;
+  const body = new ReadableStream<Uint8Array>({ start: (controller) => { send = controller; } });
+  fetched.mockResolvedValueOnce(new Response(body));
+  const [gone, waiting] = [vi.fn(), vi.fn()];
+  const first = connectEngine(vi.fn(), gone);
+  send?.enqueue(new Uint8Array(THREADS.slice(0, 5)));
+  await vi.waitFor(() => {
+    expect(gone.mock.calls).toEqual([['shallowred-threads', 5]]);
+  });
+
+  const second = connectEngine(vi.fn(), waiting);
+  send?.enqueue(new Uint8Array(THREADS.slice(5)));
+  send?.close();
+  expect((await Promise.all([first, second])).map(({ route }) => route)).toEqual(['threads', 'threads']);
+  expect(waiting.mock.calls).toEqual([['shallowred-threads', THREADS.length]]);
+  expect(gone).toHaveBeenCalledOnce();
+});
+
+it('dit en français qu’un téléchargement échoue, même en route, ou n’apporte rien', async () => {
+  vi.stubGlobal('crossOriginIsolated', false);
+  const connectEngine = await openPage();
+  const cut = new ReadableStream({ start: (controller) => { controller.error(new TypeError('network error')); } });
+  const message = 'Le téléchargement du moteur a échoué. Vérifiez la connexion, puis réessayez.';
+  fetched.mockRejectedValueOnce(new TypeError('Failed to fetch')).mockResolvedValueOnce(new Response(cut));
+  await expect(connectEngine(vi.fn())).rejects.toMatchObject({ message, cause: { message: 'Failed to fetch' } });
+  await expect(connectEngine(vi.fn())).rejects.toMatchObject({ message, cause: { message: 'network error' } });
+  fetched.mockResolvedValueOnce(new Response(null, { status: 204 }));
+  await expect(connectEngine(vi.fn())).rejects.toThrow('Le moteur n’a pas pu être téléchargé (204).');
+  expect((await connectEngine(vi.fn())).route).toBe('single');
+});

@@ -78,6 +78,7 @@ class Dial extends Group {
   private readonly paint = new MeshBasicMaterial();
   private readonly digits = new Mesh(new ShapeGeometry([]), this.ink);
   private text = '';
+  private running: boolean | undefined;
 
   constructor(private readonly color: Color) {
     super();
@@ -89,14 +90,19 @@ class Dial extends Group {
     this.add(panel, this.digits);
   }
 
-  show(text: string, running: boolean): void {
+  /** Montre ce temps, et s'il tourne ; vrai si le cadran a changé. */
+  show(text: string, running: boolean): boolean {
+    if (text === this.text && running === this.running) return false;
     const { panel, ink } = COLORS[this.color][running ? 'running' : 'waiting'];
     this.paint.color.set(panel);
     this.ink.color.set(ink);
-    if (text === this.text) return;
-    this.text = text;
-    this.digits.geometry.dispose();
-    this.digits.geometry = writeTime(text);
+    this.running = running;
+    if (text !== this.text) {
+      this.text = text;
+      this.digits.geometry.dispose();
+      this.digits.geometry = writeTime(text);
+    }
+    return true;
   }
 }
 
@@ -131,12 +137,16 @@ export class TableClock extends Group implements Obstacle {
     this.show({ w: 0, b: 0 }, null);
   }
 
-  /** Montre le temps qui reste à chacun, en millisecondes, et lequel des deux tourne. */
-  show(remaining: Record<Color, number>, running: Color | null): void {
-    for (const dials of this.dials) {
-      dials.w.show(formatTime(remaining.w), running === 'w');
-      dials.b.show(formatTime(remaining.b), running === 'b');
-    }
+  /**
+   * Montre le temps qui reste à chacun, en millisecondes, et lequel des deux tourne ; vrai si
+   * l'image en est changée.
+   */
+  show(remaining: Record<Color, number>, running: Color | null): boolean {
+    const changes = this.dials.flatMap(({ w, b }) => [
+      w.show(formatTime(remaining.w), running === 'w'),
+      b.show(formatTime(remaining.b), running === 'b'),
+    ]);
+    return changes.includes(true);
   }
 
   topUnder({ x, z }: Vector3, radius: number): number {

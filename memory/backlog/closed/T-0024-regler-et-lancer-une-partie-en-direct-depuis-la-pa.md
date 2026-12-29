@@ -1,7 +1,7 @@
 <!-- socle: couche=backlog zone=publique -->
 # T-0024 — Régler et lancer une partie en direct depuis la page
 
-> statut : ouvert · origine : J-2026-12-29-BD · besoin : B-0003 · lu : backlog@4b073a78 · après : T-0021, T-0022, T-0023
+> statut : fait · origine : J-2026-12-29-BD · besoin : B-0003 · lu : backlog@4b073a78 · après : T-0021, T-0022, T-0023 · ref : J-2026-12-29-BR
 
 Dans la page, à côté de « Autre partie » : lancer une partie en direct, avec sa cadence et ce que fait la pendule
 pendant un geste, réglés avant. Pendant la partie : la pause, la vitesse des gestes, l'arrêt. À la fin, le résultat
@@ -14,7 +14,7 @@ rejoue comme un PGN (conseillé : la lecture sait déjà le faire).
 Vu par la revue de L-0011 : la page de développement répond à un module absent par `index.html`, avec le code 200. L'échec y
 est alors une erreur de compilation, pas « n'a pas pu être téléchargé » ; GitHub Pages, lui, répond 404.
 
-## Conception retenue le 29 décembre, pas encore écrite
+## Conception retenue avant le code, le 29 décembre ; ce qui en a été fait est dans ADR-0016
 
 - **Où** : un bouton « En direct » à côté de « Autre partie », et son volet, bâti comme celui du PGN (`src/ui/pgn-panel.ts`) :
   la cadence (`TIME_CONTROLS` de `GameClock.ts`, toutes sous 99:59), ce que fait la pendule pendant un geste (« s'arrête » par
@@ -37,6 +37,6 @@ est alors une erreur de compilation, pas « n'a pas pu être téléchargé » ; 
 
 ## Fait quand
 
-- [ ] la cadence et le comportement de la pendule se choisissent avant la partie, et des tests de la page les suivent jusqu'au meneur
-- [ ] le chargement, l'échec, l'arrêt et le résultat s'affichent, chacun testé
-- [ ] l'agent a regardé la page sur un téléphone et sur un ordinateur, avant, pendant et après une partie
+- [x] la cadence et le comportement de la pendule se choisissent avant la partie, et des tests de la page les suivent jusqu'au meneur
+- [x] le chargement, l'échec, l'arrêt et le résultat s'affichent, chacun testé
+- [x] l'agent a regardé la page sur un téléphone et sur un ordinateur, avant, pendant et après une partie

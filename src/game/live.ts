@@ -27,23 +27,15 @@ export interface LiveSettings {
   clockDuringGestures: boolean;
 }
 
-export type EndReason =
-  | 'checkmate'
-  | 'stalemate'
-  | 'material'
-  | 'repetition'
-  | 'fifty'
-  | 'time'
-  | 'stopped'
-  | 'error';
-
-/** Comment la partie a fini ; sans gagnant, elle est nulle, ou arrêtée. */
-export interface LiveEnd {
-  reason: EndReason;
-  winner?: Color;
-  /** Ce qui n'a pas marché, en français, quand `reason` vaut `error`. */
-  message?: string;
-}
+/** Comment la partie a fini ; sans gagnant, elle est nulle. */
+export type LiveEnd =
+  | {
+      reason: 'checkmate' | 'stalemate' | 'material' | 'repetition' | 'fifty' | 'time';
+      winner?: Color;
+    }
+  | { reason: 'stopped' }
+  /** `message` dit en français ce qui n'a pas marché. */
+  | { reason: 'error'; message: string };
 
 /**
  * Mène une partie en direct sur une scène : demande un coup, le joue par ses gestes, puis passe

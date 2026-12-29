@@ -152,6 +152,7 @@ spec_paths = ["memory/decisions/**"]
 # un plafond non nul écrit sans sa raison de mesure assouplit le cliquet.
 # "src/lib.rs" = { max = 0 }
 "src/engine/connect.ts" = { max = 0 }
+"src/engine/player.ts" = { max = 0 }
 "src/game/aside.ts" = { max = 0 }
 "src/game/examples.ts" = { max = 0 }
 "src/game/gestures.ts" = { max = 0 }
@@ -173,7 +174,10 @@ spec_paths = ["memory/decisions/**"]
 "src/scene/table.ts" = { max = 1, reason = "mesuré le 2026-12-29 : 1 survivant, la couleur du bois, jugée à l'œil" }
 "src/scene/view.ts" = { max = 0 }
 "src/ui/element.ts" = { max = 0 }
+"src/ui/ending.ts" = { max = 0 }
+"src/ui/live-panel.ts" = { max = 0 }
 "src/ui/page.ts" = { max = 0 }
+"src/ui/panel.ts" = { max = 0 }
 "src/ui/pgn-panel.ts" = { max = 2, reason = "mesuré le 2026-12-29 : 2 survivants, un champ de fichier sans liste, que seul le type prévoit, et une erreur inattendue laissée à la console" }
 "src/ui/settings-panel.ts" = { max = 0 }
 "src/ui/version.ts" = { max = 0 }

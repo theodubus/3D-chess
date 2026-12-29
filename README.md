@@ -1,8 +1,9 @@
 # 3D-chess
 
 Une page web où deux personnages stylisés, assis à une table, joueront une partie
-d'échecs en 3D. Pour l'instant, l'échiquier rejoue seul une partie, pièce par pièce :
-une partie célèbre choisie dans la page, ou n'importe quel PGN collé ou ouvert. La caméra se
+d'échecs en 3D. Pour l'instant, les pièces se déplacent seules : la page rejoue une partie célèbre, ou
+n'importe quel PGN collé ou ouvert, et « En direct » fait jouer le moteur ShallowRed contre lui-même,
+à la cadence choisie, une pendule sur la table. La caméra se
 tourne au doigt ou à la souris ; vue, lumières et geste se règlent dans la page. Leurs
 valeurs de départ sont dans `src/scene/settings.json` ; celles du geste, tant qu'il n'en dit
 rien, dans `src/scene/carry.ts`. Le panneau « Réglages » dit de quand date la version ouverte, et la
@@ -13,10 +14,10 @@ Avec Node 22.12 ou plus récent : `npm ci`, puis `npm run dev`. Chaque fusion da
 publie la page, une fois les contrôles de `.github/workflows/project.yml` passés.
 
 La page embarque ShallowRed, le moteur d'échecs de <https://github.com/theodubus/chess>, sous la
-même licence AGPL-3.0-or-later : elle ne s'en sert pas encore. Il n'est pas versionné ici. `npm run engine`
+même licence AGPL-3.0-or-later, et le télécharge à la première partie en direct. Il n'est pas versionné ici. `npm run engine`
 le construit en WebAssembly depuis son dépôt, au commit que nomme `scripts/engine/pin.json`, et ne le
 garde que s'il répond exactement comme son binaire ; il faut pour cela rustup et Node 22.18, et environ
-deux minutes. Sans lui, tout le reste marche. Pour changer de commit, changer ce fichier et relancer la
+deux minutes. Sans lui, la page ne propose pas le direct, et tout le reste marche. Pour changer de commit, changer ce fichier et relancer la
 commande. `npm run check:engine` refuse une page construite sans ce moteur, et la publication en dépend.
 
 Le code qui fait parler la page et le moteur vient du même dépôt, au même commit : `npm run engine` le recopie

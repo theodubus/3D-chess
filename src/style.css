@@ -186,7 +186,7 @@ button svg .line {
   opacity: 0;
 }
 
-#pgn-panel {
+.panel {
   box-sizing: border-box;
   /* Sur un téléphone couché, le volet défile et les commandes restent visibles. */
   overflow: auto;
@@ -233,8 +233,37 @@ button svg .line {
   resize: none;
 }
 
-#pgn-error {
+.error {
   margin: 0 0 0.5rem;
   color: #ffb4a0;
   overflow-wrap: anywhere;
+}
+
+#live-panel {
+  max-width: 26rem;
+  text-align: center;
+}
+
+#live-panel p {
+  margin: 0 0 0.75rem;
+}
+
+/* Une ligne par choix : ce qu'il règle, puis sa valeur. */
+#live-settings {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 0.5rem 0.75rem;
+  align-items: center;
+  margin-bottom: 0.75rem;
+  text-align: left;
+}
+
+#live-progress {
+  width: 100%;
+  margin-bottom: 0.75rem;
+  accent-color: var(--accent);
+}
+
+#choices[hidden] {
+  display: none;
 }
