@@ -1,6 +1,7 @@
 import { Chess, type Piece, SQUARES, type Square } from 'chess.js';
 import { Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
+import { EXAMPLES } from '../game/examples';
 import type { Gesture } from '../game/gestures';
 import { readPgn } from '../game/pgn';
 import { type Position, positionOf } from '../game/position';
@@ -205,6 +206,47 @@ describe('PieceSet', () => {
     expect([...overlaps]).toEqual([]);
   });
 
+  it.each(EXAMPLES)('ne touche rien, et ne survole que ce qui lui barre le chemin, de toute la partie : $name', ({ pgn }) => {
+    const game = readPgn(pgn);
+    const pieces = createPieces(game.start);
+    const radii = new Map(meshesOf(pieces).map((mesh) => [mesh.geometry, radiusOf(mesh)]));
+    const heights = new Map(meshesOf(pieces).map((mesh) => [mesh.geometry, heightOf(mesh)]));
+    const touched = new Set<string>();
+    const high = new Set<string>();
+
+    for (const { san, gestures } of game.plies) {
+      for (const gesture of gestures) {
+        const others = new Map(meshesOf(pieces).map((mesh) => [mesh, mesh.position.clone()]));
+        pieces.begin(gesture);
+        const steps = [];
+        let carried: PieceMesh | undefined;
+        do {
+          carried ??= meshesOf(pieces).find((mesh) => !others.get(mesh)?.equals(mesh.position));
+          if (carried) steps.push(carried.position.clone());
+        } while (!pieces.step());
+        if (!carried) throw new Error(`rien ne bouge : ${san}`);
+        others.delete(carried);
+
+        const radius = radii.get(carried.geometry) ?? NaN;
+        let overAnother = false;
+        for (const [other, at] of others) {
+          const reach = radius + (radii.get(other.geometry) ?? NaN);
+          const top = at.y + (heights.get(other.geometry) ?? NaN);
+          for (const { x, y, z } of steps) {
+            if (Math.hypot(x - at.x, z - at.z) >= reach) continue;
+            overAnother = true;
+            if (y < top) touched.add(`${san} : ${carried.name}, ${other.name}`);
+          }
+        }
+        const rise = Math.max(...steps.map(({ y }) => y)) - BOARD.thickness;
+        if (gesture.kind === 'move' && !overAnother && rise > 0.01) high.add(`${san} : ${carried.name}`);
+      }
+    }
+
+    expect([...touched]).toEqual([]);
+    expect([...high]).toEqual([]);
+  });
+
   it('dit la fin d’un geste une seule fois, au pas qui pose la pièce', () => {
     const pieces = fenPieces('4k3/8/8/8/8/8/4P3/4K3 w - - 0 1');
     const pawn = meshesOf(pieces).find(({ piece }) => piece.type === 'p');
@@ -232,15 +274,26 @@ describe('PieceSet', () => {
       });
       return Math.max(...heights) - BOARD.thickness;
     };
-    const lone = highest('4k3/8/8/8/8/8/8/R3K3 w - - 0 1', { kind: 'move', from: 'a1', to: 'c1' });
-    const beside = highest('4k3/8/8/8/8/8/P1P5/R3K3 w - - 0 1', { kind: 'move', from: 'a1', to: 'c1' });
-    const over = highest('4k3/8/8/8/8/8/8/5RKR w - - 0 1', { kind: 'move', from: 'h1', to: 'e1' });
+    const move = (from: Square, to: Square): Gesture => ({ kind: 'move', from, to });
+    const low = {
+      'une tour seule': highest('4k3/8/8/8/8/8/8/R3K3 w - - 0 1', move('a1', 'c1')),
+      'une tour le long de pions': highest('4k3/8/8/8/8/8/P1P5/R3K3 w - - 0 1', move('a1', 'c1')),
+      'un fou entre deux pions': highest('4k3/8/8/8/8/4P3/3P4/K4B2 w - - 0 1', move('f1', 'c4')),
+      'un roi entre un pion et un fou': highest('4k3/8/8/8/8/8/4P3/4KB2 w - - 0 1', move('e1', 'f2')),
+      'une dame entre deux cavaliers': highest('4k3/8/8/8/8/2N5/1N6/3QK3 w - - 0 1', move('d1', 'b3')),
+      'un cavalier que rien n’entoure': highest('4k3/8/8/8/8/8/8/4K1N1 w - - 0 1', move('g1', 'f3')),
+    };
+    const overKing = highest('4k3/8/8/8/8/8/8/5RKR w - - 0 1', move('h1', 'e1'));
+    const overPawns = highest(new Chess().fen(), move('g1', 'f3'));
 
-    expect(lone).toBeGreaterThan(0.03);
-    expect(lone).toBeLessThan(0.05);
-    expect(beside).toBe(lone);
-    expect(over).toBeGreaterThan(0.1055);
-    expect(over).toBeLessThan(0.14);
+    for (const [name, height] of Object.entries(low)) {
+      expect(height, name).toBeGreaterThan(0.005);
+      expect(height, name).toBeLessThan(0.01);
+    }
+    expect(overKing).toBeGreaterThan(0.0955);
+    expect(overKing).toBeLessThan(0.11);
+    expect(overPawns).toBeGreaterThan(0.045);
+    expect(overPawns).toBeLessThan(0.06);
   });
 
   it.each([

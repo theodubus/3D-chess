@@ -9,6 +9,9 @@ export const BOARD = {
   inlay: 0.001,
 } as const;
 
+/** Le côté de l'échiquier, cadre compris. */
+export const BOARD_SIDE = 8 * BOARD.squareSide + 2 * BOARD.border;
+
 const FILES = 'abcdefgh';
 
 /**
@@ -34,10 +37,9 @@ export function createBoard(): Group {
   const board = new Group();
   board.name = 'board';
 
-  const side = 8 * BOARD.squareSide + 2 * BOARD.border;
   const frameHeight = BOARD.thickness - BOARD.inlay;
   const frame = new Mesh(
-    new BoxGeometry(side, frameHeight, side),
+    new BoxGeometry(BOARD_SIDE, frameHeight, BOARD_SIDE),
     new MeshStandardMaterial({ color: 0x4b2a18, roughness: 0.5 }),
   );
   frame.name = 'board-frame';

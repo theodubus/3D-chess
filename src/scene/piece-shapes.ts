@@ -193,12 +193,11 @@ function knight(): BufferGeometry[] {
       .scale(1, 1, 0.6)
       .translate(8, 44.5, (side * thickness * slimming(8, 44.5)) / 2),
   );
-  return [
-    turned(...foot(17), [[13.8, 7.6], [13.2, 9], [0, 9.6]]),
-    toCreasedNormals(head, Math.PI / 5),
-    ...ears,
-    ...eyes,
-  ];
+  // Un peu en arrière de l'axe : les naseaux dépassent moins du socle, et un roi ou
+  // une dame passe en diagonale à côté du cavalier sans l'effleurer.
+  const profile = [toCreasedNormals(head, Math.PI / 5), ...ears, ...eyes];
+  for (const part of profile) part.translate(-2, 0, 0);
+  return [turned(...foot(17), [[13.8, 7.6], [13.2, 9], [0, 9.6]]), ...profile];
 }
 
 const SHAPES: Record<PieceSymbol, () => BufferGeometry[]> = {

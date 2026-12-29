@@ -1,10 +1,9 @@
 import type { Color, Piece, PieceSymbol, Square } from 'chess.js';
-import { Box3, type BufferGeometry, Group, Line3, Mesh, MeshStandardMaterial, Vector3 } from 'three';
+import { type BufferGeometry, Group, Mesh, MeshStandardMaterial, Vector3 } from 'three';
 import type { Gesture } from '../game/gestures';
 import type { Position } from '../game/position';
-import { STEP_SECONDS } from '../game/steps';
-import { BOARD, squareCenter } from './board';
-import { type Carry, carryPose, carrySeconds } from './carry';
+import { BOARD, BOARD_SIDE, squareCenter } from './board';
+import { type Carry, carryPose, carrySteps, planCarry } from './carry';
 import { createPieceGeometry } from './piece-shapes';
 
 const NAMES: Record<PieceSymbol, string> = {
@@ -20,10 +19,6 @@ const NAMES: Record<PieceSymbol, string> = {
 // dos, ne se reconnaît pas, et la caméra le voit ainsi de profil.
 const FACING: Record<Color, number> = { w: Math.PI / 7, b: (8 * Math.PI) / 7 };
 
-// De combien une pièce se soulève quand rien ne la gêne.
-const LOWEST_LIFT = 0.03;
-// Deux pièces de cases voisines ne se touchent pas : plus près que cela, on survole.
-const NEAR = 0.99 * BOARD.squareSide;
 // Où attendent, à côté de l'échiquier, les pièces qui en sortent ou y entrent.
 const BESIDE = 5.5 * BOARD.squareSide;
 
@@ -46,6 +41,8 @@ export class PieceMesh extends Mesh<BufferGeometry, MeshStandardMaterial> {
 interface Form {
   geometry: BufferGeometry;
   height: number;
+  /** La place qu'elle prend sur la table, vue de dessus, d'où qu'on la tourne. */
+  radius: number;
 }
 
 /** Le geste en cours : la pièce portée, son trajet, et la case où elle finit. */
@@ -130,27 +127,29 @@ export class PieceSet extends Group {
     to: Vector3,
     { landing, scaleFrom = 1, scaleTo = 1 }: { landing?: Square } & Partial<Carry>,
   ): void {
-    const lift = this.liftOver(from, to);
-    const carry = { from: from.clone(), to, lift, scaleFrom, scaleTo };
-    const steps = Math.ceil(carrySeconds(carry) / STEP_SECONDS);
-    this.carrying = { mesh, carry, landing, step: 0, steps };
+    const plan = planCarry(from.clone(), to, this.topUnder(mesh.piece));
+    const carry = { ...plan, scaleFrom, scaleTo };
+    this.carrying = { mesh, carry, landing, step: 0, steps: carrySteps(carry) };
     pose(this.carrying);
   }
 
   /**
-   * De quoi passer par-dessus toutes les pièces du chemin. Leur sommet se compte
-   * depuis la table : une pièce soulevée de l'échiquier les survole de son épaisseur.
+   * Jusqu'où monte, à chaque endroit, ce que cette pièce y toucherait : une autre
+   * pièce, l'échiquier, ou rien que la table. Seule la vraie place des pièces
+   * compte : un fou passe entre deux pions sans les survoler.
    */
-  private liftOver(from: Vector3, to: Vector3): number {
-    const path = new Line3(from.clone().setY(0), to.clone().setY(0));
-    let lift = LOWEST_LIFT;
-    for (const { piece, position } of this.standing.values()) {
-      const foot = position.clone().setY(0);
-      const nearest = path.closestPointToPoint(foot, true, new Vector3());
-      if (nearest.distanceTo(foot) > NEAR) continue;
-      lift = Math.max(lift, position.y + this.formOf(piece.type).height);
-    }
-    return lift;
+  private topUnder({ type }: Piece): (at: Vector3) => number {
+    const { radius } = this.formOf(type);
+    return ({ x, z }) => {
+      const overBoard = Math.max(Math.abs(x), Math.abs(z)) < BOARD_SIDE / 2 + radius;
+      let top = overBoard ? BOARD.thickness : 0;
+      for (const { piece, position } of this.standing.values()) {
+        const other = this.formOf(piece.type);
+        if (Math.hypot(x - position.x, z - position.z) >= radius + other.radius) continue;
+        top = Math.max(top, position.y + other.height);
+      }
+      return top;
+    };
   }
 
   private enter(piece: Piece): PieceMesh {
@@ -163,7 +162,7 @@ export class PieceSet extends Group {
     const known = this.forms.get(type);
     if (known) return known;
     const geometry = createPieceGeometry(type);
-    const form = { geometry, height: new Box3().setFromObject(new Mesh(geometry)).max.y };
+    const form = { geometry, ...extentOf(geometry) };
     this.forms.set(type, form);
     return form;
   }
@@ -178,6 +177,18 @@ export class PieceSet extends Group {
   private expectFree(square: Square): void {
     if (this.standing.has(square)) throw new Error(`geste impossible : ${square} est occupée`);
   }
+}
+
+/** La hauteur d'une forme posée à y = 0, et son plus grand rayon autour de son axe. */
+function extentOf(geometry: BufferGeometry): { height: number; radius: number } {
+  const vertices = geometry.getAttribute('position');
+  let height = 0;
+  let radius = 0;
+  for (let index = 0; index < vertices.count; index += 1) {
+    height = Math.max(height, vertices.getY(index));
+    radius = Math.max(radius, Math.hypot(vertices.getX(index), vertices.getZ(index)));
+  }
+  return { height, radius };
 }
 
 function pose({ mesh, carry, step, steps }: Carrying): void {
