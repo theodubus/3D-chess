@@ -8,7 +8,8 @@ import { STEP_SECONDS, StepClock } from './steps';
 export interface Stage {
   /** Montre d'un coup cette position, et les pièces qui sont sorties de l'échiquier. */
   show(position: Position, aside: Aside): void;
-  begin(gesture: Gesture): void;
+  /** Commence un geste ; `following`, du même coup, dit à la scène celui qui viendra ensuite. */
+  begin(gesture: Gesture, following?: Gesture): void;
   /** Avance d'un pas ; vrai au pas qui finit le geste. */
   step(): boolean;
 }
@@ -132,8 +133,8 @@ export class Playback {
 
   /** Commence le premier geste qui reste ; faux s'il n'en reste pas. */
   private beginGesture(): boolean {
-    const [gesture] = this.gestures;
-    if (gesture) this.stage.begin(gesture);
+    const [gesture, following] = this.gestures;
+    if (gesture) this.stage.begin(gesture, following);
     return gesture !== undefined;
   }
 }

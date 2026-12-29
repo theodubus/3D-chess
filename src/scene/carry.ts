@@ -14,6 +14,18 @@ export interface Carry {
   scaleFrom: number;
 }
 
+/** La place que prend une pièce, d'où qu'on la tourne : un cylindre autour de son axe. */
+export interface Extent {
+  height: number;
+  radius: number;
+}
+
+/** Le trajet d'une pièce prise, et le pas où elle part, compté du départ de celle qui prend. */
+export interface Exit {
+  carry: Carry;
+  delay: number;
+}
+
 // Une pièce qui apparaît le fait en cette part du geste, pendant qu'on la soulève.
 const FADE = 0.3;
 // De combien une pièce passe au-dessus de ce qu'elle survole, l'échiquier compris.
@@ -27,6 +39,16 @@ const SAMPLE = 0.001;
 // la moitié, à la plus raide.
 const SHARES = Array.from({ length: 49 }, (_, index) => (50 - index) / 100);
 const STEEPEST = 0.01;
+// Une prise : l'écart que gardent les deux pièces, et la part de son trajet que la
+// première a faite, au plus, quand l'autre part.
+const GAP = 0.003;
+const LATEST_EXIT = 0.75;
+// Avec quelle finesse le départ de la pièce prise se cherche : en pas, puis, si
+// l'autre vient droit sur elle, en part du geste et en mètres plus haut. Une main ne
+// la lève pas plus vite que `BRISK`, sauf si rien d'autre ne passe.
+const EXIT_STEPS = 2;
+const EXIT_LIFT = 0.01;
+const BRISK = 0.2;
 
 function smooth(value: number): number {
   return MathUtils.smootherstep(value, 0, 1);
@@ -60,20 +82,32 @@ export function carryPose(carry: Carry, progress: number): { position: Vector3; 
   return { position, scale: scaleFrom + (1 - scaleFrom) * smooth(progress / FADE) };
 }
 
+/** Où est la pièce à chaque pas de son trajet, du départ à l'arrivée. */
+export function carryPath(carry: Carry): Vector3[] {
+  const steps = carrySteps(carry);
+  return Array.from({ length: steps + 1 }, (_, step) => carryPose(carry, step / steps).position);
+}
+
 /**
  * Le trajet le plus bas et le plus doux qui ne touche rien. `topAt` dit jusqu'où
  * monte ce que la pièce toucherait à cet endroit. Elle suit un seul arc, et ne
  * monte ou ne descend plus vite que si une autre est tout près d'un des deux bouts.
+ * `lowest` la fait passer plus haut qu'il ne faudrait.
  */
-export function planCarry(from: Vector3, to: Vector3, topAt: (at: Vector3) => number): Carry {
-  let lift = 0;
+export function planCarry(
+  from: Vector3,
+  to: Vector3,
+  topAt: (at: Vector3) => number,
+  lowest = 0,
+): Required<Carry> {
+  let lift = lowest;
   const samples = Math.ceil(from.distanceTo(to) / SAMPLE);
   for (let sample = 0; sample <= samples; sample += 1) {
     const at = from.clone().lerp(to, sample / samples);
     lift = Math.max(lift, topAt(at) - at.y + CLEARANCE);
   }
 
-  const arc: Carry = { from, to, lift, scaleFrom: 1 };
+  const arc = { from, to, lift, scaleFrom: 1 };
   const steps = carrySteps(arc);
   const middle = Math.floor(steps / 2);
   const touches = (carry: Carry, first: number, last: number) => {
@@ -86,4 +120,63 @@ export function planCarry(from: Vector3, to: Vector3, topAt: (at: Vector3) => nu
   const rise = SHARES.find((share) => !touches({ ...arc, rise: share }, 0, middle));
   const fall = SHARES.find((share) => !touches({ ...arc, fall: share }, middle, steps));
   return { ...arc, rise: rise ?? STEEPEST, fall: fall ?? STEEPEST };
+}
+
+/**
+ * Comment sort une pièce prise, pendant que l'autre arrive : le plus tard possible,
+ * sans que les deux se touchent. Au plus bas, si elle s'écarte assez vite ; sinon,
+ * quand l'autre vient droit sur elle, elle s'enlève par-dessus.
+ */
+export function planExit(
+  from: Vector3,
+  to: Vector3,
+  topAt: (at: Vector3) => number,
+  taken: Extent,
+  taker: Extent & { carry: Carry },
+): Exit {
+  const arriving = carryPath(taker.carry);
+  const latest = Math.floor(LATEST_EXIT * arriving.length);
+  const reach = taken.radius + taker.radius + GAP;
+
+  const meet = (leaving: Vector3[], delay: number) => {
+    // Une fois sur la table, la pièce prise est hors d'atteinte.
+    for (let step = 0; step < delay + leaving.length; step += 1) {
+      const at = arriving[step] ?? taker.carry.to;
+      const takenAt = leaving[step - delay] ?? from;
+      if (Math.hypot(at.x - takenAt.x, at.z - takenAt.z) >= reach) continue;
+      if (at.y >= takenAt.y + taken.height + GAP) continue;
+      if (takenAt.y < at.y + taker.height + GAP) return true;
+    }
+    return false;
+  };
+  const exitBy = (carry: Carry): Exit | undefined => {
+    const leaving = carryPath(carry);
+    for (let delay = latest; delay > 0; delay -= EXIT_STEPS) {
+      if (!meet(leaving, delay)) return { carry, delay };
+    }
+    return undefined;
+  };
+  /** La sortie à cette hauteur au moins, sa montée la plus douce d'abord. */
+  const exitOver = (lift: number, steepest: number): Exit | undefined => {
+    const carry = planCarry(from, to, topAt, lift);
+    const least = Math.min(steepest, carry.rise);
+    for (const rise of SHARES.filter((share) => share <= carry.rise && share >= least)) {
+      const exit = exitBy({ ...carry, rise });
+      if (exit) return exit;
+    }
+    return undefined;
+  };
+
+  const lowest = planCarry(from, to, topAt);
+  const beside = exitBy(lowest);
+  if (beside) return beside;
+
+  const over = Math.max(...arriving.map(({ y }) => y)) + taker.height + GAP - to.y;
+  for (let lift = Math.max(lowest.lift, taker.height); lift < over; lift += EXIT_LIFT) {
+    const above = exitOver(lift, BRISK);
+    if (above) return above;
+  }
+  // Si rien ne passe, elle part aussitôt, au plus raide.
+  const steepest = { ...planCarry(from, to, topAt, over), rise: STEEPEST };
+  return exitOver(over, STEEPEST) ?? { carry: steepest, delay: 1 };
 }
