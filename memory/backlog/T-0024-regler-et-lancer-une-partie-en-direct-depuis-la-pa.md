@@ -11,6 +11,9 @@ Sans module, le choix n'est pas proposé.
 À décider : ce que deviennent « coup précédent » et « coup suivant » pendant le direct, et si la partie finie se
 rejoue comme un PGN (conseillé : la lecture sait déjà le faire).
 
+Vu par la revue de L-0011 : la page de développement répond à un module absent par `index.html`, avec le code 200. L'échec y
+est alors une erreur de compilation, pas « n'a pas pu être téléchargé » ; GitHub Pages, lui, répond 404.
+
 ## Fait quand
 
 - [ ] la cadence et le comportement de la pendule se choisissent avant la partie, et des tests de la page les suivent jusqu'au meneur

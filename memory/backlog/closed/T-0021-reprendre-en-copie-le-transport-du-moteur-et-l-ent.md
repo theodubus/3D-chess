@@ -1,7 +1,7 @@
 <!-- socle: couche=backlog zone=publique -->
 # T-0021 — Reprendre en copie le transport du moteur, et l'entendre répondre à fils comme sur un seul
 
-> statut : en cours · origine : J-2026-12-29-BD · besoin : B-0003 · lu : backlog@4b073a78 · après : T-0020
+> statut : fait · origine : J-2026-12-29-BD · besoin : B-0003 · lu : backlog@4b073a78 · après : T-0020 · ref : J-2026-12-29-BI
 
 À reprendre en copie de https://github.com/theodubus/chess, le commit d'origine noté en tête de chaque fichier
 (F-0006@b551c1da) : `ui/src/engine/web/` (les deux transports et leurs tests), `Engine.ts`, `UciSession.ts`, ce qu'il
@@ -17,7 +17,7 @@ aucun coup légal, une suite de coups qui en contient un illégal est refusée e
 ## Fait quand
 
 - [x] les tests repris passent ici, et chaque fichier copié nomme son dépôt et son commit d'origine
-- [ ] un script lancé en CI fait répondre le vrai module par la session copiée, à fils et sur un seul : poignée de main, un coup légal, une position refusée
+- [x] un script lancé en CI fait répondre le vrai module par la session copiée, à fils et sur un seul : poignée de main, un coup légal, une position refusée
 - [x] la page construite est isolée dans Chromium, garde la voie à fils, et retombe sur le repli quand l'isolation manque
 - [x] ouverte après https://theodubus.github.io/chess/ dans le même onglet, la page est isolée quand même (D-0015)
 - [x] derrière le service worker, l'avis de version plus récente apparaît encore (D-0015)
