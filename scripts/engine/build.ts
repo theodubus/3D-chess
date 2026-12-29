@@ -1,8 +1,9 @@
 // Construit ShallowRed pour la page, depuis son dépôt au commit épinglé et avec ses propres
 // commandes, puis le compare à son binaire natif : `npm run engine`.
 //
-// Rien n'est modifié ni recopié du moteur, et aucune option de compilation ne s'ajoute : ce
-// serait un autre moteur sous le même nom. Demande git, rustup et Node 22.18 ou plus récent.
+// Rien n'est modifié du moteur, et aucune option de compilation ne s'ajoute : ce serait un autre
+// moteur sous le même nom. Du même commit viennent les copies de `vendor/shallowred/`, qui parlent
+// à ces modules. Demande git, rustup et Node 22.18 ou plus récent.
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -10,8 +11,10 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ENGINE_FILES, engineProblems, readPin, writeManifest } from './files.ts';
 import { licencesText, type Embedded } from './licences.ts';
+import { copyTransport } from './transport.ts';
 
 const destination = fileURLToPath(new URL('../../public/engine/', import.meta.url));
+const vendor = fileURLToPath(new URL('../../vendor/shallowred/', import.meta.url));
 const pin = readPin();
 
 if (!engineProblems(destination, pin).length) {
@@ -95,6 +98,7 @@ try {
   run(source, 'git', 'init', '--quiet');
   run(source, 'git', 'fetch', '--quiet', '--depth', '1', pin.repository, pin.commit);
   run(source, 'git', '-c', 'advice.detachedHead=false', 'checkout', '--quiet', '--detach', pin.commit);
+  copyTransport(ui, vendor, pin);
 
   run(source, 'rustup', 'target', 'add', 'wasm32-wasip1', 'wasm32-wasip1-threads');
   run(source, 'cargo', 'build', '--locked', '--release', '--bin', 'shallowred');

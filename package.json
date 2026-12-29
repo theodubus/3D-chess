@@ -16,7 +16,9 @@
     "typecheck": "tsc --noEmit && tsc --noEmit -p scripts",
     "test": "vitest run",
     "engine": "node scripts/engine/build.ts",
-    "check:engine": "node scripts/engine/check.ts"
+    "check:engine": "node scripts/engine/check.ts",
+    "check:transport": "vitest run --config scripts/transport/vitest.config.ts",
+    "check:browser": "node scripts/transport/browser.ts"
   },
   "dependencies": {
     "chess.js": "^1.4.0",
@@ -31,6 +33,7 @@
     "@types/three": "^0.188.0",
     "eslint": "^10.17.0",
     "happy-dom": "^21.0.4",
+    "playwright-core": "^1.66.1",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.79.0",
     "vite": "^8.4.6",

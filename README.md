@@ -19,5 +19,11 @@ garde que s'il répond exactement comme son binaire ; il faut pour cela rustup e
 deux minutes. Sans lui, tout le reste marche. Pour changer de commit, changer ce fichier et relancer la
 commande. `npm run check:engine` refuse une page construite sans ce moteur, et la publication en dépend.
 
+Le code qui fait parler la page et le moteur vient du même dépôt, au même commit : `npm run engine` le recopie
+sans le changer dans `vendor/shallowred/`, et `src/engine/connect.ts` s'en sert. Pour que le moteur ait
+plusieurs fils, la page s'isole par un service worker, au prix d'une recharge à la toute première visite ; là où
+c'est impossible, il tourne sur un seul fil. Deux essais le font répondre pour de vrai : `npm run check:transport`
+dans Node, et `npm run check:browser` dans la page construite, avec un Chrome déjà installé.
+
 Licence : [AGPL-3.0-or-later](LICENSE). Celles du code embarqué dans la page sont publiées
 avec elle, dans `licences.txt`, et celles du moteur dans `engine/licences.txt`.

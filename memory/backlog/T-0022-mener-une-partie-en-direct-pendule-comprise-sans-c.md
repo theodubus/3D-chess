@@ -12,6 +12,9 @@ en pas de l'animation ou au temps mesuré : à trancher par une ADR, un geste de
 moitié moins de mémoire sur un téléphone ; deux ressemblent à deux joueurs, et serviront à d'autres moteurs.
 La partie finit par mat, pat, matériel insuffisant, triple répétition, cinquante coups, ou au temps.
 
+La pendule du moteur est déjà copiée, `vendor/shallowred/src/GameClock.ts`, sans son test, qui dépend de l'interface de
+l'autre dépôt (ADR-0013) : ce que le meneur en emploie se teste ici.
+
 ## Fait quand
 
 - [ ] avec un faux moteur, une partie entière se joue ; après chaque demi-coup, la scène égale chess.js, par un test

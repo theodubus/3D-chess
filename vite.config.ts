@@ -1,9 +1,11 @@
 import { defineConfig } from 'vitest/config';
+import { isolation } from './scripts/isolation.ts';
 
 export default defineConfig({
   // Liens relatifs : la page marche à la racine comme dans un sous-dossier.
   base: './',
   plugins: [
+    isolation(),
     {
       // La page construite dit de quand elle date : `src/ui/version.ts` la lit, et la
       // compare à celle qui est en ligne.
@@ -14,6 +16,13 @@ export default defineConfig({
       ],
     },
   ],
+  // En développement, le serveur isole la page lui-même.
+  server: {
+    headers: {
+      'Cross-Origin-Opener-Policy': 'same-origin',
+      'Cross-Origin-Embedder-Policy': 'require-corp',
+    },
+  },
   build: {
     // La minification retire du code la mention de licence de three.js, que sa
     // licence MIT exige dans toute copie : ce fichier la publie avec la page.
@@ -21,6 +30,6 @@ export default defineConfig({
     license: { fileName: 'licences.txt' },
   },
   test: {
-    include: ['src/**/*.test.ts', 'scripts/**/*.test.ts'],
+    include: ['src/**/*.test.ts', 'scripts/**/*.test.ts', 'vendor/**/*.test.ts'],
   },
 });
