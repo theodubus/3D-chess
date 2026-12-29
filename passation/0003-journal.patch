@@ -1,0 +1,54 @@
+From 7e5ed93a2afe6eef105eebfa3bd128096395b38a Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 29 Dec 2026 15:57:45 +0000
+Subject: [PATCH 3/3] Consigner la mutation de T-0012 et la passation au milieu
+ du lot L-0007
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01RKTYZxG2qRJg4dYtTKUDFU
+Socle-Agent: claude-code
+Socle-Hooks: SessionStart=1 PreToolUse=125 Stop=3
+Socle-Hooks-Since-Commit: PreToolUse=52
+---
+ memory/journal/2026-12.md | 28 ++++++++++++++++++++++++++++
+ 1 file changed, 28 insertions(+)
+
+diff --git a/memory/journal/2026-12.md b/memory/journal/2026-12.md
+index fe24e4104194cd2c588ca003122952d3baa5916f..6368c3c70d8598749911b6fef2e9c6284701ce0f 100644
+--- a/memory/journal/2026-12.md
++++ b/memory/journal/2026-12.md
+@@ -622,3 +622,31 @@ et le fichier est remis. Le test des coins tient en 1,5 seconde, machine chargé
+ 
+ Page construite regardée, panneau ouvert, à 1280 × 720 et en iPhone 15 : les trois réglages s'y lisent,
+ et sur le téléphone le panneau défile jusqu'à eux.
++
++## J-2026-12-29-AM — Passer la main au milieu de L-0007 : ses deux tâches sont faites, restent la mutation, la revue et la livraison
++
++T-0012 et T-0013 sont closes. Le contexte de la session dépasse 350 000 jetons : le reste du lot se
++fait dans une session neuve, réveillée par une tâche programmée. Les commits du lot ne sont pas
++relus : ils partent en correctifs, dans un dossier de passation à la racine du dépôt, à appliquer
++d'abord avec `git am`, un par commande.
++
++La mutation, mesurée sur T-0012 seule : `src/game/playback.ts` et `src/scene/pieces.ts` n'ont aucun
++survivant ; `src/scene/carry.ts` en a 16 pour un plafond de zéro, tous dans `planExit`. Ce qu'aucun
++test ne voit :
++
++- la pièce prise qui passe sous l'autre en l'air, un cavalier par exemple : la ligne qui l'admet peut
++  disparaître, ou perdre son écart de 3 mm ;
++- les bornes de la montée essayée, ni plus douce que ce que permet une voisine toute proche, ni plus
++  vive que le cinquième du geste tant que s'élever davantage suffit ;
++- la hauteur où la recherche s'arrête, et un départ au même pas que la pièce qui prend ;
++- des égalités exactes, sans doute équivalentes, à récrire plutôt qu'à relever le plafond.
++
++T-0013 a changé `planExit` depuis. À remesurer, donc, avec `src/scene/pieces.ts`, `src/ui/page.ts`,
++`src/ui/settings-panel.ts` et `src/scene/settings.ts`, dont la mutation n'a pas été mesurée.
++
++Correction de J-2026-12-29-AK : « une trentaine de millisecondes au pire » valait sans les pièces déjà
++sur la table. Dans la vraie scène, 8. Nxe6 de Deep Blue demande de 70 à 100 millisecondes. Aux réglages
++les plus lents que permet le panneau, une prise peut arrêter l'image une demi-seconde.
++
++Coût : le sous-agent de T-0013, 220 000 jetons, 41 appels d'outils, dix-neuf minutes. Depuis le départ
++du lot, la semaine est passée de 19 % à 22 %, et les cinq heures de 14 % à 36 %.
+-- 
+2.43.0
+

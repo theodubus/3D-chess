@@ -1,0 +1,904 @@
+From 01dcc03e76868907f2889df7871421c9f0de1299 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 29 Dec 2026 15:56:41 +0000
+Subject: [PATCH 2/3] =?UTF-8?q?R=C3=A9gler=20le=20geste=20dans=20le=20pann?=
+ =?UTF-8?q?eau=20:=20sa=20hauteur,=20sa=20saisie=20et=20la=20vitesse=20du?=
+ =?UTF-8?q?=20trajet?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Trois réglages, `hand`, facultatifs dans `src/scene/settings.json` : un fichier qui n'en
+dit rien garde le geste d'aujourd'hui, au pas près. Le trajet porte la main qui le fait,
+lue au début de chaque geste. Rien ne se touche à aucune des bornes permises.
+
+Les tests de la page et du panneau ont leurs propres réglages : les valeurs que Théo
+renverra ne les casseront plus. Aucune valeur attendue ne change.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01RKTYZxG2qRJg4dYtTKUDFU
+Socle-Agent: claude-code
+Socle-Hooks: SessionStart=1 PreToolUse=119 Stop=3
+Socle-Hooks-Since-Commit: PreToolUse=119
+---
+ README.md                                     |  2 +-
+ memory/active.md                              |  8 +-
+ ...-regle-dans-le-panneau-de-la-page-et-le.md | 10 +-
+ ...-regle-dans-le-panneau-par-trois-nombre.md | 35 +++++++
+ memory/journal/2026-12.md                     | 24 +++++
+ src/scene/carry.test.ts                       | 48 ++++++++-
+ src/scene/carry.ts                            | 47 ++++++---
+ src/scene/pieces.test.ts                      | 97 ++++++++++++++++---
+ src/scene/pieces.ts                           | 14 ++-
+ src/scene/settings.test.json                  |  7 ++
+ src/scene/settings.ts                         | 12 +++
+ src/ui/page.test.ts                           | 76 ++++++++++++++-
+ src/ui/page.ts                                |  2 +
+ src/ui/settings-panel.test.ts                 | 57 ++++++++++-
+ src/ui/settings-panel.ts                      | 14 ++-
+ 15 files changed, 399 insertions(+), 54 deletions(-)
+ rename memory/backlog/{ => closed}/T-0013-le-geste-se-regle-dans-le-panneau-de-la-page-et-le.md (75%)
+ create mode 100644 memory/decisions/ADR-0009-le-geste-se-regle-dans-le-panneau-par-trois-nombre.md
+ create mode 100644 src/scene/settings.test.json
+
+diff --git a/README.md b/README.md
+index 109753e07ef6df1e21c89becab0deb727722beb2..1b1e6399647f76eb525e6e3818c5c708292069ec 100644
+--- a/README.md
++++ b/README.md
+@@ -3,7 +3,7 @@
+ Une page web où deux personnages stylisés, assis à une table, joueront une partie
+ d'échecs en 3D. Pour l'instant, l'échiquier rejoue seul une partie, pièce par pièce :
+ une partie célèbre choisie dans la page, ou n'importe quel PGN collé ou ouvert. La caméra se
+-tourne au doigt ou à la souris ; vue, lumières et vitesse se règlent dans la page, et leurs
++tourne au doigt ou à la souris ; vue, lumières et geste se règlent dans la page, et leurs
+ valeurs de départ sont dans `src/scene/settings.json`.
+ <https://theodubus.github.io/3D-chess/>
+ 
+diff --git a/memory/active.md b/memory/active.md
+index c00ab9fc8c55225cdcf9e50a0132838ad3412e0f..665d493a50b9496d37e7d86bc65c05e2c4a6b5e3 100644
+--- a/memory/active.md
++++ b/memory/active.md
+@@ -5,12 +5,14 @@ Réécrit au fil du travail et borné. Ce qui en sort s'archive dans le journal.
+ 
+ ## En cours
+ 
+-L-0007, les prises et les réglages : T-0012 est faite, une prise se mène d'un seul mouvement
+-(ADR-0008). Reste T-0013, le geste réglable dans le panneau.
++L-0007, les prises et les réglages : ses deux tâches sont faites. Une prise se mène d'un seul
++mouvement (T-0012, ADR-0008) ; le geste se règle dans le panneau, et les tests ont leurs propres
++réglages (T-0013, ADR-0009). Reste à clore le lot.
+ 
+ ## Prochaines étapes
+ 
+ 1. Clore L-0007 : la revue, la mutation, la pull request ; puis redonner la page à juger à Théo,
+-   dernière case de B-0002, et lui redemander si la dame prise peut revenir en jeu.
++   dernière case de B-0002, lui dire que le geste se règle dans le panneau, et lui redemander si la
++   dame prise peut revenir en jeu.
+ 2. B-0015, le prototype jetable d'un personnage, à découper en tâches.
+ 3. Ensuite B-0003, la partie jouée en direct par ShallowRed.
+diff --git a/memory/backlog/T-0013-le-geste-se-regle-dans-le-panneau-de-la-page-et-le.md b/memory/backlog/closed/T-0013-le-geste-se-regle-dans-le-panneau-de-la-page-et-le.md
+similarity index 75%
+rename from memory/backlog/T-0013-le-geste-se-regle-dans-le-panneau-de-la-page-et-le.md
+rename to memory/backlog/closed/T-0013-le-geste-se-regle-dans-le-panneau-de-la-page-et-le.md
+index 338804aeeb0c3c2b27b3183998397ce61960243f..a9fda6c6530b4ccb4ef57d3d008bac52d342731e 100644
+--- a/memory/backlog/T-0013-le-geste-se-regle-dans-le-panneau-de-la-page-et-le.md
++++ b/memory/backlog/closed/T-0013-le-geste-se-regle-dans-le-panneau-de-la-page-et-le.md
+@@ -1,7 +1,7 @@
+ <!-- socle: couche=backlog zone=publique -->
+ # T-0013 — Le geste se règle dans le panneau de la page, et les tests ont leurs propres réglages
+ 
+-> statut : ouvert · origine : J-2026-12-29-AJ · besoin : B-0002 · lu : backlog@af07fb54
++> statut : fait · origine : J-2026-12-29-AJ · besoin : B-0002 · lu : backlog@af07fb54 · ref : ce commit
+ 
+ Première suggestion de la revue de cap, retenue par Théo (D-0010@c04c869b). Le panneau ne règle que la
+ vue, les lumières et une vitesse globale (ADR-0005@f9410f5d) ; la hauteur et le rythme du geste sont des
+@@ -14,7 +14,7 @@ gardent l'échiquier entier dans la vue de près restent branchés sur le vrai f
+ 
+ ## Fait quand
+ 
+-- [ ] un test montre que la hauteur au ras de l'échiquier, le temps de saisie et la vitesse du trajet se règlent dans le panneau, et changent le geste suivant
+-- [ ] un test montre que ces valeurs, copiées puis remises dans le fichier de configuration, redonnent le même geste
+-- [ ] tous les tests passent avec une vitesse de 1,5 et un demi-tour par minute dans `src/scene/settings.json`, essai noté au journal
+-- [ ] un test montre qu'aucune valeur permise par le panneau ne fait se toucher deux pièces
++- [x] un test montre que la hauteur au ras de l'échiquier, le temps de saisie et la vitesse du trajet se règlent dans le panneau, et changent le geste suivant
++- [x] un test montre que ces valeurs, copiées puis remises dans le fichier de configuration, redonnent le même geste
++- [x] tous les tests passent avec une vitesse de 1,5 et un demi-tour par minute dans `src/scene/settings.json`, essai noté au journal
++- [x] un test montre qu'aucune valeur permise par le panneau ne fait se toucher deux pièces
+diff --git a/memory/decisions/ADR-0009-le-geste-se-regle-dans-le-panneau-par-trois-nombre.md b/memory/decisions/ADR-0009-le-geste-se-regle-dans-le-panneau-par-trois-nombre.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..ea34f7f0714993ae683e801f2153e7ba14721f6c
+--- /dev/null
++++ b/memory/decisions/ADR-0009-le-geste-se-regle-dans-le-panneau-par-trois-nombre.md
+@@ -0,0 +1,35 @@
++<!-- socle: couche=decisions zone=publique -->
++# ADR-0009 — Le geste se règle dans le panneau par trois nombres, facultatifs dans le fichier
++
++> statut : acceptée · date : 2026-12-29 · lu : decisions@074659d0
++
++## Contexte
++
++Théo veut régler lui-même le geste et renvoyer les valeurs (D-0010@c04c869b, T-0013@5d51fd16). Or
++la hauteur et le rythme sont des constantes du code (ADR-0006@cfb4d352), et le panneau ne règle que
++la vue, les lumières et une vitesse d'ensemble (ADR-0005@f9410f5d).
++
++## Décision
++
++- Trois réglages, dans un dossier « Geste » du panneau. « Hauteur (mm) » : de combien une pièce passe
++  au-dessus de ce qu'elle survole, de 2 à 40. « Saisie (s) » : le temps pour la prendre et la poser,
++  de 0,1 à 1. « Vitesse du trajet » : combien de fois plus vite va le reste du geste, de 0,5 à 4.
++- Ils s'appellent `hand` dans `src/scene/settings.json`, et y sont facultatifs : un fichier qui n'en
++  dit rien garde le geste d'aujourd'hui, 8 mm, 0,35 seconde et une vitesse de 1. Les réglages que Théo
++  a déjà copiés restent donc bons. La copie n'écrit `hand` que si le fichier l'avait, ou si Théo en a
++  changé une valeur.
++- Le trajet porte la main qui le fait. La scène la lit au début de chaque geste : la changer change le
++  geste suivant, jamais celui en cours. Les deux pièces d'une prise suivent la même.
++- Le trajet ne ralentit pas au-delà de deux fois, et non de quatre comme prévu d'abord. Rien ne se
++  touchait à un quart de la vitesse, mais préparer une prise y arrêtait l'image jusqu'à trois quarts
++  de seconde, le calcul pourtant allégé. « Vitesse des gestes » permet toujours un ralenti de quatre
++  fois, sans ce coût.
++- Les tests de la page et du panneau ont leurs propres réglages, `src/scene/settings.test.json`. Ceux
++  qui gardent l'échiquier entier dans l'image lisent toujours le vrai fichier.
++
++## Conséquences
++
++Les valeurs de Théo entrent dans `src/scene/settings.json` telles qu'il les renvoie. L'écart entre les
++deux pièces d'une prise, et le moment où l'autre part au plus tard, restent des constantes de
++`src/scene/carry.ts` (ADR-0008@fee18262) : il pourra les demander. Pour revenir en arrière, un commit
++inverse suffit ; un `hand` resté dans le fichier serait alors sans effet.
+diff --git a/memory/journal/2026-12.md b/memory/journal/2026-12.md
+index d0f21c2a3a200dbca734df358887362e21b7178d..fe24e4104194cd2c588ca003122952d3baa5916f 100644
+--- a/memory/journal/2026-12.md
++++ b/memory/journal/2026-12.md
+@@ -598,3 +598,27 @@ Planches à pas fixe regardées, horloge de la page figée, avant et après : 4.
+ vient droit sur elle, la prise en passant et la promotion avec prise de la partie de test. Là, le pion
+ promu va jusqu'à la table avant que la dame arrive : c'est la même attente, hors de cette tâche, et
+ Théo dira si elle le gêne.
++
++## J-2026-12-29-AL — Théo règle lui-même la hauteur et le rythme du geste, et les tests ont leurs propres réglages
++
++T-0013, seconde et dernière du lot L-0007. ADR-0009 dit la règle : trois réglages dans un dossier
++« Geste » du panneau, facultatifs dans le fichier. Sans eux, rien ne change : les cinq parties en
++exemple et 3 766 prises d'un échiquier vide donnent, avant et après, les mêmes positions à chaque pas. Aucune
++valeur attendue d'un test n'a changé.
++
++Mesuré à part, avant d'écrire le test : aux huit coins des bornes, rien ne se touche. À chaque coin,
++les cinq parties en exemple, les 5 320 prises d'une tour, d'une dame ou d'un roi sur une case voisine,
++et une sur sept de toutes les prises d'un échiquier vide, 2 690. Puis 6 000 prises au hasard, avec
++5 663 réglages différents pris entre les bornes : rien non plus.
++
++La mesure a montré autre chose : plus le geste est lent, plus il est long à préparer. À un quart de la
++vitesse du trajet, une prise arrêtait l'image jusqu'à 1,1 seconde dans cette session. Un calcul de
++distance deux fois moins coûteux l'a ramené à 0,75, et la borne à la moitié de la vitesse, à 0,5 au
++pire, tout au plus lent et au plus haut. Avec le geste d'aujourd'hui, c'est 0,07 seconde au pire.
++
++L'essai demandé : `src/scene/settings.json` avec une vitesse de 1,5, puis de 0,7, puis un demi-tour
++par minute, puis 1,5, un demi-tour et un geste aux bornes ensemble. Les 316 tests passent chaque fois,
++et le fichier est remis. Le test des coins tient en 1,5 seconde, machine chargée.
++
++Page construite regardée, panneau ouvert, à 1280 × 720 et en iPhone 15 : les trois réglages s'y lisent,
++et sur le téléphone le panneau défile jusqu'à eux.
+diff --git a/src/scene/carry.test.ts b/src/scene/carry.test.ts
+index f9237f58470c7945dbb7fae4b58bfe31705c9946..99a0a336a8bd941b27bd715255ec32a6559f1589 100644
+--- a/src/scene/carry.test.ts
++++ b/src/scene/carry.test.ts
+@@ -5,6 +5,8 @@ import {
+   type Carry,
+   type Exit,
+   type Extent,
++  HAND,
++  HAND_LIMITS,
+   carryPath,
+   carryPose,
+   carrySeconds,
+@@ -94,6 +96,26 @@ describe('carrySeconds', () => {
+   });
+ });
+ 
++describe('la main qui porte la pièce', () => {
++  it('donne au geste son temps de saisie, et sa vitesse au seul trajet', () => {
++    const hand = { clearance: 8, handling: 0.8, travel: 2 };
++
++    expect(carrySeconds({ ...carry, hand: HAND })).toBe(carrySeconds(carry));
++    expect(carrySeconds({ ...carry, hand })).toBeCloseTo(0.8 + 0.7 * (0.5 + 0.12), 9);
++    expect(carryPath({ ...carry, hand })).toHaveLength(carrySteps({ ...carry, hand }) + 1);
++  });
++
++  it('ne se règle jamais jusqu’à frotter l’échiquier, et va d’abord comme avant de se régler', () => {
++    expect(HAND).toEqual({ clearance: 8, handling: 0.35, travel: 1 });
++    for (const name of ['clearance', 'handling', 'travel'] as const) {
++      const [min, max] = HAND_LIMITS[name];
++      expect(min, name).toBeGreaterThan(0);
++      expect(HAND[name], name).toBeGreaterThan(min);
++      expect(HAND[name], name).toBeLessThan(max);
++    }
++  });
++});
++
+ describe('carrySteps', () => {
+   it('compte des pas entiers, assez pour toute la durée', () => {
+     expect(carrySteps(carry)).toBe(Math.ceil(carrySeconds(carry) / STEP_SECONDS));
+@@ -178,6 +200,15 @@ describe('planCarry', () => {
+     expect(plan.lift).toBeCloseTo(0.088, 9);
+   });
+ 
++  it('passe au-dessus de ce qui barre le chemin d’aussi haut que le veut la main, et la garde', () => {
++    const hand = { clearance: 20, handling: 0.5, travel: 2 };
++    const plan = planCarry(from, to, wall(0.12, 0.18, 0.05), 0, hand);
++
++    expect(plan.lift).toBeCloseTo(0.07, 9);
++    expect(plan.hand).toEqual(hand);
++    expect(planCarry(from, to, () => 0.02).hand).toEqual(HAND);
++  });
++
+   it('passe plus haut si on le demande, jamais plus bas qu’il ne faut', () => {
+     const topAt = wall(0.12, 0.18, 0.05);
+ 
+@@ -192,8 +223,8 @@ describe('planExit', () => {
+   const aside = new Vector3(0.3, 0, 0);
+   const topAt = (at: Vector3) => (at.x < 0.25 ? 0.02 : 0);
+   const pawn: Extent = { height: 0.045, radius: 0.015 };
+-  const exitFrom = (from: Vector3, taker = pawn, to = square) => {
+-    const taking = planCarry(from, to, () => 0.02);
++  const exitFrom = (from: Vector3, taker = pawn, to = square, hand = HAND) => {
++    const taking = planCarry(from, to, () => 0.02, 0, hand);
+     const exit = planExit(square, aside, topAt, pawn, { ...taker, carry: taking });
+     return { taking, exit };
+   };
+@@ -256,6 +287,19 @@ describe('planExit', () => {
+     expect(exit.carry.rise).toBeGreaterThan(0.05);
+   });
+ 
++  it.each([
++    ['à côté', -0.3],
++    ['par-dessus', 0.1],
++    ['en vain', 0.02],
++  ])('donne à la pièce prise la main de celle qui prend : %s', (_, x) => {
++    const hand = { clearance: 5, handling: 0.6, travel: 0.5 };
++    const { taking, exit } = exitFrom(new Vector3(x, 0.02, 0), pawn, square, hand);
++
++    expect(exit.carry.hand).toEqual(hand);
++    expect(exit.carry.lift).toBeGreaterThanOrEqual(0.005);
++    if (x !== 0.02) expect(gap(taking, exit)).toBeGreaterThanOrEqual(0.003 - 1e-9);
++  });
++
+   it('part aussitôt et au plus raide si rien ne passe', () => {
+     const { exit } = exitFrom(new Vector3(0.02, 0.02, 0));
+ 
+diff --git a/src/scene/carry.ts b/src/scene/carry.ts
+index 66e36bcdccad4bf9df2d38b197e24a0e749a11e5..c3bccae374cd76ecc49dab363e457e7d0ff071f4 100644
+--- a/src/scene/carry.ts
++++ b/src/scene/carry.ts
+@@ -1,5 +1,6 @@
+ import { MathUtils, Vector3 } from 'three';
+ import { STEP_SECONDS } from '../game/steps';
++import type { Hand } from './settings';
+ 
+ /** Une pièce portée d'un point à un autre, dans le repère de l'échiquier. */
+ export interface Carry {
+@@ -12,6 +13,8 @@ export interface Carry {
+   fall?: number;
+   /** Sa taille au départ : 0 pour une pièce qui apparaît. */
+   scaleFrom: number;
++  /** La main qui la porte, et donne au geste son rythme : `HAND`, sinon. */
++  hand?: Hand;
+ }
+ 
+ /** La place que prend une pièce, d'où qu'on la tourne : un cylindre autour de son axe. */
+@@ -26,12 +29,24 @@ export interface Exit {
+   delay: number;
+ }
+ 
++/** Le geste, tant que les réglages n'en disent rien. */
++export const HAND: Hand = { clearance: 8, handling: 0.35, travel: 1 };
++
++/**
++ * Jusqu'où une main se règle : le moins, le plus, et de combien en combien. Sa hauteur
++ * ne descend pas à zéro, où la pièce frotterait l'échiquier ; et plus lent encore, le
++ * trajet d'une prise se préparerait assez longtemps pour arrêter l'image.
++ */
++export const HAND_LIMITS = {
++  clearance: [2, 40, 1],
++  handling: [0.1, 1, 0.05],
++  travel: [0.5, 4, 0.05],
++} as const satisfies Record<keyof Hand, readonly [min: number, max: number, step: number]>;
++
+ // Une pièce qui apparaît le fait en cette part du geste, pendant qu'on la soulève.
+ const FADE = 0.3;
+-// De combien une pièce passe au-dessus de ce qu'elle survole, l'échiquier compris.
+-const CLEARANCE = 0.008;
+-// Le rythme d'une main : un temps pour saisir et poser, le reste au trajet.
+-const HANDLING_SECONDS = 0.35;
++const MILLIMETRE = 0.001;
++// Le rythme du trajet, quand `travel` vaut 1.
+ const SECONDS_PER_METRE = 1.4;
+ // La finesse avec laquelle un trajet se prépare, en mètres.
+ const SAMPLE = 0.001;
+@@ -55,8 +70,8 @@ function smooth(value: number): number {
+ }
+ 
+ /** La durée du geste, en secondes : elle croît avec le chemin que fait la pièce. */
+-export function carrySeconds({ from, to, lift }: Carry): number {
+-  return HANDLING_SECONDS + SECONDS_PER_METRE * (from.distanceTo(to) + 2 * lift);
++export function carrySeconds({ from, to, lift, hand = HAND }: Carry): number {
++  return hand.handling + (SECONDS_PER_METRE / hand.travel) * (from.distanceTo(to) + 2 * lift);
+ }
+ 
+ /** La même durée, en pas entiers de l'animation. */
+@@ -92,22 +107,23 @@ export function carryPath(carry: Carry): Vector3[] {
+  * Le trajet le plus bas et le plus doux qui ne touche rien. `topAt` dit jusqu'où
+  * monte ce que la pièce toucherait à cet endroit. Elle suit un seul arc, et ne
+  * monte ou ne descend plus vite que si une autre est tout près d'un des deux bouts.
+- * `lowest` la fait passer plus haut qu'il ne faudrait.
++ * `lowest` la fait passer plus haut qu'il ne faudrait ; `hand` est la main qui la porte.
+  */
+ export function planCarry(
+   from: Vector3,
+   to: Vector3,
+   topAt: (at: Vector3) => number,
+   lowest = 0,
++  hand = HAND,
+ ): Required<Carry> {
+   let lift = lowest;
+   const samples = Math.ceil(from.distanceTo(to) / SAMPLE);
+   for (let sample = 0; sample <= samples; sample += 1) {
+     const at = from.clone().lerp(to, sample / samples);
+-    lift = Math.max(lift, topAt(at) - at.y + CLEARANCE);
++    lift = Math.max(lift, topAt(at) - at.y + hand.clearance * MILLIMETRE);
+   }
+ 
+-  const arc = { from, to, lift, scaleFrom: 1 };
++  const arc = { from, to, lift, scaleFrom: 1, hand };
+   const steps = carrySteps(arc);
+   const middle = Math.floor(steps / 2);
+   const touches = (carry: Carry, first: number, last: number) => {
+@@ -125,7 +141,8 @@ export function planCarry(
+ /**
+  * Comment sort une pièce prise, pendant que l'autre arrive : le plus tard possible,
+  * sans que les deux se touchent. Au plus bas, si elle s'écarte assez vite ; sinon,
+- * quand l'autre vient droit sur elle, elle s'enlève par-dessus.
++ * quand l'autre vient droit sur elle, elle s'enlève par-dessus. La même main porte
++ * les deux.
+  */
+ export function planExit(
+   from: Vector3,
+@@ -134,6 +151,7 @@ export function planExit(
+   taken: Extent,
+   taker: Extent & { carry: Carry },
+ ): Exit {
++  const { hand } = taker.carry;
+   const arriving = carryPath(taker.carry);
+   const latest = Math.floor(LATEST_EXIT * arriving.length);
+   const reach = taken.radius + taker.radius + GAP;
+@@ -143,7 +161,8 @@ export function planExit(
+     for (let step = 0; step < delay + leaving.length; step += 1) {
+       const at = arriving[step] ?? taker.carry.to;
+       const takenAt = leaving[step - delay] ?? from;
+-      if (Math.hypot(at.x - takenAt.x, at.z - takenAt.z) >= reach) continue;
++      // Sans `Math.hypot`, bien plus lente : une prise peut passer ici des millions de fois.
++      if ((at.x - takenAt.x) ** 2 + (at.z - takenAt.z) ** 2 >= reach ** 2) continue;
+       if (at.y >= takenAt.y + taken.height + GAP) continue;
+       if (takenAt.y < at.y + taker.height + GAP) return true;
+     }
+@@ -158,7 +177,7 @@ export function planExit(
+   };
+   /** La sortie à cette hauteur au moins, sa montée la plus douce d'abord. */
+   const exitOver = (lift: number, steepest: number): Exit | undefined => {
+-    const carry = planCarry(from, to, topAt, lift);
++    const carry = planCarry(from, to, topAt, lift, hand);
+     const least = Math.min(steepest, carry.rise);
+     for (const rise of SHARES.filter((share) => share <= carry.rise && share >= least)) {
+       const exit = exitBy({ ...carry, rise });
+@@ -167,7 +186,7 @@ export function planExit(
+     return undefined;
+   };
+ 
+-  const lowest = planCarry(from, to, topAt);
++  const lowest = planCarry(from, to, topAt, 0, hand);
+   const beside = exitBy(lowest);
+   if (beside) return beside;
+ 
+@@ -177,6 +196,6 @@ export function planExit(
+     if (above) return above;
+   }
+   // Si rien ne passe, elle part aussitôt, au plus raide.
+-  const steepest = { ...planCarry(from, to, topAt, over), rise: STEEPEST };
++  const steepest = { ...planCarry(from, to, topAt, over, hand), rise: STEEPEST };
+   return exitOver(over, STEEPEST) ?? { carry: steepest, delay: 1 };
+ }
+diff --git a/src/scene/pieces.test.ts b/src/scene/pieces.test.ts
+index 13447d5890e50a96e8d6e39fbcc5fe9b163d45b7..6d53d2bacc6ebbaab5d89036f990a0ba912e0a6b 100644
+--- a/src/scene/pieces.test.ts
++++ b/src/scene/pieces.test.ts
+@@ -9,8 +9,10 @@ import { type Position, positionOf } from '../game/position';
+ import specialMoves from '../game/special-moves.pgn?raw';
+ import { STEP_SECONDS, StepClock } from '../game/steps';
+ import { BOARD, BOARD_SIDE, squareCenter } from './board';
++import { HAND_LIMITS } from './carry';
+ import { PieceMesh, PieceSet, asidePlace, createPieces } from './pieces';
+ import { createScene } from './scene';
++import type { Hand } from './settings';
+ import { TABLE } from './table';
+ 
+ const startingPieces = createPieces(positionOf(new Chess())).children.filter(
+@@ -480,7 +482,27 @@ describe('PieceSet', () => {
+   });
+ });
+ 
+-/** Joue une prise en entier, chaque geste annonçant le suivant, et rend la place de tous à chaque pas. */
++/**
++ * Joue ces gestes en entier, chacun annonçant le suivant, et rend la place de tous à
++ * chaque pas, et le pas où finit chaque geste.
++ */
++function film(pieces: PieceSet, gestures: readonly Gesture[], eachStep?: () => void) {
++  const all = [...pieces.children, ...pieces.aside.children].filter((child) => child instanceof PieceMesh);
++  const places = () => new Map(all.map((mesh) => [mesh, mesh.position.clone()]));
++  const steps = [places()];
++  const ends = gestures.map((gesture, index) => {
++    pieces.begin(gesture, gestures[index + 1]);
++    for (let done = false; !done; ) {
++      done = pieces.step();
++      steps.push(places());
++      eachStep?.();
++    }
++    return steps.length - 1;
++  });
++  return { steps, ends };
++}
++
++/** Joue une prise en entier, et dit quelle pièce prend l'autre, et quand celle-ci s'en va. */
+ function capture(pieces: PieceSet, [remove, move]: readonly Gesture[]) {
+   if (remove?.kind !== 'remove' || move?.kind !== 'move') throw new Error('ce n’est pas une prise');
+   const at = (square: Square) => {
+@@ -490,18 +512,7 @@ function capture(pieces: PieceSet, [remove, move]: readonly Gesture[]) {
+   };
+   const taker = at(move.from);
+   const taken = at(remove.square);
+-  const all = [...pieces.children, ...pieces.aside.children].filter((child) => child instanceof PieceMesh);
+-  const places = () => new Map(all.map((mesh) => [mesh, mesh.position.clone()]));
+-  const steps = [places()];
+-  const play = () => {
+-    while (!pieces.step()) steps.push(places());
+-    steps.push(places());
+-  };
+-  pieces.begin(remove, move);
+-  play();
+-  const leaves = steps.length - 1;
+-  pieces.begin(move);
+-  play();
++  const { steps, ends: [leaves] } = film(pieces, [remove, move]);
+   return { taker, taken, steps, leaves };
+ }
+ 
+@@ -513,11 +524,12 @@ function movingSteps(steps: Map<PieceMesh, Vector3>[], mesh: PieceMesh): number[
+   });
+ }
+ 
+-/** Les pièces, et l'échiquier, que touchent les deux pièces d'une prise. */
+-function touchedBy({ taker, taken, steps }: ReturnType<typeof capture>): string[] {
++/** Les pièces, et l'échiquier, que touchent celles qui bougent. */
++function touchedBy({ steps }: Pick<ReturnType<typeof film>, 'steps'>): string[] {
+   const touched = new Set<string>();
++  const moving = [...(steps[0]?.keys() ?? [])].filter((mesh) => movingSteps(steps, mesh).length > 0);
+   for (const places of steps) {
+-    for (const mesh of [taker, taken]) {
++    for (const mesh of moving) {
+       const at = places.get(mesh) ?? new Vector3(NaN);
+       const { radius, height } = extentOf(mesh);
+       const overBoard = Math.max(Math.abs(at.x), Math.abs(at.z)) < BOARD_SIDE / 2 + radius;
+@@ -667,6 +679,59 @@ describe('une prise', () => {
+   });
+ });
+ 
++describe('la main', () => {
++  const [take, land] = [{ kind: 'remove', square: 'd4' }, { kind: 'move', from: 'e4', to: 'd4' }] as const;
++  /** Une pièce blanche à côté d'une dame : pour la prendre, elle vient droit sur elle. */
++  const facing = (type: 'r' | 'q' | 'k') =>
++    new Map<Square, Piece>([['e4', { type, color: 'w' }], ['d4', { type: 'q', color: 'b' }]]);
++
++  it('mène jusqu’au bout la prise qu’elle a commencée, et change au geste suivant', () => {
++    const [kept, changed] = [createPieces(facing('r')), createPieces(facing('r'))];
++    const { steps } = film(kept, [take, land]);
++    const slow = film(changed, [take, land], () => {
++      changed.hand = { clearance: 20, handling: 1, travel: 0.5 };
++    }).steps;
++    const placesOf = (places: Map<PieceMesh, Vector3>[]) => places.map((each) => [...each.values()]);
++
++    expect(placesOf(slow)).toEqual(placesOf(steps));
++    const back: Gesture = { kind: 'move', from: 'd4', to: 'e4' };
++    // Une case de 5,5 cm, et deux fois la hauteur : 0,45 seconde, puis 1,27.
++    expect(perform(kept, back) * STEP_SECONDS).toBeCloseTo(0.35 + 1.4 * (0.055 + 0.016), 1);
++    expect(perform(changed, back) * STEP_SECONDS).toBeCloseTo(1 + 2.8 * (0.055 + 0.04), 1);
++  });
++
++  const ends = (name: keyof Hand) => HAND_LIMITS[name].slice(0, 2);
++  const corners: Hand[] = ends('clearance').flatMap((clearance) =>
++    ends('handling').flatMap((handling) => ends('travel').map((travel) => ({ clearance, handling, travel }))),
++  );
++
++  const pieces = new PieceSet();
++  const crowd = positionOf(new Chess('r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1'));
++
++  // Les prises les plus serrées, et ce qui survole le plus : le roque et un cavalier.
++  it.each(corners)('ne fait rien se toucher, réglée à ses bornes : %j', (hand) => {
++    pieces.hand = hand;
++    for (const type of ['r', 'q', 'k'] as const) {
++      pieces.show(facing(type));
++      expect(touchedBy(film(pieces, [take, land])), type).toEqual([]);
++    }
++
++    pieces.show(crowd);
++    const crowded = film(pieces, [
++      { kind: 'move', from: 'e1', to: 'g1' },
++      { kind: 'move', from: 'h1', to: 'f1' },
++      { kind: 'move', from: 'b6', to: 'c8' },
++      { kind: 'remove', square: 'f6' },
++      { kind: 'move', from: 'f3', to: 'f6' },
++    ]);
++    const highest = Math.max(...crowded.steps.flatMap((places) => [...places.values()].map(({ y }) => y)));
++
++    expect(touchedBy(crowded)).toEqual([]);
++    // La tour du roque passe par-dessus le roi, de cette hauteur.
++    expect(highest - BOARD.thickness - extentOf(find('white-king')).height).toBeCloseTo(hand.clearance / 1000, 3);
++  });
++});
++
+ describe('asidePlace', () => {
+   // Quinze pièces d'un camp peuvent être prises ; vingt-trois sortent si ses huit pions se
+   // promeuvent d'abord. Chacune prend au plus la place d'un roi.
+diff --git a/src/scene/pieces.ts b/src/scene/pieces.ts
+index cbbd9a50cb32dfd9a24d58ee19d439aa16b3f656..3df69948e01812744a52c6ccdc6d0ac285555098 100644
+--- a/src/scene/pieces.ts
++++ b/src/scene/pieces.ts
+@@ -4,8 +4,9 @@ import { type Aside, type Row, emptyAside, freePlace, takeBack } from '../game/a
+ import type { Gesture } from '../game/gestures';
+ import type { Position } from '../game/position';
+ import { BOARD, BOARD_SIDE, squareCenter } from './board';
+-import { type Carry, type Extent, carryPose, carrySteps, planCarry, planExit } from './carry';
++import { type Carry, type Extent, HAND, carryPose, carrySteps, planCarry, planExit } from './carry';
+ import { createPieceGeometry } from './piece-shapes';
++import type { Hand } from './settings';
+ 
+ const NAMES: Record<PieceSymbol, string> = {
+   p: 'pawn',
+@@ -62,6 +63,8 @@ interface Carrying {
+ export class PieceSet extends Group {
+   /** Les pièces sorties de l'échiquier, posées sur la table ; dans le même repère. */
+   readonly aside = new Group();
++  /** La main qui porte les pièces, lue au début de chaque geste : la changer change le suivant. */
++  hand: Hand = HAND;
+   private rows: Record<Color, Row<PieceMesh>> = { w: [], b: [] };
+   private readonly forms = new Map<PieceSymbol, Form>();
+   private readonly materials = {
+@@ -125,7 +128,7 @@ export class PieceSet extends Group {
+         }
+         const mesh = pick(this.standing, gesture.square);
+         const { to, land } = this.wayOut(mesh);
+-        this.carry(mesh, planCarry(mesh.position.clone(), to, this.topUnder(mesh.piece)), land);
++        this.carry(mesh, this.planTo(to, mesh), land);
+         return;
+       }
+       case 'move': {
+@@ -192,12 +195,15 @@ export class PieceSet extends Group {
+   }
+ 
+   private carryTo(square: Square, mesh: PieceMesh, scaleFrom = 1): Carry {
+-    const plan = planCarry(mesh.position.clone(), squareCenter(square), this.topUnder(mesh.piece));
+-    const carry = { ...plan, scaleFrom };
++    const carry = { ...this.planTo(squareCenter(square), mesh), scaleFrom };
+     this.carry(mesh, carry, () => this.standing.set(square, mesh));
+     return carry;
+   }
+ 
++  private planTo(to: Vector3, mesh: PieceMesh): Carry {
++    return planCarry(mesh.position.clone(), to, this.topUnder(mesh.piece), 0, this.hand);
++  }
++
+   private carry(mesh: PieceMesh, carry: Carry, land: () => void, delay = 0): void {
+     const carrying = { mesh, carry, land, step: -delay, steps: carrySteps(carry) };
+     pose(carrying);
+diff --git a/src/scene/settings.test.json b/src/scene/settings.test.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..4cd847b900433929d6b0b8763556d421518bd121
+--- /dev/null
++++ b/src/scene/settings.test.json
+@@ -0,0 +1,7 @@
++{
++  "near": { "azimuth": 24.2, "elevation": 34.4, "radius": 0.36, "x": 0, "z": 0 },
++  "far": { "azimuth": 24.2, "elevation": 34.4, "radius": 1, "x": 0, "z": 0 },
++  "turns": 0,
++  "light": { "azimuth": 41.6, "elevation": 53, "key": 2.6, "ambient": 0.9 },
++  "speed": 1
++}
+diff --git a/src/scene/settings.ts b/src/scene/settings.ts
+index 29a4fb5c3e6a8310491d887f0ac6472a578eb099..074a881b17936f89afe05ab6d56f47ffd8b5963c 100644
+--- a/src/scene/settings.ts
++++ b/src/scene/settings.ts
+@@ -21,6 +21,16 @@ export interface Light {
+   ambient: number;
+ }
+ 
++/** Comment une main porte une pièce ; `HAND` et ses bornes sont dans `carry.ts`. */
++export interface Hand {
++  /** De combien la pièce passe au-dessus de ce qu'elle survole, l'échiquier compris, en millimètres. */
++  clearance: number;
++  /** Le temps pour la saisir et la poser, en secondes. */
++  handling: number;
++  /** Combien de fois plus vite va le trajet, saisie et pose mises à part. */
++  travel: number;
++}
++
+ /** Ce que règle le panneau de la page, et que garde `settings.json`. */
+ export interface Settings {
+   /** La vue du bouton « Près », celle de l'ouverture. */
+@@ -32,6 +42,8 @@ export interface Settings {
+   light: Light;
+   /** Combien de fois plus vite vont les gestes, à la vitesse 1 des commandes. */
+   speed: number;
++  /** Absent des réglages copiés avant qu'il existe : le geste est alors celui de `HAND`. */
++  hand?: Hand;
+ }
+ 
+ export const SETTINGS: Settings = values;
+diff --git a/src/ui/page.test.ts b/src/ui/page.test.ts
+index a144373571777de2b8a314a9cf5059df8d77ff70..74437b05912b8ba5a23819ce28af1ae0264dee48 100644
+--- a/src/ui/page.test.ts
++++ b/src/ui/page.test.ts
+@@ -5,10 +5,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+ import html from '../../index.html?raw';
+ import { positionOf } from '../game/position';
+ import specialMoves from '../game/special-moves.pgn?raw';
+-import { squareCenter } from '../scene/board';
++import { BOARD, squareCenter } from '../scene/board';
+ import { TableCamera } from '../scene/camera';
+ import { PieceMesh } from '../scene/pieces';
+-import { SETTINGS, type Settings } from '../scene/settings';
++import { SETTINGS as PUBLISHED, type Settings } from '../scene/settings';
++import SETTINGS from '../scene/settings.test.json';
+ import { elementOf } from './element';
+ import { startPage } from './page';
+ 
+@@ -85,7 +86,7 @@ function tune(name: string, value: number) {
+ }
+ 
+ /** Recharge la page, avec ces réglages. */
+-function open(settings?: Settings) {
++function open(settings: Settings = SETTINGS) {
+   document.documentElement.innerHTML = html.replace(/<script[^]*<\/script>|<link[^>]*>/g, '');
+   const view = elementOf('#view', HTMLCanvasElement);
+   vi.spyOn(view, 'clientWidth', 'get').mockReturnValue(640);
+@@ -101,6 +102,26 @@ function settle(): number {
+   return (performance.now() - start) / 1000;
+ }
+ 
++/** Joue le coup suivant, et rend la place des pièces à chaque image, leur sommet et la durée. */
++function film(during?: () => void) {
++  const images: number[][][] = [];
++  renderer.render.mockImplementation((scene) => {
++    const pieces = ['pieces', 'aside'].flatMap((name) => scene.getObjectByName(name)?.children ?? []);
++    images.push(pieces.map(({ position }) => position.toArray()));
++  });
++  const start = performance.now();
++  click('#next');
++  vi.advanceTimersByTime(100);
++  during?.();
++  settle();
++  const highest = Math.max(...images.flat().map(([, y = NaN]) => y));
++  return {
++    images,
++    millimetres: (highest - BOARD.thickness) * 1000,
++    seconds: (performance.now() - start) / 1000,
++  };
++}
++
+ function paste(pgn: string) {
+   if (panel().hidden) click('#pgn-open');
+   elementOf('#pgn-text', HTMLTextAreaElement).value = pgn;
+@@ -136,7 +157,7 @@ beforeEach(() => {
+   );
+   document.documentElement.innerHTML = html.replace(/<script[^]*<\/script>|<link[^>]*>/g, '');
+   renderer = fakeRenderer();
+-  startPage(renderer, specialMoves);
++  startPage(renderer, specialMoves, SETTINGS);
+ });
+ 
+ afterEach(() => {
+@@ -436,6 +457,53 @@ describe('les réglages', () => {
+     expect(key()).toEqual(light);
+   });
+ 
++  // Deux coups de pion de même longueur : 1. e4, puis 1… d5.
++  it.each([
++    ['Hauteur (mm)', 20, 20, 0.56],
++    ['Saisie (s)', 1, 8, 1.18],
++    ['Vitesse du trajet', 0.5, 8, 0.7],
++  ])('changent le geste suivant, jamais celui qui est commencé : %s', (name, value, millimetres, seconds) => {
++    const before = film();
++    open();
++    const begun = film(() => {
++      tune(name, value);
++    });
++    const next = film();
++
++    expect(before.millimetres).toBeCloseTo(8, 1);
++    expect(before.seconds).toBeCloseTo(0.53, 1);
++    expect(begun).toEqual(before);
++    expect(next.millimetres).toBeCloseTo(millimetres, 1);
++    expect(next.seconds).toBeCloseTo(seconds, 1);
++  });
++
++  it('redonnent le même geste, image par image, copiés puis remis dans le fichier de configuration', () => {
++    const writeText = vi.fn<(text: string) => Promise<void>>().mockResolvedValue();
++    vi.stubGlobal('navigator', { clipboard: { writeText } });
++    tune('Hauteur (mm)', 23);
++    tune('Saisie (s)', 0.55);
++    tune('Vitesse du trajet', 1.35);
++    elementOf('#settings .lil-root > .lil-children > .lil-controller button', HTMLButtonElement).click();
++    settle();
++    // Jusqu'à la prise en passant.
++    const gestures = () => Array.from({ length: 5 }, () => film());
++    const tuned = gestures();
++
++    open(JSON.parse(writeText.mock.lastCall?.[0] ?? '') as Settings);
++    expect(gestures()).toEqual(tuned);
++    open();
++    expect(gestures()).not.toEqual(tuned);
++  });
++
++  it('sont ceux du fichier de configuration quand la page n’en reçoit pas d’autres', () => {
++    document.documentElement.innerHTML = html.replace(/<script[^]*<\/script>|<link[^>]*>/g, '');
++    startPage(renderer, specialMoves);
++    resized();
++
++    expect(lastView().radius).toBeCloseTo(PUBLISHED.near.radius, 9);
++    expect(key().intensity).toBe(PUBLISHED.light.key);
++  });
++
+   it('font tourner la page dès l’ouverture, s’ils le disent', () => {
+     open({ ...SETTINGS, turns: 1 });
+     vi.advanceTimersByTime(1000);
+diff --git a/src/ui/page.ts b/src/ui/page.ts
+index 44c0ccb4be7ee862aa34dd4df48ce6e8eecc2279..7337a0f2052026ec137c742603630bc4eb0197c4 100644
+--- a/src/ui/page.ts
++++ b/src/ui/page.ts
+@@ -1,6 +1,7 @@
+ import { readPgn } from '../game/pgn';
+ import { Playback } from '../game/playback';
+ import { TableCamera } from '../scene/camera';
++import { HAND } from '../scene/carry';
+ import { createPieces } from '../scene/pieces';
+ import { createScene, setLight } from '../scene/scene';
+ import { SETTINGS, type Settings } from '../scene/settings';
+@@ -97,6 +98,7 @@ export function startPage(renderer: ViewRenderer, pgn: string, settings: Setting
+     camera.place(tuned.near);
+     camera.turns = tuned.turns;
+     setLight(scene, tuned.light);
++    pieces.hand = { ...HAND, ...tuned.hand };
+     handSpeed = tuned.speed;
+     setSpeed();
+   };
+diff --git a/src/ui/settings-panel.test.ts b/src/ui/settings-panel.test.ts
+index 963d44411673c31bf7ac75b74fd4e3fb6a8bc85b..031cebafa3b093d7b70b21a6a36342f76586472d 100644
+--- a/src/ui/settings-panel.test.ts
++++ b/src/ui/settings-panel.test.ts
+@@ -1,7 +1,9 @@
+ // @vitest-environment happy-dom
+ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+ import html from '../../index.html?raw';
+-import { SETTINGS, type Settings } from '../scene/settings';
++import { HAND_LIMITS } from '../scene/carry';
++import type { Settings } from '../scene/settings';
++import SETTINGS from '../scene/settings.test.json';
+ import { elementOf } from './element';
+ import { type SettingsPanel, connectSettingsPanel } from './settings-panel';
+ 
+@@ -37,10 +39,15 @@ const applied = () => {
+   return tuned;
+ };
+ 
+-beforeEach(() => {
++/** Ouvre une page neuve, dont le panneau part de ces réglages. */
++function open(settings: Settings) {
+   document.documentElement.innerHTML = html.replace(/<script[^]*<\/script>|<link[^>]*>/g, '');
+   apply = vi.fn();
+-  panel = connectSettingsPanel(SETTINGS, apply);
++  panel = connectSettingsPanel(settings, apply);
++}
++
++beforeEach(() => {
++  open(SETTINGS);
+ });
+ 
+ afterEach(() => {
+@@ -84,6 +91,50 @@ describe('connectSettingsPanel', () => {
+     expect(SETTINGS).toEqual(before);
+   });
+ 
++  const hands = ['Hauteur (mm)', 'Saisie (s)', 'Vitesse du trajet'];
++  const shown = () => hands.map((name) => input(name, 'Geste').value);
++
++  it('montre le geste de la page quand le fichier n’en dit rien, et ne le rend qu’une fois réglé', () => {
++    expect(shown()).toEqual(['8', '0.35', '1']);
++    set(2, 'Vitesse des gestes');
++    expect(applied()).toEqual({ ...SETTINGS, speed: 2 });
++    expect(applied()).not.toHaveProperty('hand');
++
++    set(12, 'Hauteur (mm)', 'Geste');
++    expect(applied().hand).toEqual({ clearance: 12, handling: 0.35, travel: 1 });
++    set(0.5, 'Saisie (s)', 'Geste');
++    set(1.45, 'Vitesse du trajet', 'Geste');
++    expect(applied()).toEqual({
++      ...SETTINGS,
++      speed: 2,
++      hand: { clearance: 12, handling: 0.5, travel: 1.45 },
++    });
++  });
++
++  it('montre et rend le geste du fichier, sans y toucher', () => {
++    const settings = { ...SETTINGS, hand: { clearance: 15, handling: 0.6, travel: 2 } };
++    open(settings);
++    expect(shown()).toEqual(['15', '0.6', '2']);
++    set(2, 'Vitesse des gestes');
++    expect(applied().hand).toEqual({ clearance: 15, handling: 0.6, travel: 2 });
++
++    set(3, 'Vitesse du trajet', 'Geste');
++    expect(applied().hand).toEqual({ clearance: 15, handling: 0.6, travel: 3 });
++    expect(settings.hand.travel).toBe(2);
++  });
++
++  it.each([
++    ['Hauteur (mm)', 'clearance'],
++    ['Saisie (s)', 'handling'],
++    ['Vitesse du trajet', 'travel'],
++  ] as const)('garde le geste dans ses bornes, de cran en cran : %s', (name, key) => {
++    const [min, max, step] = HAND_LIMITS[key];
++    for (const [asked, given] of [[-1000, min], [1000, max], [min + 1.4 * step, min + step]] as const) {
++      set(asked, name, 'Geste');
++      expect(applied().hand?.[key]).toBeCloseTo(given, 9);
++    }
++  });
++
+   it('montre la vue où la main a mené la caméra, sans l’appliquer de nouveau', () => {
+     panel.show({ azimuth: 80, elevation: 20, radius: 0.75, x: 0.1, z: 0.2 });
+ 
+diff --git a/src/ui/settings-panel.ts b/src/ui/settings-panel.ts
+index 37a405a36693be5af5f010e0f0d3af0e41d5e9c4..ee791364ae0f79994923c37048af27e8978454cb 100644
+--- a/src/ui/settings-panel.ts
++++ b/src/ui/settings-panel.ts
+@@ -1,5 +1,6 @@
+ import { GUI } from 'lil-gui';
+ import { LIMITS } from '../scene/camera';
++import { HAND, HAND_LIMITS } from '../scene/carry';
+ import type { Settings, View } from '../scene/settings';
+ import { elementOf } from './element';
+ 
+@@ -18,7 +19,7 @@ function written(settings: Settings): string {
+ }
+ 
+ /**
+- * Le panneau où l'on règle la vue, les lumières et la vitesse, replié au départ. Il
++ * Le panneau où l'on règle la vue, les lumières et le geste, replié au départ. Il
+  * rend tous les réglages à chaque changement, et les copie pour qui les garde.
+  */
+ export function connectSettingsPanel(
+@@ -41,8 +42,17 @@ export function connectSettingsPanel(
+   light.add(tuned.light, 'elevation', 15, 90, 1).name('Hauteur');
+   light.add(tuned.light, 'ambient', 0, 3, 0.1).name('Ambiante');
+ 
++  const hand = { ...HAND, ...tuned.hand };
++  const gesture = gui.addFolder('Geste');
++  gesture.add(hand, 'clearance', ...HAND_LIMITS.clearance).name('Hauteur (mm)');
++  gesture.add(hand, 'handling', ...HAND_LIMITS.handling).name('Saisie (s)');
++  gesture.add(hand, 'travel', ...HAND_LIMITS.travel).name('Vitesse du trajet');
++
+   gui.add(tuned, 'speed', 0.25, 4, 0.05).name('Vitesse des gestes');
+-  gui.onChange(() => {
++  gui.onChange(({ object }) => {
++    // Un geste auquel on n'a pas touché reste hors des réglages : ce sera celui de la
++    // page, même s'il change un jour.
++    if (object === hand) tuned.hand = hand;
+     apply(tuned);
+   });
+ 
+-- 
+2.43.0
+
