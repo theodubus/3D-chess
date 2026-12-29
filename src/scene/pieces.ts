@@ -3,6 +3,7 @@ import { type BufferGeometry, Group, Mesh, MeshStandardMaterial, type Path, Vect
 import { type Aside, type Row, emptyAside, freePlace, takeBack } from '../game/aside';
 import type { Gesture } from '../game/gestures';
 import type { Position } from '../game/position';
+import { STEP_SECONDS } from '../game/steps';
 import { BOARD, BOARD_SIDE, squareCenter } from './board';
 import {
   type Carry,
@@ -17,6 +18,14 @@ import {
 } from './carry';
 import { createPieceGeometry } from './piece-shapes';
 import type { Hand } from './settings';
+
+// À une main, la pièce prise ne bouge que si les doigts l'atteignent, et vite.
+const NEAR = 0.05;
+const QUICK = 0.08;
+// Elle arrive aussi moins vite que sur une case vide : les doigts ont deux pièces à placer.
+const CAREFUL = 0.55;
+/** Le temps de passer de la pièce posée à celle qu'on vient de prendre, en pas. */
+export const SHIFT_STEPS = Math.round(0.16 / STEP_SECONDS);
 
 const NAMES: Record<PieceSymbol, string> = {
   p: 'pawn',
@@ -121,9 +130,10 @@ export class PieceSet extends Group {
    * autre, `following`, c'est une prise, et les deux gestes se mènent ensemble : le
    * premier finit quand la pièce prise quitte sa case, et le second, à commencer
    * aussitôt, quand tout est posé. Un geste impossible lève une erreur : la scène ne
-   * s'écarte pas de la partie en silence.
+   * s'écarte pas de la partie en silence. `byHand` : une seule main mène les deux
+   * pièces d'une prise, l'une après l'autre.
    */
-  begin(gesture: Gesture, following?: Gesture): void {
+  begin(gesture: Gesture, following?: Gesture, byHand = false): void {
     if (gesture === this.ahead) {
       this.ahead = undefined;
       return;
@@ -132,7 +142,8 @@ export class PieceSet extends Group {
     switch (gesture.kind) {
       case 'remove': {
         if (following?.kind === 'move') {
-          this.capture(gesture.square, following.from, following.to);
+          if (byHand) this.captureByHand(gesture.square, following.from, following.to);
+          else this.capture(gesture.square, following.from, following.to);
           this.ahead = following;
           return;
         }
@@ -171,6 +182,82 @@ export class PieceSet extends Group {
     }
     this.carrying = this.carrying.filter(({ step, steps }) => step < steps);
     return this.ahead ? last.step === 1 : this.carrying.length === 0;
+  }
+
+  /** Les pièces en l'air, dans l'ordre où une main les mène. */
+  get inAir(): PieceMesh[] {
+    return this.carrying.map(({ mesh }) => mesh);
+  }
+
+  /** Vrai si ce geste est déjà mené avec le précédent. */
+  leads(gesture: Gesture): boolean {
+    return gesture === this.ahead;
+  }
+
+  /** La couleur de qui fait ce geste : pour une prise, celle de la pièce qui prend. */
+  moverOf(gesture: Gesture, following?: Gesture): Color | undefined {
+    if (gesture.kind === 'place') return gesture.piece.color;
+    const from = following?.kind === 'move' ? following.from : undefined;
+    return this.standing.get(from ?? (gesture.kind === 'move' ? gesture.from : gesture.square))?.piece
+      .color;
+  }
+
+  /**
+   * Une prise d'une seule main : elle mène la pièce qui prend, les derniers doigts
+   * soulèvent l'autre juste à côté, et elle repart avec elle vers la table.
+   */
+  private captureByHand(square: Square, from: Square, to: Square): void {
+    const taken = pick(this.standing, square);
+    const taker = pick(this.standing, from);
+    expectFree(this.standing, to);
+    let moving = 2;
+    const settle = () => {
+      moving -= 1;
+      if (moving > 0) return;
+      const out = this.wayOut(taken);
+      this.carry(taken, this.planTo(out.to, taken), out.land, SHIFT_STEPS);
+    };
+    const hand = { ...this.hand, travel: CAREFUL * this.hand.travel };
+    const carry = { ...this.planTo(squareCenter(to), taker), hand };
+    this.carry(taker, carry, () => {
+      this.standing.set(to, taker);
+      settle();
+    });
+    // En passant, la pièce prise ne gêne pas : elle attend sur sa case.
+    if (square !== to) {
+      settle();
+      return;
+    }
+    const form = this.formOf(taken.piece.type);
+    const { carry: aside, delay } = planExit(
+      taken.position.clone(),
+      this.besideFor(taken, taker, carry.from),
+      this.topUnder(taken.piece),
+      form,
+      { ...this.formOf(taker.piece.type), carry },
+      { near: NEAR, hand: { ...this.hand, handling: QUICK } },
+    );
+    this.carry(taken, aside, settle, delay);
+  }
+
+  /**
+   * Où la main garde la pièce prise pendant qu'elle pose l'autre : tout contre, du côté
+   * des derniers doigts, au plus bas, et pas là d'où l'autre arrive.
+   */
+  private besideFor(taken: PieceMesh, taker: PieceMesh, from: Vector3): Vector3 {
+    const at = taken.position;
+    const top = this.topUnder(taken.piece);
+    const apart = this.formOf(taken.piece.type).radius + this.formOf(taker.piece.type).radius + 2 * GAP;
+    const coming = from.clone().sub(at).setY(0).normalize();
+    const places = [0, 0.35, -0.35, 0.7, -0.7, 1.05, 1.4, 2.4, 2.8, Math.PI].map((turn) => {
+      const side = new Vector3(Math.cos(turn), 0, Math.sin(turn));
+      const place = at.clone().addScaledVector(side, apart);
+      place.y = top(place) + this.hand.clearance / 1000;
+      // Un centimètre plus haut vaut mieux que barrer la route de l'autre.
+      return { place, cost: place.y + 0.03 * Math.max(0, side.dot(coming)) + 0.005 * Math.abs(turn) };
+    });
+    places.sort((one, other) => one.cost - other.cost);
+    return places[0]?.place ?? at.clone();
   }
 
   /** La pièce qui prend part aussitôt, et l'autre lui laisse la place à temps. */

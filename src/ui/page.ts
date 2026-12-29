@@ -2,8 +2,11 @@ import { readPgn } from '../game/pgn';
 import { Playback } from '../game/playback';
 import { TableCamera } from '../scene/camera';
 import { HAND } from '../scene/carry';
+import { createChair } from '../scene/chair';
+import type { Mannequin } from '../scene/mannequin';
 import { createPieces } from '../scene/pieces';
 import { createScene, setLight } from '../scene/scene';
+import { SeatedPlay } from '../scene/seated-play';
 import { SETTINGS, type Settings } from '../scene/settings';
 import { type ViewRenderer, renderView } from '../scene/view';
 import { elementOf } from './element';
@@ -16,13 +19,19 @@ import { watchVersion } from './version';
 const LONGEST_FRAME = 100;
 
 /** Branche les commandes de la page sur cette partie, et la partie sur la scène. */
-export function startPage(renderer: ViewRenderer, pgn: string, settings: Settings = SETTINGS): void {
+export function startPage(
+  renderer: ViewRenderer,
+  pgn: string,
+  settings: Settings = SETTINGS,
+  player?: Mannequin,
+): void {
   const game = readPgn(pgn);
   const pieces = createPieces(game.start);
   const scene = createScene(pieces);
   const view = elementOf('#view', HTMLCanvasElement);
   const camera = new TableCamera(settings.near, view);
-  const playback = new Playback(pieces, game);
+  if (player) scene.add(player, createChair());
+  const playback = new Playback(player ? new SeatedPlay(pieces, player) : pieces, game);
 
   const status = elementOf('#status', HTMLOutputElement);
   const start = elementOf('#start', HTMLButtonElement);
