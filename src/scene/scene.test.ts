@@ -1,6 +1,10 @@
+import { Chess, SQUARES } from 'chess.js';
 import { Box3, Color, DirectionalLight, HemisphereLight, Mesh, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
+import { BOARD, squareCenter } from './board';
+import { PieceMesh } from './pieces';
 import { createScene } from './scene';
+import { TABLE } from './table';
 
 function namedObject(name: string) {
   const object = createScene().getObjectByName(name);
@@ -13,6 +17,40 @@ describe('createScene', () => {
     const names = createScene().children.map((child) => child.name);
 
     expect(names.sort()).toEqual(['ambient-light', 'floor', 'key-light', 'table']);
+  });
+
+  it('a, case par case, les pièces de départ de chess.js, centrées et posées sur l’échiquier', () => {
+    const scene = createScene();
+    scene.updateMatrixWorld();
+    const pieces: PieceMesh[] = [];
+    scene.traverse((object) => {
+      if (object instanceof PieceMesh) pieces.push(object);
+    });
+    const chess = new Chess();
+
+    expect(pieces).toHaveLength(32);
+    for (const square of SQUARES) {
+      const { x, z } = squareCenter(square);
+      const here = pieces.filter((mesh) => {
+        const at = mesh.getWorldPosition(new Vector3());
+        return Math.abs(at.x - x) < 1e-9 && Math.abs(at.z - z) < 1e-9;
+      });
+      const expected = chess.get(square);
+
+      expect(here.map(({ piece }) => piece), square).toEqual(expected ? [expected] : []);
+      for (const mesh of here) {
+        const bottom = new Box3().setFromObject(mesh).min.y;
+        expect(bottom).toBeCloseTo(TABLE.height + BOARD.thickness, 6);
+      }
+    }
+  });
+
+  it('pose l’échiquier au milieu de la table, sans déborder', () => {
+    const board = new Box3().setFromObject(namedObject('board-frame'));
+
+    expect(board.max.x).toBeLessThan(TABLE.width / 2);
+    expect(board.max.z).toBeLessThan(TABLE.depth / 2);
+    expect(board.min.x).toBeCloseTo(-board.max.x, 6);
   });
 
   it('a un fond de couleur', () => {
