@@ -18,7 +18,9 @@
     "engine": "node scripts/engine/build.ts",
     "check:engine": "node scripts/engine/check.ts",
     "check:transport": "vitest run --config scripts/transport/vitest.config.ts",
-    "check:browser": "node scripts/transport/browser.ts"
+    "check:browser": "node scripts/transport/browser.ts",
+    "look:sheet": "node scripts/look/sheet.ts",
+    "look:page": "node scripts/look/page.ts"
   },
   "dependencies": {
     "chess.js": "^1.4.0",

@@ -25,5 +25,9 @@ plusieurs fils, la page s'isole par un service worker, au prix d'une recharge à
 c'est impossible, il tourne sur un seul fil. Deux essais le font répondre pour de vrai : `npm run check:transport`
 dans Node, et `npm run check:browser` dans la page construite, avec un Chrome déjà installé.
 
+Pour voir un changement sans ouvrir de navigateur, `npm run look:sheet` enregistre les images d'un demi-coup côte à
+côte, et `npm run look:page` la page entière au format d'un téléphone et d'un ordinateur, avec un Chrome déjà
+installé. Leurs options sont dans `.claude/skills/regarder-le-rendu/SKILL.md`.
+
 Licence : [AGPL-3.0-or-later](LICENSE). Celles du code embarqué dans la page sont publiées
 avec elle, dans `licences.txt`, et celles du moteur dans `engine/licences.txt`.

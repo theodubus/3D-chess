@@ -11,8 +11,9 @@ import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Chess } from 'chess.js';
-import { chromium, type Page } from 'playwright-core';
+import type { Page } from 'playwright-core';
 import { build } from 'vite';
+import { launchChromium } from '../chromium.ts';
 import type { PlayMove } from './browser-entry.ts';
 
 const path = (relative: string) => fileURLToPath(new URL(relative, import.meta.url));
@@ -72,12 +73,7 @@ setTimeout(() => {
   throw new Error('L’essai n’a pas abouti en deux minutes.');
 }, 120_000).unref();
 
-const installed = '/opt/pw-browsers/chromium';
-const browser = await chromium.launch({
-  ...(existsSync(installed) ? { executablePath: installed } : { channel: 'chrome' }),
-  // Sans carte graphique, Chrome ne dessine la scène que si on l'y autorise.
-  args: ['--enable-unsafe-swiftshader'],
-});
+const browser = await launchChromium();
 
 // Sans attendre la fin du chargement : la page se recharge peut-être avant.
 const open = (page: Page, url: string) => page.goto(url, { waitUntil: 'commit' });
