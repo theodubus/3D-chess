@@ -1,7 +1,7 @@
 <!-- socle: couche=backlog zone=publique -->
 # B-0016 — Rejuger les prises dans la page en ligne, régler le geste si tu veux, et dire si une dame prise peut revenir en jeu
 
-> statut : ouvert · pour : humain · origine : J-2026-12-29-AL · lu : backlog@d0203bec
+> statut : fait · pour : humain · origine : J-2026-12-29-AL · lu : backlog@d0203bec · ref : J-2026-12-29-AT
 
 Théo trouvait bizarre qu'une pièce prise s'en aille d'abord, et que l'autre ne parte qu'ensuite. Une
 prise se fait maintenant d'un seul mouvement : la pièce qui prend part la première, l'autre s'écarte
@@ -29,9 +29,12 @@ toujours pas, trois autres façons, la pièce qui prend arrivant chaque fois ava
 
 La promotion est tranchée : la dame prise revient de la table (D-0011@f379d86d), comme aujourd'hui.
 
+Le 29 décembre, il a revu la page en ligne : elle lui va (D-0012), et aucune des trois autres façons
+n'est à faire.
+
 La réponse sur les prises coche la dernière case de B-0002@36ceab91.
 
 ## Satisfait quand
 
-- [ ] Théo dit que les prises lui vont, ou ce qui cloche
+- [x] Théo dit que les prises lui vont, ou ce qui cloche
 - [x] Théo dit si une dame prise revient en jeu, ou si une neuve apparaît

@@ -97,10 +97,10 @@ dire.
 Théo a pris ce défaut aux questions de départ : là où le cadrage se contredit, c'est la
 publication à chaque étape qui vaut.
 
-## F-0012 — Livraison : une seule pull request ouverte à la fois, fusionnée par l'agent une fois la politique changée
+## F-0012 — Livraison : une seule pull request ouverte à la fois, que l'agent fusionne lui-même
 
-> statut : supposé · source : D-0001 · date : 2026-12-29
+> statut : mesuré · preuve : commit:9018047
 
-Chaque lot fini s'ajoute à la pull request ouverte. Théo permet à l'agent de la fusionner
-(D-0003, redit en réponse à D-0001) ; le hook l'accepte une fois la politique changée sur
-la branche par défaut (B-0007).
+Chaque lot fini s'ajoute à la pull request ouverte. L'agent la fusionne lui-même, sa CI verte et sa
+revue faite, puis attend la publication de la page : Théo le permet (D-0003, D-0004), la politique
+aussi depuis le commit:f60dcac. Il ne demande donc jamais à Théo de la fusionner.

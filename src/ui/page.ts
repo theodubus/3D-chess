@@ -9,6 +9,7 @@ import { type ViewRenderer, renderView } from '../scene/view';
 import { elementOf } from './element';
 import { connectPgnPanel } from './pgn-panel';
 import { connectSettingsPanel } from './settings-panel';
+import { watchVersion } from './version';
 
 // Une page cachée ne reçoit plus d'images : à son retour, la partie reprend où
 // elle était au lieu de rattraper d'un coup le temps passé.
@@ -128,4 +129,5 @@ export function startPage(renderer: ViewRenderer, pgn: string, settings: Setting
     });
   }).observe(view);
   refresh();
+  watchVersion();
 }

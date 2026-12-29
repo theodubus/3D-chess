@@ -1,10 +1,20 @@
 import type { Color, Piece, PieceSymbol, Square } from 'chess.js';
-import { type BufferGeometry, Group, Mesh, MeshStandardMaterial, Vector3 } from 'three';
+import { type BufferGeometry, Group, Mesh, MeshStandardMaterial, type Path, Vector3 } from 'three';
 import { type Aside, type Row, emptyAside, freePlace, takeBack } from '../game/aside';
 import type { Gesture } from '../game/gestures';
 import type { Position } from '../game/position';
 import { BOARD, BOARD_SIDE, squareCenter } from './board';
-import { type Carry, type Extent, HAND, carryPose, carrySteps, planCarry, planExit } from './carry';
+import {
+  type Carry,
+  type Extent,
+  GAP,
+  HAND,
+  carryPose,
+  carrySteps,
+  planCarry,
+  planExit,
+  wayBehind,
+} from './carry';
 import { createPieceGeometry } from './piece-shapes';
 import type { Hand } from './settings';
 
@@ -133,7 +143,8 @@ export class PieceSet extends Group {
       }
       case 'move': {
         expectFree(this.standing, gesture.to);
-        this.carryTo(gesture.to, pick(this.standing, gesture.from));
+        const mesh = pick(this.standing, gesture.from);
+        this.carryTo(gesture.to, mesh, { way: this.castlingWay(mesh, squareCenter(gesture.to)) });
         return;
       }
       case 'place': {
@@ -144,7 +155,7 @@ export class PieceSet extends Group {
         const mesh = waiting ?? this.create(piece);
         if (!waiting) mesh.position.copy(asidePlace(piece.color, freePlace(row)));
         this.add(mesh);
-        this.carryTo(square, mesh, waiting ? 1 : 0);
+        this.carryTo(square, mesh, { scaleFrom: waiting ? 1 : 0 });
       }
     }
   }
@@ -194,14 +205,31 @@ export class PieceSet extends Group {
     return { to: asidePlace(color, place), land };
   }
 
-  private carryTo(square: Square, mesh: PieceMesh, scaleFrom = 1): Carry {
-    const carry = { ...this.planTo(squareCenter(square), mesh), scaleFrom };
+  private carryTo(
+    square: Square,
+    mesh: PieceMesh,
+    { scaleFrom = 1, way }: Partial<Pick<Carry, 'scaleFrom' | 'way'>> = {},
+  ): Carry {
+    const carry = { ...this.planTo(squareCenter(square), mesh, way), scaleFrom };
     this.carry(mesh, carry, () => this.standing.set(square, mesh));
     return carry;
   }
 
-  private planTo(to: Vector3, mesh: PieceMesh): Carry {
-    return planCarry(mesh.position.clone(), to, this.topUnder(mesh.piece), 0, this.hand);
+  private planTo(to: Vector3, mesh: PieceMesh, way?: Path): Carry {
+    return planCarry(mesh.position.clone(), to, this.topUnder(mesh.piece), 0, this.hand, way);
+  }
+
+  /**
+   * Le chemin d'une tour qui finit un roque : elle contourne son roi, au lieu de passer
+   * haut par-dessus. Aucune autre pièce ne se pose juste derrière un roi qu'elle croise.
+   */
+  private castlingWay({ piece, position }: PieceMesh, to: Vector3): Path | undefined {
+    const { radius } = this.formOf('k');
+    const last = to.clone().add(position.clone().sub(to).setLength(BOARD.squareSide));
+    const king = [...this.standing.values()].find(
+      (mesh) => mesh.piece.type === 'k' && meets(mesh.position.distanceTo(last), radius),
+    );
+    return king && wayBehind(king.position, position, to, radius + this.formOf(piece.type).radius + GAP);
   }
 
   private carry(mesh: PieceMesh, carry: Carry, land: () => void, delay = 0): void {

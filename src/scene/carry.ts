@@ -1,4 +1,4 @@
-import { MathUtils, Vector3 } from 'three';
+import { MathUtils, Path, Vector3 } from 'three';
 import { STEP_SECONDS } from '../game/steps';
 import type { Hand } from './settings';
 
@@ -6,6 +6,8 @@ import type { Hand } from './settings';
 export interface Carry {
   from: Vector3;
   to: Vector3;
+  /** Son chemin vu de dessus, x puis z : tout droit, sinon. */
+  way?: Path;
   /** De combien la pièce s'élève au-dessus de la ligne qui joint les deux points. */
   lift: number;
   /** La part du geste que prend la montée, puis la descente : la moitié chacune, sinon. */
@@ -16,6 +18,9 @@ export interface Carry {
   /** La main qui la porte, et donne au geste son rythme : `HAND`, sinon. */
   hand?: Hand;
 }
+
+/** Un trajet préparé en entier : seul son chemin peut rester à dire, s'il est droit. */
+type Plan = Carry & Required<Omit<Carry, 'way'>>;
 
 /** La place que prend une pièce, d'où qu'on la tourne : un cylindre autour de son axe. */
 export interface Extent {
@@ -54,9 +59,9 @@ const SAMPLE = 0.001;
 // la moitié, à la plus raide.
 const SHARES = Array.from({ length: 49 }, (_, index) => (50 - index) / 100);
 const STEEPEST = 0.01;
-// Une prise : l'écart que gardent les deux pièces, et la part de son trajet que la
-// première a faite, au plus, quand l'autre part.
-const GAP = 0.003;
+/** L'écart que gardent deux pièces qui se croisent de près, en mètres. */
+export const GAP = 0.003;
+// La part de son trajet qu'a faite, au plus, la pièce qui prend quand l'autre part.
 const LATEST_EXIT = 0.75;
 // Ce qu'une pièce a fait de chemin, en mètres, quand on voit qu'elle a bougé.
 const LEAD = 0.01;
@@ -70,9 +75,17 @@ function smooth(value: number): number {
   return MathUtils.smootherstep(value, 0, 1);
 }
 
+/** Ce qu'une pièce suit, vu de dessus : son chemin s'il est dit, sinon la ligne droite. */
+type Route = Pick<Carry, 'from' | 'to' | 'way'>;
+
+function lengthOf({ from, to, way }: Route): number {
+  return way?.getLength() ?? from.distanceTo(to);
+}
+
 /** La durée du geste, en secondes : elle croît avec le chemin que fait la pièce. */
-export function carrySeconds({ from, to, lift, hand = HAND }: Carry): number {
-  return hand.handling + (SECONDS_PER_METRE / hand.travel) * (from.distanceTo(to) + 2 * lift);
+export function carrySeconds(carry: Carry): number {
+  const { lift, hand = HAND } = carry;
+  return hand.handling + (SECONDS_PER_METRE / hand.travel) * (lengthOf(carry) + 2 * lift);
 }
 
 /** La même durée, en pas entiers de l'animation. */
@@ -80,20 +93,25 @@ export function carrySteps(carry: Carry): number {
   return Math.ceil(carrySeconds(carry) / STEP_SECONDS);
 }
 
-/** Où est la pièce, et sa taille, à cette part du geste, de 0 à 1. */
-export function carryPose(carry: Carry, progress: number): { position: Vector3; scale: number } {
-  const { from, to, lift, rise = 0.5, fall = 0.5, scaleFrom } = carry;
-  // La pièce avance pendant qu'elle monte : une main ne lève pas d'abord, pour
-  // avancer ensuite.
-  const travelled = smooth(progress);
-  const raised = smooth(Math.min(progress / rise, (1 - progress) / fall));
-
+/** Où passe la pièce à cette part de son chemin, sans compter ce qu'elle s'élève. */
+function along({ from, to, way }: Route, travelled: number): Vector3 {
   // Écrite ainsi, et non par `lerp`, la pièce finit exactement au centre de sa case.
-  const position = from
+  const at = from
     .clone()
     .multiplyScalar(1 - travelled)
     .addScaledVector(to, travelled);
-  position.y += lift * raised;
+  if (!way) return at;
+  const { x, y: z } = way.getPoint(travelled);
+  return at.setX(x).setZ(z);
+}
+
+/** Où est la pièce, et sa taille, à cette part du geste, de 0 à 1. */
+export function carryPose(carry: Carry, progress: number): { position: Vector3; scale: number } {
+  const { lift, rise = 0.5, fall = 0.5, scaleFrom } = carry;
+  // La pièce avance pendant qu'elle monte : une main ne lève pas d'abord, pour
+  // avancer ensuite.
+  const position = along(carry, smooth(progress));
+  position.y += lift * smooth(Math.min(progress / rise, (1 - progress) / fall));
 
   return { position, scale: scaleFrom + (1 - scaleFrom) * smooth(progress / FADE) };
 }
@@ -105,10 +123,30 @@ export function carryPath(carry: Carry): Vector3[] {
 }
 
 /**
+ * Le chemin le plus court d'une tour qui roque, quand elle contourne son roi à cette
+ * distance de lui : tout droit jusqu'à l'arrondi, puis tout droit jusqu'à sa case. Elle
+ * passe derrière lui, du côté du bord de l'échiquier : devant, il y a des pions.
+ */
+export function wayBehind(king: Vector3, from: Vector3, to: Vector3, distance: number): Path {
+  const outward = Math.sign(king.z);
+  /** L'angle, vu du roi, où le chemin quitte l'arrondi pour aller droit vers ce point. */
+  const leaves = ({ x }: Vector3) =>
+    outward * (Math.PI / 2 - Math.sign(x - king.x) * Math.asin(distance / Math.abs(x - king.x)));
+  const [start, end] = [leaves(from), leaves(to)];
+  return new Path()
+    .moveTo(from.x, from.z)
+    // Un premier arc commence où il veut : three.js ne le relie pas au départ.
+    .lineTo(king.x + distance * Math.cos(start), king.z + distance * Math.sin(start))
+    .absarc(king.x, king.z, distance, start, end, Math.sign(from.x - king.x) !== outward)
+    .lineTo(to.x, to.z);
+}
+
+/**
  * Le trajet le plus bas et le plus doux qui ne touche rien. `topAt` dit jusqu'où
  * monte ce que la pièce toucherait à cet endroit. Elle suit un seul arc, et ne
  * monte ou ne descend plus vite que si une autre est tout près d'un des deux bouts.
- * `lowest` la fait passer plus haut qu'il ne faudrait ; `hand` est la main qui la porte.
+ * `lowest` la fait passer plus haut qu'il ne faudrait ; `hand` est la main qui la porte ;
+ * `way`, le chemin qu'elle suit vu de dessus, si elle ne va pas tout droit.
  */
 export function planCarry(
   from: Vector3,
@@ -116,15 +154,17 @@ export function planCarry(
   topAt: (at: Vector3) => number,
   lowest = 0,
   hand = HAND,
-): Required<Carry> {
+  way?: Path,
+): Plan {
+  const route = { from, to, way };
   let lift = lowest;
-  const samples = Math.ceil(from.distanceTo(to) / SAMPLE);
+  const samples = Math.ceil(lengthOf(route) / SAMPLE);
   for (let sample = 0; sample <= samples; sample += 1) {
-    const at = from.clone().lerp(to, sample / samples);
+    const at = along(route, sample / samples);
     lift = Math.max(lift, topAt(at) - at.y + hand.clearance * MILLIMETRE);
   }
 
-  const arc = { from, to, lift, scaleFrom: 1, hand };
+  const arc = { ...route, lift, scaleFrom: 1, hand };
   const steps = carrySteps(arc);
   const middle = Math.floor(steps / 2);
   const touches = (carry: Carry, first: number, last: number) => {
@@ -179,7 +219,7 @@ export function planExit(
     carryPath(carry).findIndex((at) => Math.floor(at.distanceTo(carry.from) / LEAD));
   const takerMoved = moved(taker.carry);
   /** Les montées à essayer pour ce trajet, de la plus douce qu'il permet à `steepest`. */
-  const risesOf = ({ rise }: Required<Carry>, steepest: number) =>
+  const risesOf = ({ rise }: Plan, steepest: number) =>
     SHARES.filter((share) => share <= rise && share >= Math.min(steepest, rise));
   /**
    * La sortie à cette hauteur au moins : la montée la plus douce qui laisse l'autre

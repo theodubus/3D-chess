@@ -83,9 +83,16 @@ main {
 
 #about {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-around;
   padding: 0.5rem;
   font-size: 13px;
+}
+
+/* La date de la page, seule sur sa ligne ; vide, elle ne prend pas de place. */
+#version {
+  flex: 1 0 100%;
+  text-align: center;
 }
 
 #about a {
@@ -98,7 +105,8 @@ footer {
     max(0.75rem, env(safe-area-inset-left));
 }
 
-#notice {
+#notice,
+#update {
   margin: 0;
   text-align: center;
 }

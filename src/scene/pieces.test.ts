@@ -2,14 +2,14 @@ import { Chess, type Color, type Piece, SQUARES, type Square } from 'chess.js';
 import { Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
 import { EXAMPLES } from '../game/examples';
-import type { Gesture } from '../game/gestures';
+import { type Gesture, gesturesOf } from '../game/gestures';
 import { asideAfter, positionAfter, readPgn } from '../game/pgn';
 import { Playback } from '../game/playback';
 import { type Position, positionOf } from '../game/position';
 import specialMoves from '../game/special-moves.pgn?raw';
 import { STEP_SECONDS, StepClock } from '../game/steps';
 import { BOARD, BOARD_SIDE, squareCenter } from './board';
-import { HAND_LIMITS } from './carry';
+import { HAND, HAND_LIMITS } from './carry';
 import { PieceMesh, PieceSet, asidePlace, createPieces } from './pieces';
 import { createScene } from './scene';
 import type { Hand } from './settings';
@@ -492,7 +492,9 @@ function film(pieces: PieceSet, gestures: readonly Gesture[], eachStep?: () => v
   const steps = [places()];
   const ends = gestures.map((gesture, index) => {
     pieces.begin(gesture, gestures[index + 1]);
+    const last = steps.length + 10_000;
     for (let done = false; !done; ) {
+      if (steps.length > last) throw new Error('le geste ne finit pas');
       done = pieces.step();
       steps.push(places());
       eachStep?.();
@@ -719,7 +721,8 @@ describe('la main', () => {
   );
 
   const pieces = new PieceSet();
-  const crowd = positionOf(new Chess('r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1'));
+  const crowdFen = (turn: Color) => `r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R ${turn} KQkq - 0 1`;
+  const crowd = positionOf(new Chess(crowdFen('w')));
 
   // Les prises les plus serrées, un roque et un cavalier au milieu d'autres pièces.
   it.each(corners)('ne fait rien se toucher, réglée à ses bornes : %j', (hand) => {
@@ -746,6 +749,47 @@ describe('la main', () => {
     expect(touchedBy(over)).toEqual([]);
     // Une tour qui survole un roi passe au-dessus de lui, de cette hauteur.
     expect(highest - BOARD.thickness - extentOf(find('white-king')).height).toBeCloseTo(hand.clearance / 1000, 3);
+  });
+
+  it('ne fait contourner qu’un roi : la tour survole tout droit une autre pièce', () => {
+    pieces.hand = HAND;
+    pieces.show(new Map<Square, Piece>([['h1', { type: 'r', color: 'w' }], ['g1', { type: 'q', color: 'w' }]]));
+    const [rook, queen] = meshesOf(pieces);
+    if (!rook || !queen) throw new Error('pièce absente');
+    const places = film(pieces, [{ kind: 'move', from: 'h1', to: 'f1' }]).steps.map((at) => at.get(rook));
+
+    expect(new Set(places.map((at) => at?.z.toFixed(9)))).toEqual(new Set([squareCenter('g1').z.toFixed(9)]));
+    expect(Math.max(...places.map((at) => at?.y ?? NaN))).toBeGreaterThan(BOARD.thickness + extentOf(queen).height);
+  });
+
+  it.each([
+    ['petit roque blanc', 'w', 'O-O'],
+    ['grand roque blanc', 'w', 'O-O-O'],
+    ['petit roque noir', 'b', 'O-O'],
+    ['grand roque noir', 'b', 'O-O-O'],
+  ] as const)('mène la tour derrière son roi, au ras de l’échiquier et sans en sortir : %s', (_, turn, san) => {
+    const gestures = gesturesOf(new Chess(crowdFen(turn)).move(san));
+    for (const hand of [HAND, ...corners]) {
+      pieces.hand = hand;
+      pieces.show(positionOf(new Chess(crowdFen(turn))));
+      const played = film(pieces, gestures);
+      const { steps, ends: [kingLands = NaN] } = played;
+      const moving = [...(steps[0]?.keys() ?? [])].filter((mesh) => movingSteps(steps, mesh).length > 0);
+      const [king, rook] = ['k', 'r'].map((type) => moving.find(({ piece }) => piece.type === type));
+      if (!king || !rook) throw new Error('ce n’est pas un roque');
+      const { radius } = extentOf(rook);
+      const places = steps.slice(kingLands).map((at) => at.get(rook) ?? new Vector3(NaN));
+      const besideKing = places.map(({ x, z }) => Math.hypot(x - king.position.x, z - king.position.z));
+
+      expect(moving).toHaveLength(2);
+      expect(touchedBy(played)).toEqual([]);
+      // Le roi se pose, puis la tour part.
+      expect(movingSteps(steps, king).at(-1)).toBe(kingLands);
+      expect(movingSteps(steps, rook)[0]).toBe(kingLands + 1);
+      expect(Math.max(...places.map(({ y }) => y)) - BOARD.thickness).toBeCloseTo(hand.clearance / 1000, 4);
+      expect(Math.max(...places.flatMap(({ x, z }) => [Math.abs(x), Math.abs(z)])) + radius).toBeLessThan(BOARD_SIDE / 2);
+      expect(Math.min(...besideKing) - radius - extentOf(king).radius).toBeCloseTo(0.003, 4);
+    }
   });
 });
 

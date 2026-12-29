@@ -1,0 +1,10 @@
+# Réponse humaine donnée dans la conversation, consignée par l'agent avec
+# le texte exact de l'humain (`citation`). Relue avec le diff.
+# Elle porte sur le texte exact de D-0012-la-page-en-ligne-revue-va-a-theo.md, dont l'empreinte suit.
+reponse = "valider"
+texte = ""
+par = "Théo"
+date = "2026-12-29"
+canal = "conversation"
+citation = "J'ai revu pages, ça me va"
+empreinte = "sha256:9535fc1e87f0de269e20f60173d147d324396caf4e3f3d611531f03a2ab5a81e"
