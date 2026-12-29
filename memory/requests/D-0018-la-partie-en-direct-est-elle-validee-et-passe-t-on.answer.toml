@@ -1,0 +1,10 @@
+# Réponse humaine donnée dans la conversation, consignée par l'agent avec
+# le texte exact de l'humain (`citation`). Relue avec le diff.
+# Elle porte sur le texte exact de D-0018-la-partie-en-direct-est-elle-validee-et-passe-t-on.md, dont l'empreinte suit.
+reponse = "valider"
+texte = ""
+par = "Théo"
+date = "2026-12-29"
+canal = "conversation"
+citation = "oui je valide, passe aux personnages\n\nTu peux faire passation manuelle et je switch sur un autre compte"
+empreinte = "sha256:2612f3e8ae4e3249601993b4b785187652600b0dfc765c0f3451186d823ad0cd"
