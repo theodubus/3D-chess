@@ -4,8 +4,7 @@
 > statut : ouvert · origine : J-2026-12-29-B · lu : backlog@e3b0c442 · après : D-0001
 
 Le squelette du projet, première étape du cadrage : Vite, TypeScript, three.js, une page
-qui affiche une scène, et un lien que Théo ouvre. Le lieu de publication attend sa
-réponse aux questions de départ (D-0001).
+qui affiche une scène, et un lien que Théo ouvre, sur GitHub Pages (F-0011).
 
 L'adaptateur du socle ne lance que les tests (vitest) et la mutation (Stryker). Le lint
 et la vérification des types, que le cadrage veut en CI, y sont déclarés absents :

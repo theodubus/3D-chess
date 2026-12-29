@@ -1,0 +1,10 @@
+# Réponse humaine donnée dans la conversation, consignée par l'agent avec
+# le texte exact de l'humain (`citation`). Relue avec le diff.
+# Elle porte sur le texte exact de D-0001-questions-de-depart.md, dont l'empreinte suit.
+reponse = "reponses"
+texte = "valider tous les défauts sauf la fusion : tu peux fusionner \n\nEt j'ai fait le commit (j'ai juste pas noté la branche pareil)"
+par = "Théo"
+date = "2026-12-29"
+canal = "conversation"
+citation = "valider tous les défauts sauf la fusion : tu peux fusionner \n\nEt j'ai fait le commit (j'ai juste pas noté la branche pareil)"
+empreinte = "sha256:afaeb7e449c9a3a79e34bc0be651453e2393e7804bfd1b54961d07d10b8c5e3a"

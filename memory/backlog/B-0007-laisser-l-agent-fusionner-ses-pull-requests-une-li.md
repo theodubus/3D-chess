@@ -6,14 +6,9 @@
 Théo l'a permis (D-0003), mais la politique d'autonomie refuse encore la fusion à l'agent,
 et lui seul peut l'écrire. Sans ce geste, il fusionne lui-même chaque pull request.
 
-Depuis GitHub :
-
-1. ouvrir https://github.com/theodubus/3D-chess/edit/main/.socle/policy.toml ;
-2. dans la section `[irreversible]`, retirer le dièse et l'espace au début de la ligne
-   `# tools = [...]`, et ne rien changer d'autre ;
-3. commiter sur une nouvelle branche, `politique-fusion`, sans ouvrir de pull request ;
-4. dire à l'agent que c'est fait : il pose la demande qui montre ce changement, et le
-   réunit à sa branche une fois qu'elle est validée.
+Théo a commité ce changement sur sa branche `theodubus-patch-1`, une seule ligne : celle de
+`tools`, sans son dièse. Reste sa réponse à la demande D-0004, qui le lui montre ;
+l'agent réunit alors cette branche à la sienne, et le changement part avec sa pull request.
 
 ## Satisfait quand
 

@@ -66,10 +66,10 @@ que deux captures du même instant sont la même image.
 
 ## F-0008 — Pendule réglable et affichée ; pendant un geste, arrêtée ou non au choix, arrêtée par défaut
 
-> statut : supposé · source : fichier:memory/archives/cadrage.md#décisions · date : 2026-12-29
+> statut : supposé · source : fichier:memory/archives/cadrage.md#décisions · preuve : D-0001 · date : 2026-12-29
 
-D4 et D8 du cadrage. Le défaut « arrêtée » attend la réponse de Théo aux questions de
-départ : la section « Architecture » du document ne connaît, elle, que ce cas.
+D4 et D8 du cadrage. Théo a pris le défaut « arrêtée » aux questions de départ : la section
+« Architecture » du document ne connaît, elle, que ce cas.
 
 ## F-0009 — Théo juge le rendu à l'œil, par un lien ; l'agent regarde d'abord ses propres captures
 
@@ -89,3 +89,18 @@ vérifie avec chess.js, jamais par raisonnement. Commentaires en français, code
 identifiants en anglais. Heures à l'heure de Paris. Fusion en `merge`, jamais en
 `squash`. L'état d'une CI, d'un déploiement ou d'une licence s'interroge avant de se
 dire.
+
+## F-0011 — La page se publie sur GitHub Pages, lisible de tous
+
+> statut : supposé · source : D-0001 · date : 2026-12-29
+
+Théo a pris ce défaut aux questions de départ : là où le cadrage se contredit, c'est la
+publication à chaque étape qui vaut.
+
+## F-0012 — Livraison : une seule pull request ouverte à la fois, fusionnée par l'agent une fois la politique changée
+
+> statut : supposé · source : D-0001 · date : 2026-12-29
+
+Chaque lot fini s'ajoute à la pull request ouverte. Théo permet à l'agent de la fusionner
+(D-0003, redit en réponse à D-0001) ; le hook l'accepte une fois la politique changée sur
+la branche par défaut (B-0007).
