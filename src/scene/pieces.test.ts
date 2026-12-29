@@ -1,9 +1,15 @@
 import { Chess, type Piece, SQUARES, type Square } from 'chess.js';
 import { Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
-import { positionOf } from '../game/position';
-import { squareCenter } from './board';
-import { PieceMesh, createPieces } from './pieces';
+import type { Gesture } from '../game/gestures';
+import { readPgn } from '../game/pgn';
+import { type Position, positionOf } from '../game/position';
+import specialMoves from '../game/special-moves.pgn?raw';
+import { STEP_SECONDS, StepClock } from '../game/steps';
+import { BOARD, squareCenter } from './board';
+import { PieceMesh, PieceSet, createPieces } from './pieces';
+import { createScene } from './scene';
+import { TABLE } from './table';
 
 const startingPieces = createPieces(positionOf(new Chess())).children.filter(
   (child) => child instanceof PieceMesh,
@@ -55,6 +61,12 @@ describe('createPieces', () => {
     );
   });
 
+  it('donne aux blancs un ton d’ivoire, pas un blanc pur', () => {
+    const { r, b } = find('white-queen').material.color;
+
+    expect(r).toBeGreaterThan(b + 0.2);
+  });
+
   it('tourne chaque camp vers l’autre, de trois quarts', () => {
     const facing = (name: string) => new Vector3(1, 0, 0).applyEuler(find(name).rotation);
 
@@ -69,5 +81,239 @@ describe('createPieces', () => {
       expect(piece.castShadow).toBe(true);
       expect(piece.receiveShadow).toBe(true);
     }
+  });
+});
+
+/** Ce qu'on voit sur l'échiquier de la scène, relu des pièces elles-mêmes. */
+function seenOn(pieces: PieceSet): Position {
+  const seen = new Map<Square, Piece>();
+  for (const mesh of meshesOf(pieces)) {
+    const at = mesh.getWorldPosition(new Vector3());
+    at.y -= TABLE.height;
+    const square = SQUARES.find((name) => squareCenter(name).distanceTo(at) < 1e-9);
+    if (!square) throw new Error(`pièce hors de toute case : ${mesh.name}`);
+    if (seen.has(square)) throw new Error(`deux pièces en ${square}`);
+    expect(mesh.scale.toArray()).toEqual([1, 1, 1]);
+    seen.set(square, mesh.piece);
+  }
+  return seen;
+}
+
+function meshesOf(pieces: PieceSet): PieceMesh[] {
+  return pieces.children.filter((child) => child instanceof PieceMesh);
+}
+
+/** Joue un geste jusqu'au bout, et rend le nombre de ses pas. */
+function perform(pieces: PieceSet, gesture: Gesture, eachStep?: () => void): number {
+  pieces.begin(gesture);
+  for (let steps = 1; steps < 10_000; steps += 1) {
+    const done = pieces.step();
+    eachStep?.();
+    if (done) return steps;
+  }
+  throw new Error('le geste ne finit pas');
+}
+
+function radiusOf({ geometry }: PieceMesh): number {
+  const at = geometry.getAttribute('position');
+  return Math.max(
+    ...Array.from({ length: at.count }, (_, index) => Math.hypot(at.getX(index), at.getZ(index))),
+  );
+}
+
+function heightOf({ geometry }: PieceMesh): number {
+  geometry.computeBoundingBox();
+  return geometry.boundingBox?.max.y ?? NaN;
+}
+
+const fenPieces = (fen: string) => createPieces(positionOf(new Chess(fen)));
+
+describe('PieceSet', () => {
+  it('rejoue la partie de test de bout en bout, et montre à chaque demi-coup les pièces de chess.js', () => {
+    const game = readPgn(specialMoves);
+    const pieces = createPieces(game.start);
+    createScene(pieces).updateMatrixWorld();
+    const chess = new Chess();
+    expect(seenOn(pieces)).toEqual(positionOf(chess));
+
+    for (const { san, gestures } of game.plies) {
+      for (const gesture of gestures) perform(pieces, gesture);
+      chess.move(san, { strict: true });
+      expect(seenOn(pieces), san).toEqual(positionOf(chess));
+    }
+    expect(chess.isCheckmate()).toBe(true);
+  });
+
+  it('met les pièces exactement au même endroit après autant de pas, quel que soit le découpage du temps', () => {
+    const gestures = readPgn(specialMoves).plies.flatMap((ply) => ply.gestures);
+    const placesAfter = (total: number, frameSeconds: number) => {
+      const pieces = createPieces(positionOf(new Chess()));
+      const clock = new StepClock();
+      const waiting = [...gestures];
+      let taken = 0;
+      let done = true;
+      while (taken < total) {
+        for (let left = clock.take(frameSeconds); left > 0 && taken < total; left -= 1) {
+          const next = done ? waiting.shift() : undefined;
+          if (next) pieces.begin(next);
+          done = pieces.step();
+          taken += 1;
+        }
+      }
+      return pieces.children.map(({ name, position, scale }) => [name, ...position, ...scale]);
+    };
+
+    for (const total of [1, 100, 1234, 5000]) {
+      const reference = placesAfter(total, STEP_SECONDS);
+      for (const frameSeconds of [1 / 144, 1 / 60, 1 / 24, 0.3]) {
+        expect(placesAfter(total, frameSeconds)).toEqual(reference);
+      }
+    }
+  });
+
+  it('ne fait passer une pièce à travers aucune autre, de toute la partie de test', () => {
+    const game = readPgn(specialMoves);
+    const pieces = createPieces(game.start);
+    const size = new Map<PieceMesh['geometry'], { radius: number; height: number }>();
+    const sizeOf = (mesh: PieceMesh) => {
+      const known = size.get(mesh.geometry) ?? { radius: radiusOf(mesh), height: heightOf(mesh) };
+      size.set(mesh.geometry, known);
+      return known;
+    };
+    const overlaps = new Set<string>();
+    let flownOver = 0;
+
+    for (const { san, gestures } of game.plies) {
+      for (const gesture of gestures) {
+        const before = new Map(meshesOf(pieces).map((mesh) => [mesh, mesh.position.clone()]));
+        perform(pieces, gesture, () => {
+          const carried = meshesOf(pieces).find((mesh) => !before.get(mesh)?.equals(mesh.position));
+          if (!carried) return;
+          for (const other of meshesOf(pieces)) {
+            if (other === carried) continue;
+            const { x, z } = other.position.clone().sub(carried.position);
+            if (Math.hypot(x, z) >= sizeOf(carried).radius + sizeOf(other).radius) continue;
+            flownOver += 1;
+            const top = other.position.y + sizeOf(other).height;
+            if (carried.position.y < top) overlaps.add(`${san} : ${carried.name}, ${other.name}`);
+          }
+        });
+      }
+    }
+
+    expect(flownOver).toBeGreaterThan(100);
+    expect([...overlaps]).toEqual([]);
+  });
+
+  it('dit la fin d’un geste une seule fois, au pas qui pose la pièce', () => {
+    const pieces = fenPieces('4k3/8/8/8/8/8/4P3/4K3 w - - 0 1');
+    const pawn = meshesOf(pieces).find(({ piece }) => piece.type === 'p');
+    pieces.begin({ kind: 'move', from: 'e2', to: 'e4' });
+    const signals: boolean[] = [];
+    while (signals.at(-1) !== true) {
+      expect(pawn?.position).not.toEqual(squareCenter('e4'));
+      signals.push(pieces.step());
+    }
+
+    expect(pawn?.position).toEqual(squareCenter('e4'));
+    expect(signals.filter(Boolean)).toHaveLength(1);
+    // Une main fait ce geste en une demi-seconde environ.
+    expect(signals.length * STEP_SECONDS).toBeGreaterThan(0.4);
+    expect(signals.length * STEP_SECONDS).toBeLessThan(0.8);
+    expect(pieces.step()).toBe(false);
+  });
+
+  it('soulève à peine une pièce que rien ne gêne, et haut celle qui en survole une', () => {
+    const highest = (fen: string, gesture: Gesture) => {
+      const pieces = fenPieces(fen);
+      const heights: number[] = [];
+      perform(pieces, gesture, () => {
+        heights.push(...pieces.children.map(({ position }) => position.y));
+      });
+      return Math.max(...heights) - BOARD.thickness;
+    };
+    const lone = highest('4k3/8/8/8/8/8/8/R3K3 w - - 0 1', { kind: 'move', from: 'a1', to: 'c1' });
+    const beside = highest('4k3/8/8/8/8/8/P1P5/R3K3 w - - 0 1', { kind: 'move', from: 'a1', to: 'c1' });
+    const over = highest('4k3/8/8/8/8/8/8/5RKR w - - 0 1', { kind: 'move', from: 'h1', to: 'e1' });
+
+    expect(lone).toBeGreaterThan(0.03);
+    expect(lone).toBeLessThan(0.05);
+    expect(beside).toBe(lone);
+    expect(over).toBeGreaterThan(0.1055);
+    expect(over).toBeLessThan(0.14);
+  });
+
+  it.each([
+    ['a', 'd5', -1],
+    ['h', 'e5', 1],
+  ])('sort une pièce prise par le bord le plus proche, côté %s', (_, square, side) => {
+    const pieces = createPieces(new Map([[square as Square, { color: 'b', type: 'q' }]]));
+    const [queen] = meshesOf(pieces);
+    if (!queen) throw new Error('dame absente');
+    pieces.begin({ kind: 'remove', square: square as Square });
+    let last = queen.position.clone();
+    while (!pieces.step()) last = queen.position.clone();
+
+    expect(last.x * side).toBeGreaterThan(4 * BOARD.squareSide + BOARD.border);
+    expect(last.x * side).toBeLessThan(TABLE.width / 2 - 0.5 * BOARD.squareSide);
+    expect(last.z).toBeCloseTo(squareCenter(square as Square).z, 9);
+    expect(last.y).toBeCloseTo(0, 3);
+    expect(queen.scale.x).toBeCloseTo(0, 9);
+    expect(pieces.children).toEqual([]);
+  });
+
+  it('fait entrer une pièce neuve depuis le côté, invisible au départ', () => {
+    const pieces = new PieceSet();
+    pieces.begin({ kind: 'place', square: 'h8', piece: { color: 'w', type: 'q' } });
+    const [queen] = meshesOf(pieces);
+
+    expect(queen?.name).toBe('white-queen');
+    expect(queen?.scale.x).toBe(0);
+    expect(queen?.position.x).toBeGreaterThan(4 * BOARD.squareSide + BOARD.border);
+    while (!pieces.step());
+    expect(queen?.scale.x).toBe(1);
+    expect(queen?.position).toEqual(squareCenter('h8'));
+  });
+
+  it('montre d’un coup une autre position, même au milieu d’un geste', () => {
+    const pieces = createPieces(positionOf(new Chess()));
+    createScene(pieces).updateMatrixWorld();
+    pieces.begin({ kind: 'move', from: 'e2', to: 'e4' });
+    for (let step = 0; step < 50; step += 1) pieces.step();
+    const other = positionOf(new Chess('4k3/8/8/8/8/8/4P3/4K3 w - - 0 1'));
+    pieces.show(other);
+
+    expect(seenOn(pieces)).toEqual(other);
+    expect(pieces.step()).toBe(false);
+    perform(pieces, { kind: 'move', from: 'e2', to: 'e4' });
+    expect(() => {
+      pieces.begin({ kind: 'remove', square: 'd1' });
+    }).toThrow('d1');
+  });
+
+  it.each([
+    ['retirer d’une case vide', { kind: 'remove', square: 'e4' }, 'e4'],
+    ['déplacer depuis une case vide', { kind: 'move', from: 'e4', to: 'e5' }, 'e4'],
+    ['déplacer vers une case occupée', { kind: 'move', from: 'e2', to: 'd2' }, 'd2'],
+    ['poser sur une case occupée', { kind: 'place', square: 'e2', piece: { color: 'w', type: 'q' } }, 'e2'],
+  ] as const)('refuse un geste impossible, sans rien changer : %s', (_, gesture, square) => {
+    const pieces = createPieces(positionOf(new Chess()));
+    createScene(pieces).updateMatrixWorld();
+
+    expect(() => {
+      pieces.begin(gesture);
+    }).toThrow(new RegExp(`geste impossible.*${square}`));
+    expect(seenOn(pieces)).toEqual(positionOf(new Chess()));
+    expect(perform(pieces, { kind: 'move', from: 'e2', to: 'e4' })).toBeGreaterThan(1);
+  });
+
+  it('refuse un geste tant que le précédent n’est pas fini', () => {
+    const pieces = createPieces(positionOf(new Chess()));
+    pieces.begin({ kind: 'move', from: 'e2', to: 'e4' });
+    pieces.step();
+
+    expect(() => {
+      pieces.begin({ kind: 'move', from: 'e7', to: 'e5' });
+    }).toThrow('un autre est en cours');
   });
 });
