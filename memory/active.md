@@ -6,7 +6,7 @@ Réécrit au fil du travail et borné. Ce qui en sort s'archive dans le journal.
 ## En cours
 
 Aucun lot. L-0010 est clos : les coudes du joueur assis restent devant son dos, et la page privée de Théo est
-à jour (B-0018). Son code reste sur la branche `proto/personnage-assis`, qu'on ne fusionne pas.
+à jour ; il l'accepte comme base (D-0014). Son code reste sur la branche `proto/personnage-assis`, qu'on ne fusionne pas.
 
 ## Prochaines étapes
 
