@@ -1,7 +1,7 @@
 <!-- socle: couche=backlog zone=publique -->
 # B-0006 — Dans un dépôt distant vide, la CI est posée sur la branche de travail
 
-> statut : ouvert · origine : J-2026-12-29-C · pour : socle · lu : backlog@e3b0c442
+> statut : fait · origine : J-2026-12-29-C · pour : socle · lu : backlog@e3b0c442 · ref : ce commit
 
 Installation dans une session cloud, sur une branche de travail `claude/…`, d'un projet
 dont le dépôt GitHub vient d'être créé : aucun commit, `git ls-remote --symref origin
@@ -24,4 +24,4 @@ Vu avec le socle 0.7.0.
 
 ## Satisfait quand
 
-- [ ] l'humain a envoyé l'issue
+- [x] l'humain a envoyé l'issue
