@@ -1,11 +1,13 @@
+import type { Aside } from './aside';
 import type { Gesture } from './gestures';
-import { type Game, type Ply, positionAfter } from './pgn';
+import { type Game, type Ply, asideAfter, positionAfter } from './pgn';
 import type { Position } from './position';
 import { STEP_SECONDS, StepClock } from './steps';
 
 /** Qui montre la partie, un geste à la fois : la scène, ou un faux dans les tests. */
 export interface Stage {
-  show(position: Position): void;
+  /** Montre d'un coup cette position, et les pièces qui sont sorties de l'échiquier. */
+  show(position: Position, aside: Aside): void;
   begin(gesture: Gesture): void;
   /** Avance d'un pas ; vrai au pas qui finit le geste. */
   step(): boolean;
@@ -34,7 +36,7 @@ export class Playback {
     private readonly stage: Stage,
     private game: Game,
   ) {
-    stage.show(game.start);
+    stage.show(game.start, asideAfter(game, 0));
   }
 
   /** Vrai tant qu'il reste des pas à faire : sinon, l'image ne change plus. */
@@ -98,7 +100,7 @@ export class Playback {
     this.gestures = [];
     this.rest = 0;
     this.mode = 'paused';
-    this.stage.show(positionAfter(this.game, plies));
+    this.stage.show(positionAfter(this.game, plies), asideAfter(this.game, plies));
   }
 
   /** Fait passer ce temps réel, en secondes. */

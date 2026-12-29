@@ -1,14 +1,14 @@
-import { Chess, type Piece, SQUARES, type Square } from 'chess.js';
+import { Chess, type Color, type Piece, SQUARES, type Square } from 'chess.js';
 import { Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
 import { EXAMPLES } from '../game/examples';
 import type { Gesture } from '../game/gestures';
-import { readPgn } from '../game/pgn';
+import { asideAfter, positionAfter, readPgn } from '../game/pgn';
 import { type Position, positionOf } from '../game/position';
 import specialMoves from '../game/special-moves.pgn?raw';
 import { STEP_SECONDS, StepClock } from '../game/steps';
-import { BOARD, squareCenter } from './board';
-import { PieceMesh, PieceSet, createPieces } from './pieces';
+import { BOARD, BOARD_SIDE, squareCenter } from './board';
+import { PieceMesh, PieceSet, asidePlace, createPieces } from './pieces';
 import { createScene } from './scene';
 import { TABLE } from './table';
 
@@ -127,6 +127,28 @@ function heightOf({ geometry }: PieceMesh): number {
   return geometry.boundingBox?.max.y ?? NaN;
 }
 
+/** Les pièces du départ que chess.js n'a plus, par leur nom dans la scène. */
+function missingFrom(chess: Chess): string[] {
+  const left = [...positionOf(chess).values()];
+  const missing = startingPieces.filter(({ piece: { color, type } }) => {
+    const index = left.findIndex((piece) => piece.color === color && piece.type === type);
+    if (index >= 0) left.splice(index, 1);
+    return index < 0;
+  });
+  return missing.map(({ name }) => name).sort();
+}
+
+function namesOf(pieces: PieceSet): string[] {
+  return pieces.aside.children.map(({ name }) => name).sort();
+}
+
+/** Les pièces posées à côté de l'échiquier et leur place, dans un ordre qui ne dépend que d'elles. */
+function laidAside(pieces: PieceSet): string[] {
+  return pieces.aside.children
+    .map(({ name, position }) => `${name} ${position.toArray().map((value) => value.toFixed(6)).join(' ')}`)
+    .sort();
+}
+
 const fenPieces = (fen: string) => createPieces(positionOf(new Chess(fen)));
 
 describe('PieceSet', () => {
@@ -216,7 +238,8 @@ describe('PieceSet', () => {
 
     for (const { san, gestures } of game.plies) {
       for (const gesture of gestures) {
-        const others = new Map(meshesOf(pieces).map((mesh) => [mesh, mesh.position.clone()]));
+        const all = [...meshesOf(pieces), ...pieces.aside.children] as PieceMesh[];
+        const others = new Map(all.map((mesh) => [mesh, mesh.position.clone()]));
         pieces.begin(gesture);
         const steps = [];
         let carried: PieceMesh | undefined;
@@ -237,6 +260,10 @@ describe('PieceSet', () => {
             overAnother = true;
             if (y < top) touched.add(`${san} : ${carried.name}, ${other.name}`);
           }
+        }
+        const board = BOARD_SIDE / 2 + radius;
+        if (steps.some(({ x, y, z }) => Math.max(Math.abs(x), Math.abs(z)) < board && y < BOARD.thickness - 1e-9)) {
+          touched.add(`${san} : ${carried.name}, échiquier`);
         }
         const rise = Math.max(...steps.map(({ y }) => y)) - BOARD.thickness;
         if (gesture.kind === 'move' && !overAnother && rise > 0.01) high.add(`${san} : ${carried.name}`);
@@ -297,22 +324,26 @@ describe('PieceSet', () => {
   });
 
   it.each([
-    ['a', 'd5', -1],
-    ['h', 'e5', 1],
-  ])('sort une pièce prise par le bord le plus proche, côté %s', (_, square, side) => {
-    const pieces = createPieces(new Map([[square as Square, { color: 'b', type: 'q' }]]));
-    const [queen] = meshesOf(pieces);
-    if (!queen) throw new Error('dame absente');
-    pieces.begin({ kind: 'remove', square: square as Square });
-    let last = queen.position.clone();
-    while (!pieces.step()) last = queen.position.clone();
+    ['noire, à la droite des blancs', 'b', 1],
+    ['blanche, à la droite des noirs', 'w', -1],
+  ] as const)('pose une pièce prise sur la table, du côté de qui l’a prise, et l’y laisse : %s', (_, color, side) => {
+    const pieces = createPieces(new Map([['d5', { color, type: 'q' }], ['e4', { color, type: 'n' }]]));
+    createScene(pieces).updateMatrixWorld();
+    const [queen, knight] = meshesOf(pieces);
+    if (!queen || !knight) throw new Error('pièce absente');
+    perform(pieces, { kind: 'remove', square: 'd5' }, () => {
+      expect(queen.scale.toArray()).toEqual([1, 1, 1]);
+    });
+    perform(pieces, { kind: 'remove', square: 'e4' });
 
-    expect(last.x * side).toBeGreaterThan(4 * BOARD.squareSide + BOARD.border);
-    expect(last.x * side).toBeLessThan(TABLE.width / 2 - 0.5 * BOARD.squareSide);
-    expect(last.z).toBeCloseTo(squareCenter(square as Square).z, 9);
-    expect(last.y).toBeCloseTo(0, 3);
-    expect(queen.scale.x).toBeCloseTo(0, 9);
     expect(pieces.children).toEqual([]);
+    expect(pieces.aside.children).toEqual([queen, knight]);
+    for (const mesh of [queen, knight]) {
+      const { x, y, z } = mesh.getWorldPosition(new Vector3());
+      expect(y).toBe(TABLE.height);
+      expect(x * side).toBeGreaterThan(BOARD_SIDE / 2);
+      expect(z * side).toBeGreaterThan(0);
+    }
   });
 
   it('fait entrer une pièce neuve depuis le côté, invisible au départ', () => {
@@ -322,10 +353,45 @@ describe('PieceSet', () => {
 
     expect(queen?.name).toBe('white-queen');
     expect(queen?.scale.x).toBe(0);
-    expect(queen?.position.x).toBeGreaterThan(4 * BOARD.squareSide + BOARD.border);
+    expect(queen?.position.x).toBeLessThan(-BOARD_SIDE / 2);
     while (!pieces.step());
     expect(queen?.scale.x).toBe(1);
     expect(queen?.position).toEqual(squareCenter('h8'));
+  });
+
+  it('remet en jeu la dame prise, quand un pion se promeut', () => {
+    const pieces = createPieces(new Map([['d1', { color: 'w', type: 'q' }]]));
+    const [queen] = meshesOf(pieces);
+    perform(pieces, { kind: 'remove', square: 'd1' });
+    perform(pieces, { kind: 'place', square: 'a8', piece: { color: 'w', type: 'q' } }, () => {
+      expect(queen?.scale.x).toBe(1);
+    });
+
+    expect(pieces.children).toEqual([queen]);
+    expect(pieces.aside.children).toEqual([]);
+    expect(queen?.position).toEqual(squareCenter('a8'));
+  });
+
+  it('garde à côté de l’échiquier les pièces qui manquent à chess.js, en avant comme en arrière', () => {
+    const game = readPgn(specialMoves);
+    const pieces = createPieces(game.start);
+    const chess = new Chess();
+    const missing = [missingFrom(chess)];
+    const played = [laidAside(pieces)];
+    for (const { san, gestures } of game.plies) {
+      for (const gesture of gestures) perform(pieces, gesture);
+      chess.move(san);
+      missing.push(missingFrom(chess));
+      expect(namesOf(pieces), san).toEqual(missing.at(-1));
+      played.push(laidAside(pieces));
+    }
+    expect(missing.at(-1)).toHaveLength(6);
+
+    for (let plies = game.plies.length; plies >= 0; plies -= 1) {
+      pieces.show(positionAfter(game, plies), asideAfter(game, plies));
+      expect(namesOf(pieces)).toEqual(missing[plies]);
+      expect(laidAside(pieces)).toEqual(played[plies]);
+    }
   });
 
   it('montre d’un coup une autre position, même au milieu d’un geste', () => {
@@ -368,5 +434,40 @@ describe('PieceSet', () => {
     expect(() => {
       pieces.begin({ kind: 'move', from: 'e7', to: 'e5' });
     }).toThrow('un autre est en cours');
+  });
+});
+
+describe('asidePlace', () => {
+  // Quinze pièces d'un camp peuvent être prises ; vingt-trois sortent si ses huit pions se
+  // promeuvent d'abord. Chacune prend au plus la place d'un roi.
+  const radius = Math.max(...startingPieces.map(radiusOf));
+  const places = (['w', 'b'] as Color[]).flatMap((color) =>
+    Array.from({ length: 23 }, (_, place) => asidePlace(color, place)),
+  );
+
+  it('fait tenir toutes les pièces sorties sur la table, sans toucher l’échiquier', () => {
+    for (const { x, y, z } of places) {
+      expect(y).toBe(0);
+      expect(Math.abs(x) - radius).toBeGreaterThan(BOARD_SIDE / 2);
+      expect(Math.abs(x) + radius).toBeLessThan(TABLE.width / 2);
+      expect(Math.abs(z) + radius).toBeLessThan(TABLE.depth / 2);
+    }
+  });
+
+  it('ne fait se toucher aucune de ces pièces', () => {
+    for (const [index, place] of places.entries()) {
+      for (const other of places.slice(index + 1)) {
+        expect(place.distanceTo(other)).toBeGreaterThan(2 * radius);
+      }
+    }
+  });
+
+  it('commence au bord de l’échiquier, au milieu, et s’en éloigne file après file', () => {
+    const distance = (place: number) => asidePlace('b', place).length();
+
+    for (let place = 1; place < 23; place += 1) expect(distance(place)).toBeGreaterThan(distance(0));
+    for (let place = 6; place < 23; place += 1) {
+      expect(asidePlace('b', place).x).toBeGreaterThan(asidePlace('b', 0).x);
+    }
   });
 });

@@ -1,4 +1,5 @@
 import type { Move, Piece, Square } from 'chess.js';
+import { type Aside, emptyAside, freePlace, placeOf } from './aside';
 
 /** Ce qu'une main fait en une fois ; un coup en demande un ou plusieurs. */
 export type Gesture =
@@ -41,19 +42,32 @@ export function gesturesOf(move: Move): Gesture[] {
 }
 
 /**
- * Joue un geste sur une position. Un geste impossible lève une erreur : une
- * divergence avec chess.js se voit là où elle naît.
+ * Joue un geste sur une position, et sur les pièces sorties de l'échiquier. Un
+ * geste impossible lève une erreur : une divergence avec chess.js se voit là où
+ * elle naît.
  */
-export function applyGesture(position: Map<Square, Piece>, gesture: Gesture): void {
+export function applyGesture(
+  position: Map<Square, Piece>,
+  gesture: Gesture,
+  aside: Aside = emptyAside(),
+): void {
   switch (gesture.kind) {
-    case 'remove':
-      takeFrom(position, gesture.square);
+    case 'remove': {
+      const piece = takeFrom(position, gesture.square);
+      const row = aside[piece.color];
+      row[freePlace(row)] = piece;
       return;
+    }
     case 'move':
       putOn(position, gesture.to, takeFrom(position, gesture.from));
       return;
-    case 'place':
-      putOn(position, gesture.square, gesture.piece);
+    case 'place': {
+      const { square, piece } = gesture;
+      putOn(position, square, piece);
+      const row = aside[piece.color];
+      const place = placeOf(row, piece.type);
+      if (place !== undefined) row[place] = undefined;
+    }
   }
 }
 

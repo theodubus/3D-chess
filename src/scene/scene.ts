@@ -7,12 +7,11 @@ import {
   MathUtils,
   Mesh,
   MeshStandardMaterial,
-  type Object3D,
   Scene,
 } from 'three';
 import { positionOf } from '../game/position';
 import { createBoard } from './board';
-import { createPieces } from './pieces';
+import { type PieceSet, createPieces } from './pieces';
 import { type Light, SETTINGS } from './settings';
 import { TABLE, createTable } from './table';
 
@@ -27,7 +26,7 @@ const LIGHT_DISTANCE = 4;
  * Qui anime les pièces donne les siennes ; sinon, elles sont à leur départ.
  */
 export function createScene(
-  pieces: Object3D = createPieces(positionOf(new Chess())),
+  pieces: PieceSet = createPieces(positionOf(new Chess())),
   light: Light = SETTINGS.light,
 ): Scene {
   const scene = new Scene();
@@ -45,8 +44,9 @@ export function createScene(
   const board = createBoard();
   board.position.y = TABLE.height;
   board.add(pieces);
+  pieces.aside.position.y = TABLE.height;
   const table = createTable();
-  table.add(board);
+  table.add(board, pieces.aside);
   scene.add(table);
 
   const ambient = new HemisphereLight(0xfff1dc, 0x3a2f28);

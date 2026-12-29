@@ -10,12 +10,11 @@ export interface Carry {
   /** La part du geste que prend la montée, puis la descente : la moitié chacune, sinon. */
   rise?: number;
   fall?: number;
-  /** Sa taille au départ et à l'arrivée : 0 pour une pièce qui apparaît ou disparaît. */
+  /** Sa taille au départ : 0 pour une pièce qui apparaît. */
   scaleFrom: number;
-  scaleTo: number;
 }
 
-// Une pièce qui apparaît ou disparaît le fait en cette part du geste.
+// Une pièce qui apparaît le fait en cette part du geste, pendant qu'on la soulève.
 const FADE = 0.3;
 // De combien une pièce passe au-dessus de ce qu'elle survole, l'échiquier compris.
 const CLEARANCE = 0.008;
@@ -42,7 +41,7 @@ export function carrySteps(carry: Carry): number {
 
 /** Où est la pièce, et sa taille, à cette part du geste, de 0 à 1. */
 export function carryPose(carry: Carry, progress: number): { position: Vector3; scale: number } {
-  const { from, to, lift, rise = 0.5, fall = 0.5, scaleFrom, scaleTo } = carry;
+  const { from, to, lift, rise = 0.5, fall = 0.5, scaleFrom } = carry;
   // La pièce avance pendant qu'elle monte : une main ne lève pas d'abord, pour
   // avancer ensuite.
   const travelled = smooth(progress);
@@ -55,11 +54,7 @@ export function carryPose(carry: Carry, progress: number): { position: Vector3; 
     .addScaledVector(to, travelled);
   position.y += lift * raised;
 
-  // Une pièce apparaît pendant qu'on la soulève, et disparaît pendant qu'on la pose.
-  const appeared = smooth(progress / FADE);
-  const vanished = smooth((progress - (1 - FADE)) / FADE);
-  const scale = scaleFrom + (1 - scaleFrom) * appeared + (scaleTo - 1) * vanished;
-  return { position, scale };
+  return { position, scale: scaleFrom + (1 - scaleFrom) * smooth(progress / FADE) };
 }
 
 /**
@@ -77,7 +72,7 @@ export function planCarry(from: Vector3, to: Vector3, topAt: (at: Vector3) => nu
 
   let rise = 0.5;
   let fall = 0.5;
-  const plan = (): Carry => ({ from, to, lift, rise, fall, scaleFrom: 1, scaleTo: 1 });
+  const plan = (): Carry => ({ from, to, lift, rise, fall, scaleFrom: 1 });
   const steps = carrySteps(plan());
   const middle = Math.floor(steps / 2);
   const touches = (first: number, last: number) => {

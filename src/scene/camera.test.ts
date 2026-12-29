@@ -3,6 +3,7 @@ import { Box3, type Object3D, Vector3 } from 'three';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { BOARD } from './board';
 import { LIMITS, TableCamera } from './camera';
+import { asidePlace } from './pieces';
 import { createScene } from './scene';
 import { SETTINGS, type View } from './settings';
 import { TABLE, createTable } from './table';
@@ -115,6 +116,20 @@ describe('la vue de près, à l’ouverture', () => {
 
     expect(farthest).toBeLessThan(1);
     expect(farthest).toBeGreaterThan(0.7);
+  });
+
+  it.each(SCREENS)('montre aussi la première file des pièces sorties de l’échiquier : %s', (_, aspect) => {
+    const camera = new TableCamera();
+    camera.resize(aspect);
+    for (const color of ['w', 'b'] as const) {
+      for (let place = 0; place < 6; place += 1) {
+        const at = asidePlace(color, place);
+        at.y += TABLE.height;
+        const { x, y } = at.project(camera);
+        expect(Math.abs(x)).toBeLessThan(1);
+        expect(Math.abs(y)).toBeLessThan(1);
+      }
+    }
   });
 
   it.each(SCREENS)('le garde entier quand on tourne autour : %s', (_, aspect) => {

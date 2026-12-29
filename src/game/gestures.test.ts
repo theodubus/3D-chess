@@ -1,5 +1,6 @@
 import { Chess, type Piece, type Square } from 'chess.js';
 import { describe, expect, it } from 'vitest';
+import { emptyAside } from './aside';
 import { applyGesture, gesturesOf } from './gestures';
 
 /** Les gestes du dernier de ces coups, joués par chess.js depuis une position. */
@@ -66,6 +67,22 @@ describe('applyGesture', () => {
     applyGesture(played, { kind: 'place', square: 'a8', piece: pawn });
 
     expect(played).toEqual(new Map([['f3', knight], ['a8', pawn]]));
+  });
+
+  it('range les pièces retirées par couleur, à la suite, et reprend celle qui revient', () => {
+    const played = position();
+    const aside = emptyAside();
+    applyGesture(played, { kind: 'remove', square: 'g1' }, aside);
+    applyGesture(played, { kind: 'remove', square: 'e5' }, aside);
+    expect(aside).toEqual({ w: [knight], b: [pawn] });
+
+    applyGesture(played, { kind: 'place', square: 'b8', piece: knight }, aside);
+    applyGesture(played, { kind: 'place', square: 'c8', piece: knight }, aside);
+    expect(aside).toEqual({ w: [undefined], b: [pawn] });
+
+    applyGesture(played, { kind: 'remove', square: 'b8' }, aside);
+    applyGesture(played, { kind: 'remove', square: 'c8' }, aside);
+    expect(aside).toEqual({ w: [knight, knight], b: [pawn] });
   });
 
   it.each([

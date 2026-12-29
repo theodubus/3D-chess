@@ -8,7 +8,6 @@ const carry: Carry = {
   to: new Vector3(-0.2, 0.02, 0.1),
   lift: 0.06,
   scaleFrom: 1,
-  scaleTo: 1,
 };
 const moments = Array.from({ length: 101 }, (_, index) => index / 100);
 
@@ -65,16 +64,13 @@ describe('carryPose', () => {
     );
   });
 
-  it('garde sa taille à une pièce qui reste, et change celle qui entre ou qui sort', () => {
+  it('garde sa taille à une pièce, et fait apparaître celle qui entre', () => {
     const scales = (ends: Partial<Carry>) =>
       moments.map((progress) => carryPose({ ...carry, ...ends }, progress).scale);
     const entering = scales({ scaleFrom: 0 });
-    const leaving = scales({ scaleTo: 0 });
 
     expect(new Set(scales({}))).toEqual(new Set([1]));
     expect([entering[0], entering[15], entering[30], entering[100]]).toEqual([0, 0.5, 1, 1]);
-    expect([leaving[0], leaving[70], leaving[100]]).toEqual([1, 1, 0]);
-    expect(leaving[85]).toBeCloseTo(0.5, 9);
   });
 });
 
@@ -115,7 +111,7 @@ describe('planCarry', () => {
   it('reste au ras de l’échiquier quand rien ne barre le chemin, en un seul arc', () => {
     const plan = planCarry(from, to, () => 0.02);
 
-    expect(plan).toMatchObject({ from, to, rise: 0.5, fall: 0.5, scaleFrom: 1, scaleTo: 1 });
+    expect(plan).toMatchObject({ from, to, rise: 0.5, fall: 0.5, scaleFrom: 1 });
     expect(plan.lift).toBeCloseTo(0.008, 9);
   });
 

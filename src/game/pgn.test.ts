@@ -1,7 +1,7 @@
-import { Chess } from 'chess.js';
+import { Chess, type Color, type Piece } from 'chess.js';
 import { describe, expect, it } from 'vitest';
 import { applyGesture } from './gestures';
-import { PgnError, positionAfter, readPgn } from './pgn';
+import { PgnError, asideAfter, positionAfter, readPgn } from './pgn';
 import { positionOf } from './position';
 import specialMoves from './special-moves.pgn?raw';
 
@@ -164,5 +164,35 @@ describe('positionAfter', () => {
       expect(positionAfter(game, index + 1), san).toEqual(positionOf(chess));
     }
     expect(game.start).toEqual(positionOf(new Chess()));
+  });
+});
+
+describe('asideAfter', () => {
+  it('range, dans l’ordre où elles sortent, les pièces que chess.js dit prises ou promues', () => {
+    const game = readPgn(specialMoves);
+    const chess = new Chess();
+    chess.loadPgn(specialMoves);
+    const expected: Record<Color, Piece[]> = { w: [], b: [] };
+    expect(asideAfter(game, 0)).toEqual(expected);
+
+    for (const [index, move] of chess.history({ verbose: true }).entries()) {
+      const other = move.color === 'w' ? 'b' : 'w';
+      if (move.captured) expected[other].push({ color: other, type: move.captured });
+      if (move.promotion) expected[move.color].push({ color: move.color, type: 'p' });
+      expect(asideAfter(game, index + 1), move.san).toEqual(expected);
+    }
+    expect(expected.w).toHaveLength(2);
+    expect(expected.b).toHaveLength(4);
+  });
+
+  it('reprend la dame prise quand un pion se promeut, et laisse sa place vide', () => {
+    const start = '4k3/P7/8/8/8/8/3r4/K2Q4 b - - 0 1';
+    const game = readPgn(`[SetUp "1"]\n[FEN "${start}"]\n\n1... Rxd1+ 2. Kb2 Ke7 3. a8=Q Rd8 4. Qxd8+ Kxd8 *`);
+    const queen = { color: 'w', type: 'q' };
+    const pawn = { color: 'w', type: 'p' };
+
+    expect(asideAfter(game, 1).w).toEqual([queen]);
+    expect(asideAfter(game, 4).w).toEqual([undefined, pawn]);
+    expect(asideAfter(game, 7)).toEqual({ w: [queen, pawn], b: [{ color: 'b', type: 'r' }] });
   });
 });
