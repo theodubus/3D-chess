@@ -1,0 +1,13 @@
+<!-- socle: couche=backlog zone=publique -->
+# B-0018 — Le joueur assis ne garde plus les coudes loin derrière lui
+
+> statut : ouvert · origine : J-2026-12-29-BB · lu : backlog@48eab514
+
+Le seul défaut que Théo trouve gênant dans le joueur assis (D-0013) : « le coude très en arrière en
+permanence ». Au repos, la main droite est posée près du bord de la table, donc près du buste : le bras
+se plie, et le coude part derrière le dos. Le coude gauche, lui, est tourné vers l'arrière par choix,
+pour ne pas se retourner quand l'épaule passe au-dessus de la main ; très penché, il remonte.
+
+## Satisfait quand
+
+- [ ] Théo a revu le joueur assis, et ses coudes ne le gênent plus

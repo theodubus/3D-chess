@@ -5,11 +5,11 @@ Réécrit au fil du travail et borné. Ce qui en sort s'archive dans le journal.
 
 ## En cours
 
-Aucun lot. L-0008 est clos : deux prototypes du joueur assis attendent l'avis de Théo (B-0017). Leur code
+Aucun lot. Théo garde le corps de Quaternius et ne reproche au joueur assis que ses coudes (D-0013). Son code
 reste sur la branche `proto/personnage-assis`, qu'on ne fusionne pas.
 
 ## Prochaines étapes
 
-1. L'avis de Théo : croit-il au geste, et quel corps préfère-t-il ? Il clôt B-0017 et B-0015.
-2. S'il y croit : B-0003, la partie jouée en direct par ShallowRed, à découper en tâches ; le dépôt du
-   moteur se joint alors à la session. Sinon, ce qui cloche d'abord, sur la même branche jetable.
+1. L-0010 : ramener les coudes, sur la branche jetable, et remettre la page privée de Théo à jour.
+2. B-0003, la partie jouée en direct par ShallowRed : la découper en tâches, puis la commencer. Le dépôt du
+   moteur se joint alors à la session.

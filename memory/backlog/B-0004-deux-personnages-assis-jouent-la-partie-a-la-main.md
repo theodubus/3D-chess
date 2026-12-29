@@ -25,6 +25,11 @@ Le code de l'essai est sur la branche `proto/personnage-assis` (commit:a849e9d),
   Ceux-là restent derrière la vérification d'itch.io, et Théo aurait à les télécharger. L'Animated
   Characters Pack a des personnages habillés, CC0 selon sa page ; leurs mains restent à regarder.
 
+## Ce que Théo a tranché (D-0013)
+
+Le corps est celui de Quaternius, sans visage pour l'instant. Les petits gestes, comme une main au menton
+pour réfléchir, viennent ici, une fois que les deux joueurs jouent : pas avant.
+
 ## Satisfait quand
 
 - [ ] les critères de fin sont fixés avec Théo, et remplacent cette ligne

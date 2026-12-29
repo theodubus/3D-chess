@@ -1,7 +1,7 @@
 <!-- socle: couche=backlog zone=publique -->
 # B-0017 — Théo dit s'il croit au joueur assis, et quel corps il préfère
 
-> statut : ouvert · pour : humain · origine : J-2026-12-29-AZ · lu : backlog@69426234
+> statut : fait · pour : humain · origine : J-2026-12-29-AZ · lu : backlog@69426234 · ref : D-0013
 
 Le but de l'essai (B-0015@ed7997bd) est ton œil : crois-tu à quelqu'un d'assis qui déplace les pièces à la
 main ? Deux pages privées, que toi seul peux ouvrir, montrent le même geste sur deux corps. ▶ lance la
@@ -20,5 +20,5 @@ cloche décide de la suite, avant de construire davantage.
 
 ## Satisfait quand
 
-- [ ] Théo dit s'il croit au geste, ou ce qui cloche
-- [ ] Théo dit quel corps il préfère
+- [x] Théo dit s'il croit au geste, ou ce qui cloche
+- [x] Théo dit quel corps il préfère
