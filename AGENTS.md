@@ -9,7 +9,7 @@ par le moteur ShallowRed, compilé en WebAssembly et jamais modifié ici.
   relie ses commandes à la partie ; `src/game/` lit une partie, en fait des gestes et les
   enchaîne, sans connaître la scène ; `src/scene/` construit la scène, joue les gestes et la
   dessine ; `src/engine/` démarre le moteur, par des copies de son code, `vendor/`, jamais
-  retouchées. Tout est testé sans navigateur, chaque test à côté de son module.
+  retouchées. Tout est testé sans navigateur, chaque test à côté de son module. `ASSETS.md` : ce qui vient d'ailleurs.
 - **Commandes** : `npm ci`, puis `npm run dev` (la page), `lint`, `typecheck`, `test`,
   `build`, `preview` (la page construite), `engine` (le moteur, facultatif ; ses essais, au
   README), `look:page` (des captures). `.github/workflows/project.yml` lance tout sur chaque pull request, puis publie la

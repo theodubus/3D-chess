@@ -1,0 +1,7 @@
+<!-- socle: couche=backlog zone=publique -->
+# L-0013 — Lot des deux joueurs qui jouent à la main
+
+> statut : en cours · origine : J-2026-12-29-BX · lu : backlog@942f7c95 · après : T-0027, T-0028 · utilisation-début : 1 % @ 2026-12-30T02:50:00Z, 36 % @ 2027-01-04T14:00:00Z
+
+Tout ce qui fait bouger un corps : le modèle, son squelette, la main qui va à la pièce et ce qu'elle évite. À la fin, la page
+en ligne montre deux joueurs qui jouent une partie, et Théo la voit avant que les petits gestes commencent.

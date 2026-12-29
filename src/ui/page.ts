@@ -1,3 +1,4 @@
+import type { Object3D } from 'three';
 import type { Player, StartPlayer } from '../engine/player';
 import { LiveGame } from '../game/live';
 import { readPgn } from '../game/pgn';
@@ -6,7 +7,9 @@ import { TableCamera } from '../scene/camera';
 import { HAND } from '../scene/carry';
 import { TableClock } from '../scene/clock';
 import { createPieces } from '../scene/pieces';
+import { seatPlayers } from '../scene/players';
 import { createScene, setLight } from '../scene/scene';
+import { SeatedPlay } from '../scene/seated-play';
 import { SETTINGS, type Settings } from '../scene/settings';
 import { type ViewRenderer, renderView } from '../scene/view';
 import { elementOf } from './element';
@@ -19,16 +22,20 @@ import { watchVersion } from './version';
 // Une page cachée ne reçoit plus d'images : à son retour, la partie reprend où
 // elle était au lieu de rattraper d'un coup le temps passé.
 const LONGEST_FRAME = 100;
+// Quand les joueurs ne font que respirer, une image sur deux suffit : trente par seconde, en millisecondes.
+const BREATHING_FRAME = 1000 / 32;
 
 /**
  * Branche les commandes de la page sur cette partie, et la partie sur la scène. Une partie en
- * direct n'est proposée que si `findPlayer` trouve un moteur.
+ * direct n'est proposée que si `findPlayer` trouve un moteur. Les joueurs s'assoient quand
+ * `findModel` trouve leur modèle ; jusque-là, les pièces se déplacent seules.
  */
 export function startPage(
   renderer: ViewRenderer,
   pgn: string,
   settings: Settings = SETTINGS,
   findPlayer: () => Promise<StartPlayer | undefined> = () => Promise.resolve(undefined),
+  findModel: () => Promise<Object3D | undefined> = () => Promise.resolve(undefined),
 ): void {
   const game = readPgn(pgn);
   const pieces = createPieces(game.start);
@@ -37,7 +44,8 @@ export function startPage(
   const scene = createScene(pieces, settings.light, clock);
   const view = elementOf('#view', HTMLCanvasElement);
   const camera = new TableCamera(settings.near, view);
-  const playback = new Playback(pieces, game);
+  const stage = new SeatedPlay(pieces);
+  const playback = new Playback(stage, game);
   /** La partie en direct, tant qu'elle dure, et qui y joue : la lecture ne reprend qu'après. */
   let live: { leader: LiveGame; player: Player } | undefined;
 
@@ -90,21 +98,29 @@ export function startPage(
   };
 
   // Les images ne se demandent que tant que quelque chose bouge, ou peut se mettre à bouger : le
-  // moteur répond quand il veut. Elles ne se dessinent que si quelque chose y a changé.
+  // moteur répond quand il veut. Elles ne se dessinent que si quelque chose y a changé ; une fois
+  // assis, les joueurs respirent, et tout change toujours.
   let drawing = false;
   let stale: boolean | undefined;
   let last: number | undefined;
+  let drawn = 0;
   const draw = (now: number) => {
     const seconds = Math.min(now - (last ?? now), LONGEST_FRAME) / 1000;
     const playing = live?.leader ?? playback;
-    if (playing.moving || camera.turning) stale = true;
+    if (playing.moving || camera.turning || stage.busy) stale = true;
+    if (stage.alive && now - drawn >= BREATHING_FRAME) stale = true;
     playing.advance(seconds);
+    stage.live(seconds);
     camera.turn(seconds);
     if (live && followLive(live)) stale = true;
-    if (stale) renderer.render(scene, camera);
+    if (stale) {
+      stage.pose();
+      renderer.render(scene, camera);
+      drawn = now;
+    }
     stale = false;
     refresh();
-    drawing = live !== undefined || playback.moving || camera.turning;
+    drawing = live !== undefined || playback.moving || camera.turning || stage.alive;
     last = drawing ? now : undefined;
     if (drawing) requestAnimationFrame(draw);
   };
@@ -149,6 +165,7 @@ export function startPage(
   let handSpeed = settings.speed;
   const setSpeed = () => {
     playback.speed = Number(speed.value) * handSpeed;
+    stage.speed = playback.speed;
     if (live) live.leader.speed = playback.speed;
   };
   speed.addEventListener('change', setSpeed);
@@ -184,12 +201,18 @@ export function startPage(
     connectLivePanel(startPlayer, (player, chosen) => {
       say('');
       clock.visible = true;
-      live = { leader: new LiveGame(pieces, player, chosen), player };
+      live = { leader: new LiveGame(stage, player, chosen), player };
       setSpeed();
       wake();
       // Le bouton qui vient d'ouvrir le volet s'efface : le clavier passe à la commande d'après.
       play.focus();
     });
+  });
+
+  void findModel().then((model) => {
+    if (!model) return;
+    scene.add(seatPlayers(model, stage));
+    wake();
   });
 
   new ResizeObserver(() => {

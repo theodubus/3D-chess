@@ -1,0 +1,255 @@
+import { MathUtils, Quaternion, Vector3 } from 'three';
+import { clone } from 'three/addons/utils/SkeletonUtils.js';
+import { describe, expect, it } from 'vitest';
+import { boneAt, loadPlayerModel, seeSkin } from '../../test/player-model';
+import type { HandPosture, Side } from './arm';
+import { BOARD, BOARD_SIDE } from './board';
+import { Body, MOST_LEAN, type Posture } from './body';
+import { createChair } from './chair';
+import { EASY, handAt } from './grasp';
+import { REST, SUPPORT } from './seat';
+import { TABLE } from './table';
+
+const SIDES = ['right', 'left'] as const;
+const MARK = { right: 'R', left: 'L' } as const;
+const model = await loadPlayerModel();
+const COLORS = { M_Main: 0x112233, M_Joints: 0x445566 };
+
+function seated(): Body {
+  return new Body(clone(model), COLORS);
+}
+
+function posture(changes: Partial<Posture> = {}): Posture {
+  return { ...REST, lean: 10, gaze: new Vector3(0, 0.76, 0), breath: 0, ...changes };
+}
+
+/** La main sur un pion, au centre de la case de cette file et de cette rangée, vues du joueur. */
+function onSquare(side: Side, file: number, rank: number): HandPosture {
+  const side55 = BOARD.squareSide;
+  const at = new Vector3((file - 3.5) * side55, TABLE.height + BOARD.thickness + 0.037, (3.5 - rank) * side55);
+  return handAt(side, at, EASY, 0.01);
+}
+
+/** Le milieu entre le bout du pouce et celui de l'index. */
+function pinchOf(body: Body, side: Side): Vector3 {
+  const mark = MARK[side];
+  return boneAt(body, `thumb03${mark}-tip`).lerp(boneAt(body, `f_index03${mark}-tip`), 0.5);
+}
+
+describe('Body', () => {
+  it('pince juste où on le demande, de chaque main, sur les soixante-quatre cases', () => {
+    const body = seated();
+    for (const side of SIDES) {
+      for (let square = 0; square < 64; square += 1) {
+        const hand = onSquare(side, square % 8, Math.floor(square / 8));
+        body.pose(posture({ [side]: hand }));
+        expect(pinchOf(body, side).distanceTo(hand.grip)).toBeLessThan(1e-6);
+      }
+    }
+  });
+
+  it('n’étire aucun os, même quand la main ne peut pas atteindre ce qu’elle cherche', () => {
+    const body = seated();
+    const lengths = () =>
+      SIDES.flatMap((side) => {
+        const elbow = boneAt(body, `forearm${MARK[side]}`);
+        return [boneAt(body, `upper_arm${MARK[side]}`), boneAt(body, `hand${MARK[side]}`)].map((at) =>
+          at.distanceTo(elbow),
+        );
+      });
+    body.pose(posture());
+    const rest = lengths();
+    for (const grip of [new Vector3(-0.19, 0.8, -0.19), new Vector3(0, 0.8, -2)]) {
+      body.pose(posture({ right: { ...onSquare('right', 4, 4), grip } }));
+      lengths().forEach((length, index) => {
+        expect(length).toBeCloseTo(rest[index] ?? 0, 6);
+      });
+    }
+  });
+
+  it('se penche plus pour aller plus loin, et se soulève alors de sa chaise', () => {
+    const body = seated();
+    const leans = [0, 2, 4, 6, 7].map((rank) => body.leanOf(posture({ right: onSquare('right', 3, rank) })));
+
+    expect(leans).toEqual([...leans].sort((one, other) => one - other));
+    expect(leans[0]).toBeLessThan(13);
+    expect(leans.at(-1)).toBeGreaterThan(30);
+    expect(leans.at(-1)).toBeLessThan(MOST_LEAN);
+    body.pose(posture());
+    const seat = boneAt(body, 'hips');
+    body.pose(posture({ right: onSquare('right', 3, 7) }));
+    expect(boneAt(body, 'hips').y).toBeGreaterThan(seat.y + 0.04);
+  });
+
+  it('ne tord pas le bras à l’épaule : il tourne au plus court depuis la pose du modèle', () => {
+    const body = seated();
+    const bound = clone(model);
+    // Sans animation, la maille n'est pas déformée : c'est la pose d'où l'on mesure.
+    bound.traverse((part) => {
+      if ('skeleton' in part) (part as { skeleton: { pose(): void } }).skeleton.pose();
+    });
+    const rest = bound.getObjectByName('DEF-upper_armR')?.quaternion.clone();
+    for (const [file, rank] of [[6, 2], [1, 7], [7, 0]] as const) {
+      body.pose(posture({ right: onSquare('right', file, rank) }));
+      const now = body.getObjectByName('DEF-upper_armR')?.quaternion.clone();
+      const turn = now?.multiply(rest?.clone().invert() ?? new Quaternion()) ?? new Quaternion();
+      // Une rotation au plus court a son axe à angle droit de l'os, donc aucune part autour de lui.
+      const along = new Vector3(0, 1, 0).applyQuaternion(rest ?? new Quaternion());
+      const twist = 2 * Math.atan2(new Vector3(turn.x, turn.y, turn.z).dot(along), turn.w);
+      expect(Math.abs(MathUtils.radToDeg(MathUtils.euclideanModulo(twist + Math.PI, 2 * Math.PI) - Math.PI))).toBeLessThan(0.01);
+    }
+  });
+
+  it('garde les coudes au-dessus de la table, et devant le dos au repos', () => {
+    const body = seated();
+    for (let square = 0; square < 64; square += 1) {
+      body.pose(posture({ right: onSquare('right', square % 8, Math.floor(square / 8)), left: SUPPORT.left }));
+      for (const side of SIDES) {
+        const elbow = boneAt(body, `forearm${MARK[side]}`);
+        if (elbow.z < TABLE.depth / 2) expect(elbow.y).toBeGreaterThan(TABLE.height + 0.055);
+      }
+    }
+    body.pose(posture());
+    for (const side of SIDES) {
+      // Le joueur regarde vers les z négatifs : derrière lui, z grandit.
+      expect(boneAt(body, `forearm${MARK[side]}`).z).toBeLessThan(boneAt(body, 'spine003').z);
+    }
+  });
+
+  it('est assis sur la chaise, les pieds au sol, et ne traverse ni la table, ni l’échiquier', () => {
+    const body = seated();
+    const postures = [
+      posture(),
+      posture(SUPPORT),
+      posture({ right: onSquare('right', 0, 7), left: SUPPORT.left }),
+      posture({ right: SUPPORT.right, left: onSquare('left', 7, 7) }),
+    ];
+    postures.forEach((one, index) => {
+      body.pose(one);
+      let feet = Infinity;
+      let seat = Infinity;
+      let through = 0;
+      seeSkin(body, ({ x, y, z }, bone) => {
+        feet = Math.min(feet, y);
+        if (/hips|thigh/.test(bone)) seat = Math.min(seat, y);
+        const within = Math.min(TABLE.width / 2 - Math.abs(x), TABLE.depth / 2 - Math.abs(z));
+        const inTable = Math.min(within, TABLE.height - y, y - TABLE.height + TABLE.topThickness);
+        const onBoard = BOARD_SIDE / 2 - Math.max(Math.abs(x), Math.abs(z));
+        const inBoard = Math.min(onBoard, TABLE.height + BOARD.thickness - y, y - TABLE.height);
+        through = Math.max(through, inTable, inBoard);
+      });
+      expect(Math.abs(feet)).toBeLessThan(0.004);
+      expect(through).toBeLessThan(0.003);
+      const chair = createChair().children[0];
+      if (index === 0) expect(Math.abs(seat - (chair?.position.y ?? 0) - 0.0175)).toBeLessThan(0.006);
+    });
+  });
+
+  it('respire : la tête et les épaules montent de quelques millimètres, les mains ne bougent pas', () => {
+    const body = seated();
+    const heights = (breath: number) => {
+      body.pose(posture({ breath }));
+      return ['head', 'upper_armR', 'upper_armL'].map((name) => boneAt(body, name).y * 1000);
+    };
+    const [empty, full] = [heights(0), heights(1)];
+    full.forEach((height, index) => {
+      expect(height - (empty[index] ?? NaN)).toBeGreaterThan(4);
+      expect(height - (empty[index] ?? NaN)).toBeLessThan(20);
+    });
+    const hand = boneAt(body, 'handR');
+    body.pose(posture());
+    expect(boneAt(body, 'handR').distanceTo(hand)).toBeLessThan(1e-6);
+  });
+
+  it('tourne la tête vers ce qu’il regarde', () => {
+    const body = seated();
+    const facing = (gaze: Vector3) => {
+      body.pose(posture({ gaze }));
+      return body.getObjectByName('DEF-head')?.getWorldDirection(new Vector3()) ?? new Vector3();
+    };
+
+    expect(facing(new Vector3(-0.3, 0.76, 0)).x).toBeLessThan(-0.2);
+    expect(facing(new Vector3(0.3, 0.76, 0)).x).toBeGreaterThan(0.2);
+    expect(facing(new Vector3(0, 0.76, 0.2)).y).toBeLessThan(facing(new Vector3(0, 0.76, -0.5)).y);
+  });
+
+  it('prend la même pose pour la même posture, d’où qu’il vienne', () => {
+    const body = seated();
+    const state = () => {
+      const all: number[] = [];
+      body.traverse(({ quaternion, position }) => all.push(...quaternion.toArray(), ...position.toArray()));
+      return all;
+    };
+    body.pose(posture());
+    const before = state();
+    body.pose(posture({ right: onSquare('right', 0, 7) }));
+    expect(state()).not.toEqual(before);
+    body.tryArm('left', posture({ left: onSquare('left', 5, 5) }));
+    body.pose(posture());
+    expect(state()).toEqual(before);
+  });
+
+  it('sent la peau de sa main là où three.js la dessine, posée ou essayée', () => {
+    const body = seated();
+    const hand = onSquare('right', 5, 3);
+    body.pose(posture({ right: hand }));
+    const drawn: Vector3[] = [];
+    seeSkin(body, (at, bone) => {
+      if (/^(hand|f_|thumb).*R$/.test(bone)) drawn.push(at.clone());
+    });
+    const check = () => {
+      let felt = 0;
+      let away = 0;
+      body.feel('right', (at) => {
+        if (at.distanceTo(hand.grip) > 0.08) return;
+        felt += 1;
+        away = Math.max(away, Math.min(...drawn.map((other) => other.distanceTo(at))));
+      });
+      expect(felt).toBeGreaterThan(200);
+      expect(away).toBeLessThan(0.005);
+    };
+    check();
+    body.pose(posture());
+    body.tryArm('right', posture({ right: hand }));
+    check();
+    let low = 0;
+    body.feel('right', ({ y }) => { low = Math.max(low, y); }, 0);
+    expect(low).toBe(0);
+  });
+
+  it('dit de combien un point entre dans son avant-bras ou dans sa main', () => {
+    const body = seated();
+    body.pose(posture());
+    const [elbow, wrist] = [boneAt(body, 'forearmL'), boneAt(body, 'handL')];
+
+    expect(body.depthAt('left', elbow.clone().lerp(wrist, 0.5))).toBeCloseTo(0.055, 3);
+    expect(body.depthAt('left', wrist.clone().add(new Vector3(0, 0.2, 0)))).toBe(0);
+    expect(body.depthAt('right', wrist)).toBe(0);
+  });
+
+  it('porte ses couleurs, sans changer celles du modèle, et fait de l’ombre', () => {
+    const body = seated();
+    const colors = new Set<number>();
+    body.traverse((part) => {
+      if (!('material' in part)) return;
+      const { material } = part as unknown as { material: { color: { getHex(): number } } };
+      colors.add(material.color.getHex());
+      expect(part.castShadow).toBe(true);
+      expect(part.receiveShadow).toBe(true);
+      expect(part.frustumCulled).toBe(false);
+    });
+
+    expect(colors).toEqual(new Set(Object.values(COLORS)));
+    model.traverse((part) => {
+      if (!('material' in part)) return;
+      const { material } = part as unknown as { material: { color: { getHex(): number } } };
+      expect(colors.has(material.color.getHex())).toBe(false);
+    });
+  });
+
+  it('refuse un modèle auquel il manque un os', () => {
+    const broken = clone(model);
+    broken.getObjectByName('DEF-neck')?.removeFromParent();
+    expect(() => new Body(broken, COLORS)).toThrow('os absent du modèle : neck');
+  });
+});

@@ -1,0 +1,296 @@
+import { Group, MathUtils, MeshStandardMaterial, type Object3D, Quaternion, type SkinnedMesh, Vector3 } from 'three';
+import { Arm, type HandPosture, PULP, type Side } from './arm';
+import { bendLimb, facing } from './limb';
+import { type Frame, addFingertips, around, boundTurns, frameOf, isSkinned, readSkin, turnBone } from './skeleton';
+
+/** Ce que fait le corps entier à un instant : la même posture donne toujours la même image. */
+export interface Posture {
+  right: HandPosture;
+  left: HandPosture;
+  /** De combien le dos se penche de lui-même, en degrés ; il se penche plus si une main va loin. */
+  lean: number;
+  /** Ce que regarde la tête. */
+  gaze: Vector3;
+  /** L'air dans la poitrine, de 0 à 1. */
+  breath: number;
+}
+
+/** Où sont ses hanches : assis au bord de sa chaise, le ventre près de la table. */
+const HIPS = new Vector3(0, 0.516, 0.62);
+
+/** À peu près où est l'épaule droite d'un joueur au repos. */
+export const SHOULDER = new Vector3(0.16, 1.0, HIPS.z - 0.05);
+
+/** De combien le dos se penche au plus, en degrés. */
+export const MOST_LEAN = 55;
+// Qui va loin se soulève de sa chaise : les hanches montent et avancent d'autant, en mètres, et le
+// bassin bascule d'autant, en degrés, quand le dos se penche entre ces deux angles.
+const RISE = { by: new Vector3(0, 0.125, -0.042), tilt: 11, from: 22, to: 50 };
+// De combien les pieds reculent sous la chaise, pour ne pas toucher ceux d'en face.
+const FEET = new Vector3(0, 0, 0.07);
+// La hauteur de la cheville quand le pied est à plat.
+const ANKLE = 0.0945;
+// La part de l'inclinaison que prend chaque os du dos, de la taille aux épaules.
+const SHARES = [0.45, 0.3, 0.25] as const;
+// L'épaule de la main qui va loin s'avance, jusqu'à cet angle, en radians.
+const SHRUG = 0.4;
+// Ce que fait une inspiration : le dos se redresse, en degrés, et les épaules montent, en radians.
+const BREATH = { back: 2.2, up: 0.06 };
+// Un bras qui va chercher ne se tend pas tout à fait : passé cette part, le dos se penche.
+const COMFORT = 0.94;
+
+const X = new Vector3(1, 0, 0);
+const Y = new Vector3(0, 1, 0);
+
+/** Une jambe : ses os, où ils étaient dans la pose du modèle, et où se pose la cheville. */
+interface Leg {
+  thigh: Object3D;
+  shin: Object3D;
+  foot: Object3D;
+  root: Frame;
+  knee: Frame;
+  ankle: Frame;
+  ground: Vector3;
+}
+
+/**
+ * Un corps assis : la maille du modèle de Quaternius, menée par un squelette dont on ne fait
+ * que tourner les os. Il ne garde rien d'un instant à l'autre.
+ */
+export class Body extends Group {
+  private readonly arms: Record<Side, Arm>;
+  private readonly spine: { bone: Object3D; rest: Quaternion }[];
+  private readonly neck: Object3D;
+  private readonly head: Object3D;
+  private readonly hips: Object3D;
+  /** Le bassin d'un joueur bien assis. */
+  private readonly seated: Frame;
+  private readonly legs: Leg[];
+  /** Le cou au repos, vu du joueur, puis vu de la poitrine. */
+  private readonly neckRest: Quaternion;
+  private readonly neckLocal: Quaternion;
+
+  constructor(model: Object3D, colors: Record<string, number>) {
+    super();
+    this.name = 'body';
+    this.add(model);
+    // Le modèle regarde vers les z positifs : il se tourne vers l'échiquier.
+    model.rotation.y = Math.PI;
+    const bones = new Map<string, Object3D>();
+    let bound = new Map<string, Quaternion>();
+    model.traverse((part) => {
+      part.quaternion.normalize();
+      bones.set(part.name, part);
+      if (!isSkinned(part)) return;
+      dress(part, colors);
+      bound = boundTurns(part);
+    });
+    const skin = readSkin(model);
+    for (const tip of addFingertips(skin, PULP)) bones.set(tip.name, tip);
+    const bone = (name: string) => {
+      const found = bones.get(`DEF-${name}`);
+      if (!found) throw new Error(`os absent du modèle : ${name}`);
+      return found;
+    };
+    const boundTurn = (name: string) => bound.get(`DEF-${name}`) ?? new Quaternion();
+
+    const hips = bone('hips');
+    model.position.add(HIPS.clone().sub(this.frameOf(hips).at));
+    this.arms = {
+      right: new Arm(bone, 'right', boundTurn('upper_armR'), skin),
+      left: new Arm(bone, 'left', boundTurn('upper_armL'), skin),
+    };
+    this.neck = bone('neck');
+    this.head = bone('head');
+    this.hips = hips;
+    this.seated = this.frameOf(hips);
+    this.spine = ['spine001', 'spine002', 'spine003'].map((name) => ({
+      bone: bone(name),
+      rest: this.frameOf(bone(name)).turn,
+    }));
+    this.neckRest = this.frameOf(this.neck).turn;
+    this.neckLocal = this.neck.quaternion.clone();
+    this.legs = ['L', 'R'].map((mark) => {
+      const [thigh, shin, foot] = [bone(`thigh${mark}`), bone(`shin${mark}`), bone(`foot${mark}`)];
+      const [root, knee, ankle] = [this.frameOf(thigh), this.frameOf(shin), this.frameOf(foot)];
+      const ground = ankle.at.clone().add(FEET).setY(ANKLE);
+      return { thigh, shin, foot, root, knee, ankle, ground };
+    });
+  }
+
+  /**
+   * Amène un seul bras où cette posture le met, le reste du corps oublié : assez pour savoir ce
+   * qu'il touche, bien plus vite. `pose` remet tout en place.
+   */
+  tryArm(side: Side, posture: Posture): void {
+    const wrist = this.wristFor(side, posture[side]);
+    const yaw = clampSoft(this.yawFor({ [side]: wrist }));
+    const lean = this.leanFor({ [side]: wrist }, yaw, posture.lean);
+    this.arms[side].reach(this.bendBack(lean, yaw), shrugFor(lean), wrist, posture[side]);
+  }
+
+  /** Prend cette posture : le dos se penche juste assez pour chaque main, et les bras font le reste. */
+  pose(posture: Posture): void {
+    const wrists = {
+      right: this.wristFor('right', posture.right),
+      left: this.wristFor('left', posture.left),
+    };
+    const yaw = clampSoft(this.yawFor(wrists));
+    const lean = this.leanFor(wrists, yaw, posture.lean);
+    // Une inspiration redresse le dos d'un rien, et hausse les épaules.
+    const chest = this.bendBack(lean, yaw, BREATH.back * posture.breath);
+    for (const leg of this.legs) this.bendLeg(leg);
+    for (const side of ['right', 'left'] as const) {
+      this.arms[side].reach(chest, shrugFor(lean), wrists[side], posture[side], BREATH.up * posture.breath);
+    }
+    this.turnHead(chest, posture.gaze);
+  }
+
+  /** De combien le dos se penche dans cette posture, en degrés. */
+  leanOf(posture: Posture): number {
+    const wrists = {
+      right: this.wristFor('right', posture.right),
+      left: this.wristFor('left', posture.left),
+    };
+    return this.leanFor(wrists, clampSoft(this.yawFor(wrists)), posture.lean);
+  }
+
+  /** Montre des points de la peau de cet avant-bras et de sa main, dans la dernière posture. */
+  feel(side: Side, seen: (at: Vector3) => void, ceiling?: number): void {
+    this.arms[side].feel(seen, ceiling);
+  }
+
+  /** De combien un point est enfoncé dans cet avant-bras et sa main, dans la dernière posture. */
+  depthAt(side: Side, at: Vector3): number {
+    return this.arms[side].depthAt(at);
+  }
+
+  /** Où va le poignet pour que les doigts pincent le point demandé ; les doigts s'y ferment. */
+  private wristFor(side: Side, posture: HandPosture): Vector3 {
+    const pinch = this.arms[side].close(posture).applyQuaternion(posture.turn);
+    return posture.grip.clone().sub(pinch);
+  }
+
+  /** De combien le dos tourne, en radians : vers la gauche quand la main droite y va. */
+  private yawFor({ right, left }: Partial<Record<Side, Vector3>>): number {
+    const toward = (x: number, z: number) => Math.max(0, Math.atan2(0.02 - x, HIPS.z + 0.05 - z));
+    return 0.75 * ((right ? toward(right.x, right.z) : 0) - (left ? toward(-left.x, left.z) : 0));
+  }
+
+  /** Assied le bassin, ou le soulève de cette part, et rend où il est. */
+  private settle(rise: number): Frame {
+    const at = this.seated.at.clone().addScaledVector(RISE.by, rise);
+    const turn = around(X, -MathUtils.degToRad(RISE.tilt * rise)).multiply(this.seated.turn);
+    const { parent } = this.hips;
+    if (!parent) return { at, turn };
+    const above = this.frameOf(parent);
+    const unturned = above.turn.clone().invert();
+    this.hips.position.copy(at).sub(above.at).applyQuaternion(unturned);
+    this.hips.quaternion.copy(unturned.multiply(turn));
+    return { at, turn };
+  }
+
+  /** Penche et tourne le dos, un peu à chaque os, et rend le repère de la poitrine. */
+  private bendBack(lean: number, yaw: number, back = 0): Frame {
+    let frame = this.settle(MathUtils.smoothstep(lean, RISE.from, RISE.to));
+    let share = 0;
+    this.spine.forEach(({ bone, rest }, index) => {
+      share += SHARES[index] ?? 0;
+      const bent = around(Y, share * yaw).multiply(
+        around(X, -MathUtils.degToRad(share * (lean - back))),
+      );
+      frame = turnBone(bone, frame, bent.multiply(rest));
+    });
+    return frame;
+  }
+
+  /** Le dos se penche juste assez pour que chaque bras y arrive sans se tendre. */
+  private leanFor(wrists: Partial<Record<Side, Vector3>>, yaw: number, easy: number): number {
+    const far = (lean: number) => {
+      const chest = this.bendBack(lean, yaw);
+      return (['right', 'left'] as const).some((side) => {
+        const { [side]: arm } = this.arms;
+        const { [side]: wrist } = wrists;
+        if (!wrist) return false;
+        const { shoulder } = arm.shrug(chest, wrist, shrugFor(lean));
+        return shoulder.distanceTo(wrist) > COMFORT * (arm.lengths[0] + arm.lengths[1]);
+      });
+    };
+    let [least, most]: [number, number] = [-30, MOST_LEAN];
+    for (let half = 0; half < 11; half += 1) {
+      const middle = (least + most) / 2;
+      if (far(middle)) least = middle;
+      else most = middle;
+    }
+    // Un passage arrondi d'une règle à l'autre : le dos ne part pas d'un coup sec.
+    const soft = 4;
+    return easy + soft * Math.log1p(Math.exp((least - easy) / soft));
+  }
+
+  private turnHead(chest: Frame, gaze: Vector3): void {
+    // Le cou se redresse à moitié : on ne lit pas l'échiquier le menton dans la poitrine.
+    const carried = chest.turn.clone().multiply(this.neckLocal);
+    const neck = turnBone(this.neck, chest, carried.slerp(this.neckRest, 0.45));
+    const { at } = frameOf(this.head, neck);
+    const ahead = new Vector3(0, 0, 1).applyQuaternion(chest.turn);
+    // La tête fait les trois quarts du chemin ; les yeux feraient le reste.
+    const look = gaze.clone().sub(at).normalize().lerp(ahead, 0.25);
+    turnBone(this.head, neck, facing(look).multiply(around(Y, Math.PI)));
+  }
+
+  /** Le genou se plie pour laisser le pied à plat sur le sol, où que soit le bassin. */
+  private bendLeg({ thigh, shin, foot, root, knee, ankle, ground }: Leg): void {
+    const lengths = [shin.position.length(), foot.position.length()] as const;
+    const hips = this.frameOf(this.hips);
+    const pole = knee.at.clone().sub(root.at.clone().lerp(ankle.at, 0.5));
+    const limb = bendLimb(frameOf(thigh, hips).at, ground, lengths, pole);
+    const swung = (from: Vector3, to: Vector3, a: Vector3, b: Vector3) =>
+      new Quaternion().setFromUnitVectors(
+        to.clone().sub(from).normalize(),
+        b.clone().sub(a).normalize(),
+      );
+    const upper = turnBone(
+      thigh,
+      hips,
+      swung(root.at, knee.at, limb.root, limb.joint).multiply(root.turn),
+    );
+    const lower = turnBone(
+      shin,
+      upper,
+      swung(knee.at, ankle.at, limb.joint, limb.end).multiply(knee.turn),
+    );
+    turnBone(foot, lower, ankle.turn);
+  }
+
+  /** Le repère d'un os, de proche en proche depuis le joueur. */
+  private frameOf(bone: Object3D): Frame {
+    if (bone === this || !bone.parent) return { at: new Vector3(), turn: new Quaternion() };
+    return frameOf(bone, this.frameOf(bone.parent));
+  }
+}
+
+/** Le dos ne se tourne pas à l'infini : au-delà d'un tiers de tour, il s'arrête en douceur. */
+function clampSoft(yaw: number): number {
+  const most = 0.75;
+  return most * Math.tanh(yaw / most);
+}
+
+/** De combien l'épaule s'avance quand le dos se penche ainsi, en radians. */
+function shrugFor(lean: number): number {
+  return SHRUG * MathUtils.smoothstep(lean, 0, MOST_LEAN);
+}
+
+/** Les couleurs de la scène, et une ombre. */
+function dress(mesh: SkinnedMesh, colors: Record<string, number>): void {
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  // three.js garderait la place de la première posture pour décider si le corps se voit.
+  mesh.frustumCulled = false;
+  if (mesh.material instanceof MeshStandardMaterial) {
+    // Deux corps ont les mêmes matières à la lecture : chacun garde les siennes.
+    const material = mesh.material.clone();
+    material.color.set(colors[material.name] ?? 0xffffff);
+    material.roughness = 0.7;
+    mesh.material = material;
+  }
+}

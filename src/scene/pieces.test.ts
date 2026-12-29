@@ -10,6 +10,7 @@ import specialMoves from '../game/special-moves.pgn?raw';
 import { STEP_SECONDS, StepClock } from '../game/steps';
 import { BOARD, BOARD_SIDE, squareCenter } from './board';
 import { HAND, HAND_LIMITS } from './carry';
+import { CLOCK, TableClock } from './clock';
 import { PieceMesh, PieceSet, asidePlace, createPieces } from './pieces';
 import { createScene } from './scene';
 import type { Hand } from './settings';
@@ -790,6 +791,193 @@ describe('la main', () => {
       expect(Math.max(...places.flatMap(({ x, z }) => [Math.abs(x), Math.abs(z)])) + radius).toBeLessThan(BOARD_SIDE / 2);
       expect(Math.min(...besideKing) - radius - extentOf(king).radius).toBeCloseTo(0.003, 4);
     }
+  });
+});
+
+describe('une main qui mène les pièces', () => {
+  const taking = '4k3/8/8/3q4/4P3/8/8/4K3 w - - 0 1';
+  const gestures: [Gesture, Gesture] = [{ kind: 'remove', square: 'd5' }, { kind: 'move', from: 'e4', to: 'd5' }];
+
+  /** Mène cette prise d'une seule main, et montre chaque pas. */
+  function take(pieces: PieceSet, [first, second]: [Gesture, Gesture], seen: (inAir: PieceMesh[]) => void): number {
+    pieces.begin(first, second, true);
+    let steps = 0;
+    for (const begun of [first, second]) {
+      if (begun === second) {
+        expect(pieces.leads(second)).toBe(true);
+        pieces.begin(second);
+      }
+      for (let done = false; !done; steps += 1) {
+        done = pieces.step();
+        seen(pieces.inAir);
+      }
+    }
+    expect(pieces.leads(second)).toBe(false);
+    return steps;
+  }
+
+  it('pose la pièce qui prend, puis emporte l’autre, qui n’a bougé que tout près d’elle', () => {
+    const pieces = fenPieces(taking);
+    const [taker, taken] = ['white-pawn', 'black-queen'].map((name) => meshesOf(pieces).find((mesh) => mesh.name === name));
+    if (!taker || !taken) throw new Error('pièce absente');
+    const home = squareCenter('d5');
+    let landed = false;
+    let furthest = 0;
+    let early = 0;
+    take(pieces, gestures, (inAir) => {
+      expect(inAir[0]).toBe(landed || inAir.length === 1 ? inAir[0] : taker);
+      if (!inAir.includes(taker)) landed = true;
+      if (!landed) furthest = Math.max(furthest, Math.hypot(taken.position.x - home.x, taken.position.z - home.z));
+      if (taken.position.distanceTo(home) > 0.001 && !landed) {
+        early = Math.max(early, Math.hypot(taker.position.x - home.x, taker.position.z - home.z));
+      }
+    });
+
+    expect(taker.position).toEqual(home);
+    expect(pieces.aside.children).toEqual([taken]);
+    // Écartée tout contre l'autre, et pas avant que les doigts puissent l'atteindre.
+    expect(furthest).toBeGreaterThan(0.03);
+    expect(furthest).toBeLessThan(0.05);
+    expect(early).toBeLessThan(0.055);
+  });
+
+  it('range la pièce prise du côté des derniers doigts de qui prend', () => {
+    const side = (fen: string, pair: [Gesture, Gesture], name: string) => {
+      const pieces = fenPieces(fen);
+      const taken = meshesOf(pieces).find((mesh) => mesh.name === name);
+      const from = taken?.position.clone() ?? new Vector3();
+      let aside = 0;
+      take(pieces, pair, (inAir) => {
+        if (inAir.length === 2) aside = (taken?.position.x ?? 0) - from.x;
+      });
+      return aside;
+    };
+
+    expect(side('4k3/8/8/3q4/8/8/8/3RK3 w - - 0 1', [gestures[0], { kind: 'move', from: 'd1', to: 'd5' }], 'black-queen')).toBeGreaterThan(0.03);
+    expect(side('3rk3/8/8/3Q4/8/8/8/4K3 b - - 0 1', [gestures[0], { kind: 'move', from: 'd8', to: 'd5' }], 'white-queen')).toBeLessThan(-0.03);
+  });
+
+  it('laisse sur sa case le pion pris en passant, jusqu’à ce que l’autre soit posé', () => {
+    const pieces = fenPieces('4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 1');
+    const [taker, taken] = ['white-pawn', 'black-pawn'].map((name) => meshesOf(pieces).find((mesh) => mesh.name === name));
+    if (!taker || !taken) throw new Error('pièce absente');
+    take(pieces, [gestures[0], { kind: 'move', from: 'e5', to: 'd6' }], (inAir) => {
+      if (inAir.includes(taker)) expect(taken.position).toEqual(squareCenter('d5'));
+    });
+    expect(taker.position).toEqual(squareCenter('d6'));
+    expect(pieces.aside.children).toEqual([taken]);
+  });
+
+  it('ne laisse rien se toucher dans les prises de la partie de test', () => {
+    const game = readPgn(specialMoves);
+    game.plies.forEach(({ gestures: played }, index) => {
+      const [first, second] = played;
+      if (first?.kind !== 'remove' || second?.kind !== 'move') return;
+      const pieces = createPieces(positionAfter(game, index), asideAfter(game, index));
+      const steps: Map<PieceMesh, Vector3>[] = [];
+      const all = [...meshesOf(pieces), ...pieces.aside.children.filter((child) => child instanceof PieceMesh)];
+      take(pieces, [first, second], () => {
+        steps.push(new Map(all.map((mesh) => [mesh, mesh.position.clone()])));
+      });
+      expect(touchedBy({ steps }), `demi-coup ${String(index + 1)}`).toEqual([]);
+    });
+  });
+
+  it('mène la tour qui roque plus loin de son roi, la place d’un doigt', () => {
+    const closest = (byHand: boolean) => {
+      const pieces = fenPieces('4k3/8/8/8/8/8/8/4K2R w K - 0 1');
+      perform(pieces, { kind: 'move', from: 'e1', to: 'g1' });
+      const rook = meshesOf(pieces).find(({ name }) => name === 'white-rook');
+      let distance = Infinity;
+      pieces.begin({ kind: 'move', from: 'h1', to: 'f1' }, undefined, byHand);
+      for (let done = false; !done; ) {
+        done = pieces.step();
+        distance = Math.min(distance, rook?.position.distanceTo(squareCenter('g1')) ?? 0);
+      }
+      return distance;
+    };
+
+    expect(closest(true) - closest(false)).toBeGreaterThan(0.013);
+    expect(closest(true) - closest(false)).toBeLessThan(0.016);
+  });
+
+  it('dit qui mène un geste : le camp de la pièce qui bouge, ou de celle qui prend', () => {
+    const pieces = fenPieces(taking);
+    expect(pieces.moverOf({ kind: 'move', from: 'e4', to: 'e5' })).toBe('w');
+    expect(pieces.moverOf({ kind: 'move', from: 'd5', to: 'd4' })).toBe('b');
+    expect(pieces.moverOf(...gestures)).toBe('w');
+    expect(pieces.moverOf({ kind: 'remove', square: 'd5' })).toBe('b');
+    expect(pieces.moverOf({ kind: 'remove', square: 'd5' }, { kind: 'place', square: 'd5', piece: { type: 'q', color: 'b' } })).toBe('b');
+    expect(pieces.moverOf({ kind: 'place', square: 'a8', piece: { type: 'q', color: 'w' } })).toBe('w');
+    expect(pieces.moverOf({ kind: 'move', from: 'a1', to: 'a2' })).toBeUndefined();
+  });
+
+  it('dit par où passera une pièce en l’air, et où elle est sinon', () => {
+    const pieces = fenPieces(taking);
+    const queen = meshesOf(pieces).find(({ name }) => name === 'black-queen');
+    if (!queen) throw new Error('pièce absente');
+    expect(pieces.routeOf(queen, 5)).toEqual([squareCenter('d5')]);
+    pieces.begin({ kind: 'move', from: 'd5', to: 'd1' });
+    const route = pieces.routeOf(queen, 5);
+
+    expect(route).toHaveLength(5);
+    expect(route[0]).toEqual(squareCenter('d5'));
+    expect(route[4]).toEqual(squareCenter('d1'));
+    expect(route[2]?.z).toBeCloseTo((squareCenter('d5').z + squareCenter('d1').z) / 2, 9);
+  });
+
+  it('sent ce qu’elle toucherait : la table, l’échiquier, la pendule et les pièces, là où elles sont', () => {
+    const game = readPgn(EXAMPLES[2]?.pgn ?? '');
+    const pieces = createPieces(positionAfter(game, 20), asideAfter(game, 20));
+    const depth = (x: number, y: number, z: number, margin?: number, but?: PieceMesh[]) =>
+      pieces.solids(but, margin)(new Vector3(x, y, z));
+
+    expect(depth(0.4, -0.004, 0.1)).toBeCloseTo(0.004, 9);
+    expect(depth(0.549, -0.004, 0.1)).toBeCloseTo(0.001, 9);
+    expect(depth(0.6, -0.004, 0)).toBe(0);
+    expect(depth(0, -TABLE.topThickness - 0.001, 0)).toBe(0);
+    expect(depth(0.4, 0.001, -0.3)).toBe(0);
+    expect(depth(0, BOARD.thickness - 0.002, 0)).toBeCloseTo(0.002, 9);
+    expect(depth(BOARD_SIDE / 2 - 0.001, 0.005, 0)).toBeCloseTo(0.001, 9);
+
+    // Chaque pièce, sur l'échiquier ou à côté : dedans à mi-hauteur, dehors juste au-dessus.
+    const all = [...meshesOf(pieces), ...pieces.aside.children.filter((child) => child instanceof PieceMesh)];
+    expect(all).toHaveLength(32);
+    for (const mesh of all) {
+      const { x, y, z } = mesh.position;
+      const { height } = extentOf(mesh);
+      expect(depth(x, y + height / 2, z), mesh.name).toBeGreaterThan(0.002);
+      expect(depth(x, y + height / 2, z, 0, [mesh])).toBe(0);
+      expect(depth(x, y + height + 0.001, z)).toBe(0);
+      expect(depth(x, y + height + 0.001, z, 0.003)).toBeCloseTo(0.002, 6);
+    }
+
+    const at = [CLOCK.x, 0.04, CLOCK.z] as const;
+    expect(depth(...at)).toBe(0);
+    pieces.obstacle = new TableClock();
+    expect(depth(...at)).toBeCloseTo(CLOCK.height - 0.04, 9);
+  });
+
+  it('sent un cavalier là où il est, tourné comme il est', () => {
+    const pieces = fenPieces('4k3/8/8/8/3N4/8/8/4K3 w - - 0 1');
+    const knight = meshesOf(pieces).find(({ name }) => name === 'white-knight');
+    if (!knight) throw new Error('pièce absente');
+    knight.updateMatrixWorld(true);
+    const solid = pieces.solids();
+    // Le bout du nez et la nuque sont dans la tête ; à côté d'elle, l'air.
+    const vertices = knight.geometry.getAttribute('position');
+    let felt = 0;
+    for (let index = 0; index < vertices.count; index += 1) {
+      const vertex = new Vector3().fromBufferAttribute(vertices, index);
+      if (vertex.y < 0.02 || vertex.y > 0.05) continue;
+      const inside = vertex.clone().multiply(new Vector3(0.9, 1, 0.9)).applyMatrix4(knight.matrixWorld);
+      felt += 1;
+      expect(solid(inside)).toBeGreaterThan(0);
+    }
+    expect(felt).toBeGreaterThan(100);
+    const beside = new Vector3(0, 0.035, 0.014).applyMatrix4(knight.matrixWorld);
+    const ahead = new Vector3(0.014, 0.035, 0).applyMatrix4(knight.matrixWorld);
+    expect([solid(beside), solid(ahead)].filter((depth) => depth > 0)).toHaveLength(1);
   });
 });
 

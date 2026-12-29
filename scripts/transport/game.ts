@@ -11,8 +11,11 @@ import type { Object3D } from 'three';
 import { launchChromium } from '../chromium.ts';
 import { serveSite } from './site.ts';
 
-/** Cinq secondes, et un cinquième par coup : une cadence que la page n'offre pas, pour finir vite. */
-const QUICK = '5000 200';
+/**
+ * Huit secondes, et six dixièmes par coup : une cadence que la page n'offre pas, pour finir vite. Dessiner les
+ * joueurs sans carte graphique prend du temps au moteur : plus court, la partie finirait à la pendule.
+ */
+const QUICK = '8000 600';
 
 /** Ce que la page montrait à un instant : les pièces, écrites comme dans une FEN, et le dernier coup. */
 interface Shown {
@@ -126,7 +129,7 @@ async function playsGame(browser: Browser, home: string, worker: string, options
   await start(page, home);
   const notice = page.locator('#notice');
   // Une page qui casse ne finira pas sa partie : ce qu'elle montrait dit déjà où.
-  await Promise.race([notice.waitFor({ timeout: 240_000 }), broken]);
+  await Promise.race([notice.waitFor({ timeout: 480_000 }), broken]);
 
   const { moves, workers, last } = await page.evaluate(() => {
     const { watch } = window as unknown as Watched;

@@ -1,7 +1,7 @@
 # 3D-chess
 
-Une page web où deux personnages stylisés, assis à une table, joueront une partie
-d'échecs en 3D. Pour l'instant, les pièces se déplacent seules : la page rejoue une partie célèbre, ou
+Une page web où deux personnages stylisés, assis à une table, jouent une partie d'échecs en 3D, en déplaçant
+les pièces à la main. Elle rejoue une partie célèbre, ou
 n'importe quel PGN collé ou ouvert, et « En direct » fait jouer le moteur ShallowRed contre lui-même,
 à la cadence choisie, une pendule sur la table. La caméra se
 tourne au doigt ou à la souris ; vue, lumières et geste se règlent dans la page. Leurs
@@ -30,6 +30,9 @@ y joue une partie entière par chaque voie, en comparant à chaque coup la scèn
 Pour voir un changement sans ouvrir de navigateur, `npm run look:sheet` enregistre les images d'un demi-coup côte à
 côte, et `npm run look:page` la page entière au format d'un téléphone et d'un ordinateur, avec un Chrome déjà
 installé. Leurs options sont dans `.claude/skills/regarder-le-rendu/SKILL.md`.
+
+Le corps des joueurs vient d'un modèle de Quaternius, dans le domaine public : `ASSETS.md` dit d'où il vient et comment
+le refaire. S'il ne se charge pas, les pièces se déplacent seules.
 
 Licence : [AGPL-3.0-or-later](LICENSE). Celles du code embarqué dans la page sont publiées
 avec elle, dans `licences.txt`, et celles du moteur dans `engine/licences.txt`.

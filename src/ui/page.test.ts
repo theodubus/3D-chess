@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
 import { Chess, type Piece, SQUARES, type Square } from 'chess.js';
-import { type Camera, DirectionalLight, type Object3D } from 'three';
+import { type Camera, DirectionalLight, type Object3D, Vector3 } from 'three';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import html from '../../index.html?raw';
+import { loadPlayerModel } from '../../test/player-model';
 import type { ClockBudget } from '../../vendor/shallowred/src/GameClock';
 import type { Player, StartPlayer } from '../engine/player';
 import { positionOf } from '../game/position';
@@ -87,14 +88,18 @@ function tune(name: string, value: number) {
   field.dispatchEvent(new Event('input'));
 }
 
-/** Recharge la page, avec ces réglages, et ce qui y trouve un moteur. */
-function open(settings: Settings = SETTINGS, findPlayer?: () => Promise<StartPlayer | undefined>) {
+/** Recharge la page, avec ces réglages, et ce qui y trouve un moteur et le modèle des joueurs. */
+function open(
+  settings: Settings = SETTINGS,
+  findPlayer?: () => Promise<StartPlayer | undefined>,
+  findModel?: () => Promise<Object3D | undefined>,
+) {
   document.documentElement.innerHTML = html.replace(/<script[^]*<\/script>|<link[^>]*>/g, '');
   const view = elementOf('#view', HTMLCanvasElement);
   vi.spyOn(view, 'clientWidth', 'get').mockReturnValue(640);
   vi.spyOn(view, 'clientHeight', 'get').mockReturnValue(360);
   renderer = fakeRenderer();
-  startPage(renderer, specialMoves, settings, findPlayer);
+  startPage(renderer, specialMoves, settings, findPlayer, findModel);
 }
 
 /** Laisse la page dessiner jusqu'à ce que rien ne bouge ; rend le temps passé, en secondes. */
@@ -509,6 +514,9 @@ describe('les réglages', () => {
 
   it('sont ceux du fichier de configuration quand la page n’en reçoit pas d’autres', () => {
     document.documentElement.innerHTML = html.replace(/<script[^]*<\/script>|<link[^>]*>/g, '');
+    const view = elementOf('#view', HTMLCanvasElement);
+    vi.spyOn(view, 'clientWidth', 'get').mockReturnValue(640);
+    vi.spyOn(view, 'clientHeight', 'get').mockReturnValue(360);
     startPage(renderer, specialMoves);
     resized();
 
@@ -550,6 +558,86 @@ class FakePlayer implements Player {
     });
   }
 }
+
+describe('les joueurs', () => {
+  const pass = (seconds: number) => vi.advanceTimersByTimeAsync(seconds * 1000);
+  const scene = () => renderer.render.mock.lastCall?.[0];
+  const headOf = (seat: string) =>
+    scene()?.getObjectByName(seat)?.getObjectByName('DEF-head')?.getWorldPosition(new Vector3()) ?? new Vector3(NaN);
+  /** Où est la main droite de ce joueur, dans la dernière image. */
+  const handOf = (seat: string) =>
+    scene()?.getObjectByName(seat)?.getObjectByName('DEF-handR')?.getWorldPosition(new Vector3()) ?? new Vector3(NaN);
+  const sitDown = async (findPlayer?: () => Promise<StartPlayer | undefined>) => {
+    const model = await loadPlayerModel();
+    open(SETTINGS, findPlayer, () => Promise.resolve(model));
+    await pass(0.1);
+  };
+
+  it('ne sont pas là tant que leur modèle manque, et la page ne dessine rien d’inutile', async () => {
+    open(SETTINGS, undefined, () => Promise.resolve(undefined));
+    await pass(1);
+    expect(renderer.render).not.toHaveBeenCalled();
+    click('#next');
+    settle();
+    expect(scene()?.getObjectByName('players')).toBeUndefined();
+    expect(seen()).toEqual(expected(1));
+  });
+
+  it('s’assoient dès qu’il arrive, et respirent, partie arrêtée comprise', async () => {
+    await sitDown();
+    expect(scene()?.getObjectByName('players')?.children).toHaveLength(2);
+    const [before, images] = [headOf('white-seat'), renderer.render.mock.calls.length];
+    await pass(1.5);
+
+    expect(headOf('white-seat').y).toBeGreaterThan(before.y + 0.002);
+    // Trente images par seconde : ils ne font que respirer.
+    expect((renderer.render.mock.calls.length - images) / 1.5).toBeCloseTo(30, -1);
+    expect(playLabel()).toBe('Lecture');
+
+    // Une main qui bouge en veut autant que le navigateur en donne, son retour compris.
+    click('#next');
+    renderer.render.mockClear();
+    await pass(1.5);
+    expect(renderer.render.mock.calls.length).toBeGreaterThan(85);
+  });
+
+  it('jouent la partie à la main, à la vitesse choisie, et la page suit chess.js', async () => {
+    await sitDown();
+    const rest = handOf('white-seat');
+    click('#next');
+    await pass(0.8);
+    const reaching = handOf('white-seat').distanceTo(rest);
+    await pass(3);
+
+    expect(reaching).toBeGreaterThan(0.15);
+    expect(seen()).toEqual(expected(1));
+    expect(handOf('white-seat').distanceTo(rest)).toBeLessThan(0.01);
+
+    const speed = elementOf('#speed', HTMLSelectElement);
+    speed.value = '4';
+    speed.dispatchEvent(new Event('change'));
+    click('#next');
+    await pass(1);
+    // Quatre fois plus vite, le coup est joué et la main est déjà rentrée.
+    expect(seen()).toEqual(expected(2));
+    expect(handOf('black-seat').distanceTo(new Vector3(-rest.x, rest.y, -rest.z))).toBeLessThan(0.02);
+  });
+
+  it('jouent aussi la partie en direct', async () => {
+    const player = new FakePlayer(['e2e4']);
+    await sitDown(() => Promise.resolve(() => Promise.resolve(player)));
+    click('#live-open');
+    click('#live-start');
+    await pass(0);
+    // Le premier coup part à l'image d'après : la main est encore presque au repos.
+    const rest = handOf('white-seat');
+    await pass(1.1);
+
+    expect(handOf('white-seat').distanceTo(rest)).toBeGreaterThan(0.08);
+    await pass(2);
+    expect(seen()).toEqual(positionOf(new Chess('rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1')));
+  });
+});
 
 describe('la partie en direct', () => {
   const FOOLS_MATE = ['f2f3', 'e7e5', 'g2g4', 'd8h4'];
