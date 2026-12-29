@@ -2,12 +2,55 @@
 <html lang="fr">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>3D-chess</title>
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
     <canvas id="view"></canvas>
+
+    <section id="pgn-panel" aria-label="Choisir une partie" hidden>
+      <label for="pgn-text">Collez une partie en PGN</label>
+      <textarea id="pgn-text" rows="5" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="1. e4 e5 2. Nf3 …"></textarea>
+      <p id="pgn-error" role="alert" hidden></p>
+      <div class="row">
+        <button id="pgn-read" type="button">Jouer cette partie</button>
+        <label class="button">
+          Ouvrir un fichier
+          <input id="pgn-file" type="file" />
+        </label>
+        <button id="pgn-close" type="button">Fermer</button>
+      </div>
+    </section>
+
+    <footer>
+      <p id="notice" role="status" hidden>Ce PGN contient plusieurs parties : voici la première.</p>
+      <output id="status"></output>
+      <div class="row">
+        <button id="start" type="button" aria-label="Revenir au début">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h3v14H5zM20 5v14L9 12z" /></svg>
+        </button>
+        <button id="previous" type="button" aria-label="Coup précédent">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path class="line" d="M15 5l-7 7 7 7" /></svg>
+        </button>
+        <button id="play" type="button" aria-label="Lecture">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path class="when-paused" d="M7 4l13 8-13 8z" />
+            <path class="when-playing" d="M6 5h4v14H6zM14 5h4v14h-4z" />
+          </svg>
+        </button>
+        <button id="next" type="button" aria-label="Coup suivant">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path class="line" d="M9 5l7 7-7 7" /></svg>
+        </button>
+        <select id="speed" aria-label="Vitesse">
+          <option value="0.5">0,5 ×</option>
+          <option value="1" selected>1 ×</option>
+          <option value="2">2 ×</option>
+          <option value="4">4 ×</option>
+        </select>
+        <button id="pgn-open" type="button" aria-expanded="false" aria-controls="pgn-panel">Autre partie</button>
+      </div>
+    </footer>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

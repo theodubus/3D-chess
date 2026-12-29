@@ -152,13 +152,20 @@ spec_paths = ["memory/decisions/**"]
 # un plafond non nul écrit sans sa raison de mesure assouplit le cliquet.
 # "src/lib.rs" = { max = 0 }
 "src/game/gestures.ts" = { max = 0 }
-"src/game/pgn.ts" = { max = 2, reason = "mesuré le 2026-12-29 : 2 survivants équivalents, le repli d'une ligne d'erreur qui existe toujours" }
+"src/game/pgn-text.ts" = { max = 0 }
+"src/game/pgn.ts" = { max = 1, reason = "mesuré le 2026-12-29 : 1 survivant équivalent, le repli d'une ligne d'erreur qui existe toujours" }
+"src/game/playback.ts" = { max = 0 }
 "src/game/position.ts" = { max = 0 }
-"src/main.ts" = { max = 10, reason = "mesuré le 2026-12-29 : 10 survivants, le branchement au navigateur, que seule une capture exerce" }
+"src/game/steps.ts" = { max = 0 }
+"src/main.ts" = { max = 5, reason = "mesuré le 2026-12-29 : 5 survivants, le branchement au navigateur, que seule une capture exerce" }
 "src/scene/board.ts" = { max = 2, reason = "mesuré le 2026-12-29 : 2 survivants, la couleur du cadre et des cases claires, jugées à l'œil" }
 "src/scene/camera.ts" = { max = 0 }
+"src/scene/carry.ts" = { max = 0 }
 "src/scene/piece-shapes.ts" = { max = 141, reason = "mesuré le 2026-12-29 : 141 survivants, les courbes et proportions des pièces, jugées à l'œil" }
-"src/scene/pieces.ts" = { max = 1, reason = "mesuré le 2026-12-29 : 1 survivant, la couleur des blancs, jugée à l'œil" }
+"src/scene/pieces.ts" = { max = 1, reason = "mesuré le 2026-12-29 : 1 survivant équivalent, une égalité entre deux longueurs que rien n'atteint" }
 "src/scene/scene.ts" = { max = 2, reason = "mesuré le 2026-12-29 : 2 survivants, la couleur du sol et la finesse des ombres, jugées à l'œil" }
 "src/scene/table.ts" = { max = 1, reason = "mesuré le 2026-12-29 : 1 survivant, la couleur du bois, jugée à l'œil" }
 "src/scene/view.ts" = { max = 0 }
+"src/ui/element.ts" = { max = 0 }
+"src/ui/page.ts" = { max = 0 }
+"src/ui/pgn-panel.ts" = { max = 2, reason = "mesuré le 2026-12-29 : 2 survivants, un champ de fichier sans liste, que seul le type prévoit, et une erreur inattendue laissée à la console" }

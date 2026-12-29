@@ -1,0 +1,288 @@
+// @vitest-environment happy-dom
+import { Chess, type Piece, SQUARES, type Square } from 'chess.js';
+import type { Camera, Object3D } from 'three';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import html from '../../index.html?raw';
+import { positionOf } from '../game/position';
+import specialMoves from '../game/special-moves.pgn?raw';
+import { squareCenter } from '../scene/board';
+import { PieceMesh } from '../scene/pieces';
+import { elementOf } from './element';
+import { startPage } from './page';
+
+const button = (selector: string) => elementOf(selector, HTMLButtonElement);
+const click = (selector: string) => {
+  button(selector).click();
+};
+const status = () => elementOf('#status', HTMLOutputElement).textContent;
+const playLabel = () => button('#play').getAttribute('aria-label');
+const panel = () => elementOf('#pgn-panel', HTMLElement);
+
+let resized: () => void;
+let observed: Element | undefined;
+
+/** Un rendu qui ne dessine rien, et garde ce qu'on lui donne à dessiner. */
+function fakeRenderer() {
+  return {
+    setPixelRatio: vi.fn(),
+    setSize: vi.fn(),
+    render: vi.fn<(scene: Object3D, camera: Camera) => void>(),
+  };
+}
+let renderer: ReturnType<typeof fakeRenderer>;
+
+/** Les pièces de la dernière image dessinée, relues case par case. */
+function seen(): Map<Square, Piece> {
+  const [scene] = renderer.render.mock.lastCall ?? [];
+  const position = new Map<Square, Piece>();
+  for (const mesh of scene?.getObjectByName('pieces')?.children ?? []) {
+    const square = SQUARES.find((name) => squareCenter(name).equals(mesh.position));
+    if (!square || !(mesh instanceof PieceMesh)) throw new Error('pièce hors de toute case');
+    position.set(square, mesh.piece);
+  }
+  return position;
+}
+
+/** La position de chess.js après ce nombre de demi-coups de cette partie. */
+function expected(plies: number, pgn = specialMoves) {
+  const game = new Chess();
+  game.loadPgn(pgn);
+  const chess = new Chess();
+  for (const san of game.history().slice(0, plies)) chess.move(san);
+  return positionOf(chess);
+}
+
+/** Laisse la page dessiner jusqu'à ce que rien ne bouge ; rend le temps passé, en secondes. */
+function settle(): number {
+  const start = performance.now();
+  vi.runAllTimers();
+  return (performance.now() - start) / 1000;
+}
+
+function paste(pgn: string) {
+  if (panel().hidden) click('#pgn-open');
+  elementOf('#pgn-text', HTMLTextAreaElement).value = pgn;
+  click('#pgn-read');
+}
+
+async function openFile(file: File) {
+  const input = elementOf('#pgn-file', HTMLInputElement);
+  const files = vi.spyOn(input, 'files', 'get').mockReturnValue([file] as unknown as FileList);
+  input.dispatchEvent(new Event('change'));
+  files.mockRestore();
+  await vi.waitFor(() => {
+    if (!panel().hidden) throw new Error('fichier pas encore lu');
+  });
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({
+    toFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'performance', 'setTimeout'],
+    // Une partie dure moins de 4 000 images : au-delà, la page dessine sans fin.
+    loopLimit: 20_000,
+  });
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(callback: () => void) {
+        resized = callback;
+      }
+      observe(element: Element) {
+        observed = element;
+      }
+    },
+  );
+  document.documentElement.innerHTML = html.replace(/<script[^]*<\/script>|<link[^>]*>/g, '');
+  renderer = fakeRenderer();
+  startPage(renderer, specialMoves);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe('les commandes de lecture', () => {
+  it('montrent d’abord la position de départ, sans rien dessiner d’inutile', () => {
+    settle();
+
+    expect(renderer.render).not.toHaveBeenCalled();
+    expect(status()).toBe('Position de départ');
+    expect(playLabel()).toBe('Lecture');
+    expect(button('#start').disabled).toBe(true);
+    expect(button('#previous').disabled).toBe(true);
+    expect(button('#next').disabled).toBe(false);
+  });
+
+  it('jouent la partie jusqu’au bout, à la position de chess.js', () => {
+    click('#play');
+    expect(playLabel()).toBe('Pause');
+    const seconds = settle();
+
+    expect(seen()).toEqual(expected(20));
+    expect(status()).toBe('10… Qxg2#');
+    expect(playLabel()).toBe('Lecture');
+    expect(button('#start').disabled).toBe(false);
+    expect(button('#previous').disabled).toBe(false);
+    expect(button('#next').disabled).toBe(true);
+    expect(seconds).toBeGreaterThan(15);
+    expect(seconds).toBeLessThan(60);
+  });
+
+  it('suspendent la partie, puis la reprennent', () => {
+    click('#play');
+    vi.advanceTimersByTime(300);
+    click('#play');
+    vi.advanceTimersByTime(100);
+    const drawn = renderer.render.mock.calls.length;
+    vi.advanceTimersByTime(5000);
+
+    expect(playLabel()).toBe('Lecture');
+    expect(status()).toBe('1. e4');
+    expect(renderer.render).toHaveBeenCalledTimes(drawn);
+    expect(seen).toThrow('pièce hors de toute case');
+
+    click('#play');
+    settle();
+    expect(seen()).toEqual(expected(20));
+  });
+
+  it('avancent et reculent d’un demi-coup, jusqu’à la position de chess.js', () => {
+    for (let plies = 1; plies <= 20; plies += 1) {
+      click('#next');
+      settle();
+      expect(seen()).toEqual(expected(plies));
+    }
+    for (let plies = 19; plies >= 0; plies -= 1) {
+      click('#previous');
+      settle();
+      expect(seen()).toEqual(expected(plies));
+    }
+    expect(status()).toBe('Position de départ');
+  });
+
+  it('écrivent le coup joué, avec son numéro et son camp', () => {
+    click('#next');
+    settle();
+    expect(status()).toBe('1. e4');
+    click('#next');
+    settle();
+    expect(status()).toBe('1… d5');
+  });
+
+  it('dessinent une fois par image, même touchées en pleine lecture, et n’écrivent que ce qui change', () => {
+    click('#next');
+    click('#next');
+    vi.advanceTimersToNextFrame();
+    vi.advanceTimersToNextFrame();
+    expect(renderer.render).toHaveBeenCalledTimes(2);
+    expect(status()).toBe('1. e4');
+    const text = elementOf('#status', HTMLOutputElement).firstChild;
+    click('#play');
+    vi.advanceTimersToNextFrame();
+    vi.advanceTimersToNextFrame();
+
+    expect(renderer.render).toHaveBeenCalledTimes(4);
+    expect(elementOf('#status', HTMLOutputElement).firstChild).toBe(text);
+  });
+
+  it('reviennent au début', () => {
+    click('#play');
+    vi.advanceTimersByTime(5000);
+    click('#start');
+    settle();
+
+    expect(seen()).toEqual(expected(0));
+    expect(button('#start').disabled).toBe(true);
+  });
+
+  it('changent la vitesse, même en cours de partie, sans changer la partie', () => {
+    const speed = elementOf('#speed', HTMLSelectElement);
+    const playAt = (value: string) => {
+      speed.value = value;
+      speed.dispatchEvent(new Event('change'));
+      click('#play');
+      return settle();
+    };
+    const normal = playAt('1');
+    const fast = playAt('4');
+
+    expect(seen()).toEqual(expected(20));
+    expect(normal / fast).toBeCloseTo(4, 0);
+    expect([...speed.options].map(({ value }) => Number(value))).toEqual([0.5, 1, 2, 4]);
+    expect(speed.selectedIndex).toBe(3);
+  });
+
+  it('reprennent où elles étaient au retour d’une page cachée', () => {
+    let draw: FrameRequestCallback = () => undefined;
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+      draw = callback;
+    });
+    click('#play');
+    draw(1000);
+    draw(1016);
+    draw(3_600_000);
+
+    expect(status()).toBe('1. e4');
+    expect(playLabel()).toBe('Pause');
+  });
+});
+
+describe('le choix d’une partie', () => {
+  const pgn = '1. d4 d5 2. c4 dxc4 *';
+
+  it('joue le PGN collé, et ferme le volet', () => {
+    paste(pgn);
+    expect(panel().hidden).toBe(true);
+    expect(playLabel()).toBe('Pause');
+    settle();
+
+    expect(seen()).toEqual(expected(4, pgn));
+    expect(elementOf('#notice', HTMLElement).hidden).toBe(true);
+  });
+
+  it('joue le PGN d’un fichier', async () => {
+    click('#pgn-open');
+    await openFile(new File([pgn], 'partie.pgn'));
+    settle();
+
+    expect(seen()).toEqual(expected(4, pgn));
+    expect(elementOf('#pgn-file', HTMLInputElement).value).toBe('');
+  });
+
+  it('joue la première de plusieurs parties, et le dit', () => {
+    paste(`${pgn}\n\n${specialMoves}`);
+    settle();
+    expect(seen()).toEqual(expected(4, pgn));
+    expect(elementOf('#notice', HTMLElement).hidden).toBe(false);
+
+    paste(pgn);
+    expect(elementOf('#notice', HTMLElement).hidden).toBe(true);
+  });
+
+  it('laisse la partie en cours quand il refuse un PGN, et dit pourquoi', () => {
+    click('#play');
+    vi.advanceTimersByTime(3000);
+    const before = status();
+    paste('1. e4 e5 2. Ke3 *');
+
+    expect(panel().hidden).toBe(false);
+    expect(elementOf('#pgn-error', HTMLElement).textContent).toBe('Coup 2 des blancs illégal : « Ke3 ».');
+    expect(status()).toBe(before);
+    expect(playLabel()).toBe('Pause');
+    settle();
+    expect(seen()).toEqual(expected(20));
+  });
+});
+
+it('dessine la scène à la taille du canvas, et la redessine quand il change', () => {
+  const view = elementOf('#view', HTMLCanvasElement);
+  vi.spyOn(view, 'clientWidth', 'get').mockReturnValue(640);
+  vi.spyOn(view, 'clientHeight', 'get').mockReturnValue(360);
+  resized();
+
+  expect(observed).toBe(view);
+  expect(renderer.setSize).toHaveBeenCalledExactlyOnceWith(640, 360, false);
+  expect(renderer.setPixelRatio).toHaveBeenCalledExactlyOnceWith(window.devicePixelRatio);
+  expect(seen()).toEqual(expected(0));
+});

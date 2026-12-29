@@ -1,0 +1,266 @@
+import { Chess } from 'chess.js';
+import { describe, expect, it } from 'vitest';
+import type { Gesture } from './gestures';
+import { type Game, positionAfter, readPgn } from './pgn';
+import { Playback, type Stage } from './playback';
+import type { Position } from './position';
+import specialMoves from './special-moves.pgn?raw';
+import { STEP_SECONDS } from './steps';
+
+const STEPS_PER_GESTURE = 10;
+
+/** Une scène qui note ce qu'on lui demande, chaque geste durant dix pas. */
+class FakeStage implements Stage {
+  shown: Position[] = [];
+  played: Gesture[] = [];
+  steps = 0;
+  private left = 0;
+
+  show(position: Position): void {
+    this.shown.push(position);
+    this.left = 0;
+  }
+
+  begin(gesture: Gesture): void {
+    if (this.left > 0) throw new Error('un geste est déjà en cours');
+    this.played.push(gesture);
+    this.left = STEPS_PER_GESTURE;
+  }
+
+  step(): boolean {
+    if (this.left === 0) throw new Error('aucun geste en cours');
+    this.steps += 1;
+    this.left -= 1;
+    return this.left === 0;
+  }
+}
+
+const game = readPgn(specialMoves);
+const opening = readPgn('1. e4 d5 2. exd5 *');
+
+function setup(played: Game = game) {
+  const stage = new FakeStage();
+  const playback = new Playback(stage, played);
+  /** Fait passer ce nombre de pas, un à un ; le demi-pas tient les arrondis à l'écart. */
+  const pass = (steps: number) => {
+    playback.advance((0.5 * STEP_SECONDS) / playback.speed);
+    for (let step = 0; step < steps; step += 1) playback.advance(STEP_SECONDS / playback.speed);
+    playback.advance((-0.5 * STEP_SECONDS) / playback.speed);
+  };
+  const finish = () => {
+    for (let step = 0; step < 100_000 && playback.moving; step += 1) pass(1);
+    if (playback.moving) throw new Error('la lecture ne finit pas');
+  };
+  return { stage, playback, pass, finish };
+}
+
+describe('Playback', () => {
+  it('montre le départ, et n’en bouge pas sans qu’on le demande', () => {
+    const { stage, playback, pass } = setup();
+    pass(1000);
+
+    expect(stage.shown).toEqual([game.start]);
+    expect(stage.played).toEqual([]);
+    expect(playback.moving).toBe(false);
+    expect(playback.ply).toBeUndefined();
+    expect([playback.atStart, playback.atEnd]).toEqual([true, false]);
+  });
+
+  it('joue tous les gestes de la partie, dans l’ordre, puis s’arrête', () => {
+    const { stage, playback, finish } = setup();
+    playback.play();
+    expect([playback.playing, playback.moving]).toEqual([true, true]);
+    finish();
+
+    expect(stage.played).toEqual(game.plies.flatMap(({ gestures }) => gestures));
+    expect(playback.playing).toBe(false);
+    expect([playback.atStart, playback.atEnd]).toEqual([false, true]);
+    expect(playback.ply?.san).toBe('Qxg2#');
+  });
+
+  it('laisse voir chaque coup 0,4 seconde, mais enchaîne les gestes d’une prise', () => {
+    const { stage, playback, pass } = setup(opening);
+    playback.play();
+    pass(1 + STEPS_PER_GESTURE);
+    expect(stage.played).toHaveLength(1);
+    pass(96);
+    expect(stage.played).toHaveLength(1);
+    pass(1);
+    expect(stage.played).toHaveLength(2);
+    expect(playback.ply?.san).toBe('d5');
+
+    pass(STEPS_PER_GESTURE + 97);
+    expect(stage.played.at(-1)).toEqual({ kind: 'remove', square: 'd5' });
+    pass(STEPS_PER_GESTURE);
+    expect(stage.played.at(-1)).toEqual({ kind: 'move', from: 'e4', to: 'd5' });
+  });
+
+  it('s’arrête au milieu d’un geste, et reprend où il en était', () => {
+    const { stage, playback, pass, finish } = setup();
+    playback.play();
+    pass(5);
+    playback.pause();
+    pass(50);
+    expect(stage.steps).toBe(4);
+    expect(playback.moving).toBe(false);
+
+    playback.play();
+    pass(3);
+    expect(stage.steps).toBe(7);
+    expect(stage.shown).toHaveLength(1);
+    finish();
+    expect(stage.played).toEqual(game.plies.flatMap(({ gestures }) => gestures));
+  });
+
+  it('avance d’un demi-coup et s’arrête', () => {
+    const { stage, playback, finish } = setup(opening);
+    for (const [index, { san }] of opening.plies.entries()) {
+      playback.next();
+      expect([playback.playing, playback.moving]).toEqual([false, true]);
+      finish();
+      expect(playback.ply?.san).toBe(san);
+      expect(playback.atEnd).toBe(index === 2);
+    }
+    playback.next();
+
+    expect(playback.moving).toBe(false);
+    expect(stage.played).toEqual(opening.plies.flatMap(({ gestures }) => gestures));
+    expect(stage.shown.at(-1)).toEqual(positionAfter(opening, 3));
+  });
+
+  it('commence aussitôt le coup demandé, même pendant le temps de repos', () => {
+    const { stage, playback, pass } = setup(opening);
+    playback.play();
+    pass(1 + STEPS_PER_GESTURE);
+    playback.next();
+    pass(1);
+
+    expect(stage.played).toHaveLength(2);
+  });
+
+  it('finit d’un coup le demi-coup en cours quand on demande le suivant', () => {
+    const { stage, playback, pass, finish } = setup(opening);
+    playback.next();
+    pass(5);
+    playback.next();
+    expect(stage.shown.at(-1)).toEqual(positionAfter(opening, 1));
+    finish();
+
+    expect(playback.ply?.san).toBe('d5');
+    expect(stage.played).toHaveLength(2);
+  });
+
+  it('finit d’un coup le dernier demi-coup, sans rien jouer après', () => {
+    const { stage, playback, pass } = setup(opening);
+    playback.goTo(2);
+    playback.next();
+    pass(5);
+    playback.next();
+
+    expect(playback.moving).toBe(false);
+    expect(stage.shown.at(-1)).toEqual(positionAfter(opening, 3));
+  });
+
+  it('finit un geste arrêté en l’air avant tout autre', () => {
+    const { stage, playback, pass, finish } = setup(opening);
+    playback.goTo(2);
+    playback.play();
+    pass(5);
+    playback.pause();
+    playback.next();
+    expect(stage.shown.at(-1)).toEqual(positionAfter(opening, 2));
+    finish();
+
+    expect(playback.ply?.san).toBe('exd5');
+    expect(stage.played).toEqual(opening.plies[2]?.gestures);
+  });
+
+  it('revient d’un demi-coup, celui en cours compris, sans passer le départ', () => {
+    const { stage, playback, pass } = setup();
+    playback.goTo(10);
+    playback.previous();
+    expect(playback.ply).toBe(game.plies[8]);
+    expect(stage.shown.at(-1)).toEqual(positionAfter(game, 9));
+
+    playback.play();
+    pass(5);
+    playback.previous();
+    expect(playback.moving).toBe(false);
+    expect(stage.shown.at(-1)).toEqual(positionAfter(game, 9));
+
+    playback.goTo(0);
+    playback.previous();
+    expect(playback.atStart).toBe(true);
+    expect(stage.shown.at(-1)).toEqual(game.start);
+  });
+
+  it('joue le coup suivant sans attendre après un retour en arrière', () => {
+    const { stage, playback, pass } = setup(opening);
+    playback.play();
+    pass(1 + STEPS_PER_GESTURE);
+    playback.previous();
+    playback.play();
+    pass(1);
+
+    expect(stage.played).toEqual([
+      { kind: 'move', from: 'e2', to: 'e4' },
+      { kind: 'move', from: 'e2', to: 'e4' },
+    ]);
+  });
+
+  it('reprend au début quand on relance une partie finie', () => {
+    const { stage, playback, pass, finish } = setup(opening);
+    playback.goTo(3);
+    playback.play();
+    pass(1);
+    expect(playback.ply?.san).toBe('e4');
+    finish();
+    expect(stage.played).toHaveLength(4);
+  });
+
+  it('finit le dernier demi-coup, arrêté en l’air, au lieu de recommencer', () => {
+    const { playback, pass, finish } = setup(opening);
+    playback.goTo(2);
+    playback.next();
+    pass(5);
+    playback.pause();
+    playback.play();
+    expect(playback.playing).toBe(true);
+    expect(playback.ply?.san).toBe('exd5');
+    finish();
+
+    expect(playback.ply?.san).toBe('exd5');
+  });
+
+  it('va plus vite sans rien jouer d’autre', () => {
+    const { stage, playback } = setup();
+    playback.speed = 4;
+    playback.play();
+    playback.advance(2.5 * STEP_SECONDS);
+
+    // Dix pas : le premier commence le geste.
+    expect(stage.steps).toBe(9);
+  });
+
+  it('oublie la partie d’avant quand on en charge une autre', () => {
+    const { stage, playback, pass, finish } = setup();
+    playback.play();
+    pass(300);
+    playback.load(opening);
+    expect(stage.shown.at(-1)).toEqual(opening.start);
+    expect([playback.atStart, playback.moving]).toEqual([true, false]);
+
+    stage.played = [];
+    playback.play();
+    finish();
+    expect(stage.played).toEqual(opening.plies.flatMap(({ gestures }) => gestures));
+  });
+
+  it('n’a rien à jouer dans une partie sans coup', () => {
+    const { playback } = setup(readPgn(`[FEN "${new Chess().fen()}"]\n\n*`));
+    playback.play();
+    expect(playback.moving).toBe(false);
+    playback.next();
+    expect(playback.moving).toBe(false);
+  });
+});

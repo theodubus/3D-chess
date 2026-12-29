@@ -1,7 +1,7 @@
 import { Chess } from 'chess.js';
 import { describe, expect, it } from 'vitest';
 import { applyGesture } from './gestures';
-import { PgnError, readPgn } from './pgn';
+import { PgnError, positionAfter, readPgn } from './pgn';
 import { positionOf } from './position';
 import specialMoves from './special-moves.pgn?raw';
 
@@ -61,6 +61,39 @@ describe('readPgn', () => {
     expect(readPgn(pgn).plies.map(({ san }) => san)).toEqual(['e4', 'e5', 'Nf3', 'Nc6']);
   });
 
+  it('lit une partie analysée, avec ses commentaires de suite et ses variantes commentées', () => {
+    const pgn =
+      '1. d4 { [%clk 0:01:00] } 1... d5?! { Inexact. } { [%clk 0:01:00] } (1... Nf6 { mieux } { oui }) 2. c4 ; fin\n; de ligne\n*';
+
+    expect(readPgn(pgn).plies.map(({ san }) => san)).toEqual(['d4', 'd5', 'c4']);
+  });
+
+  it('numérote les demi-coups comme chess.js, et dit qui les joue', () => {
+    const numbers = (pgn: string) => readPgn(pgn).plies.map(({ number, color }) => [number, color]);
+
+    expect(numbers('1. e4 e5 2. Nf3 *')).toEqual([[1, 'w'], [1, 'b'], [2, 'w']]);
+    expect(numbers('[FEN "4k3/8/8/8/8/8/4P3/4K3 b - - 0 7"]\n\n7... Kd7 8. e4 *')).toEqual([
+      [7, 'b'],
+      [8, 'w'],
+    ]);
+  });
+
+  it('ne cite d’une longue ligne que les abords de l’erreur', () => {
+    const moves = '1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6 ';
+    const message = (pgn: string) => {
+      try {
+        readPgn(pgn);
+      } catch (error) {
+        return error instanceof PgnError ? error.message : undefined;
+      }
+      return undefined;
+    };
+
+    expect(message(`${moves}<< 5. O-O Be7 6. Re1 b5 7. Bb3 d6 *`)).toBe(
+      'PGN illisible à la ligne 1, colonne 42 : « …Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6 << 5. O-O Be7 6. Re1 b5 7. Bb3… ».',
+    );
+  });
+
   it.each([
     ['un texte vide', ' \n', 'Le PGN est vide.'],
     ['un coup illégal des blancs', '1. e4 e5 2. Nf6 *', 'Coup 2 des blancs illégal : « Nf6 ».'],
@@ -85,13 +118,51 @@ describe('readPgn', () => {
       '[FEN "4k3/8/8/8 w - - 0 1"]\n\n1. e4 *',
       'La position de départ, dans la balise FEN, est refusée.',
     ],
+    [
+      'un roque que la balise FEN permet sans tour',
+      '[FEN "4k3/8/8/8/8/8/8/4K3 w K - 0 1"]\n\n1. O-O *',
+      'La position de départ, dans la balise FEN, est refusée.',
+    ],
   ])('refuse %s, et dit où', (_, pgn, message) => {
     expect(() => readPgn(pgn)).toThrow(new PgnError(message));
+  });
+
+  it('ne coupe pas une ligne qui finit juste après les abords de l’erreur', () => {
+    const line = `1. e4 << ${'x'.repeat(28)}`;
+
+    expect(() => readPgn(line)).toThrow(new PgnError(`PGN illisible à la ligne 1, colonne 7 : « ${line} ».`));
+    expect(() => readPgn(`${line}x`)).toThrow(`« ${line}… »`);
+  });
+
+  it('accuse la parenthèse jamais fermée, pas les commentaires d’avant', () => {
+    expect(() => readPgn('1. e4 { a } { b } e5\n2. Nf3 (2. d4 exd4')).toThrow(
+      new PgnError('PGN illisible à la ligne 2, colonne 8 : « 2. Nf3 (2. d4 exd4 ».'),
+    );
+  });
+
+  it('garde la cause d’un départ impossible', () => {
+    expect(() => readPgn('[FEN "4k3/8/8/8/8/8/8/4K3 w K - 0 1"]\n\n1. O-O *')).toThrow(
+      expect.objectContaining({ cause: new Error('geste impossible : aucune pièce en h1') }),
+    );
   });
 
   it('garde l’erreur de chess.js, qui en dit plus à qui débogue', () => {
     expect(() => readPgn('1. e5 *')).toThrow(
       expect.objectContaining({ cause: new Error('Invalid move in PGN: e5') }),
     );
+  });
+});
+
+describe('positionAfter', () => {
+  it('donne la position de chess.js après chaque nombre de demi-coups', () => {
+    const game = readPgn(specialMoves);
+    const chess = new Chess();
+
+    expect(positionAfter(game, 0)).toEqual(positionOf(chess));
+    for (const [index, { san }] of game.plies.entries()) {
+      chess.move(san, { strict: true });
+      expect(positionAfter(game, index + 1), san).toEqual(positionOf(chess));
+    }
+    expect(game.start).toEqual(positionOf(new Chess()));
   });
 });

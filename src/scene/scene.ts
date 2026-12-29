@@ -6,6 +6,7 @@ import {
   HemisphereLight,
   Mesh,
   MeshStandardMaterial,
+  type Object3D,
   Scene,
 } from 'three';
 import { positionOf } from '../game/position';
@@ -17,8 +18,11 @@ const FLOOR_RADIUS = 4;
 // Demi-côté de la zone où la lumière calcule des ombres : la table et ses abords.
 const SHADOW_HALF_SIZE = 1.1;
 
-/** La scène complète, sans caméra ni rendu : elle se construit sans navigateur. */
-export function createScene(): Scene {
+/**
+ * La scène complète, sans caméra ni rendu : elle se construit sans navigateur.
+ * Qui anime les pièces donne les siennes ; sinon, elles sont à leur départ.
+ */
+export function createScene(pieces: Object3D = createPieces(positionOf(new Chess()))): Scene {
   const scene = new Scene();
   scene.background = new Color(0x1d1a17);
 
@@ -33,7 +37,7 @@ export function createScene(): Scene {
 
   const board = createBoard();
   board.position.y = TABLE.height;
-  board.add(createPieces(positionOf(new Chess())));
+  board.add(pieces);
   const table = createTable();
   table.add(board);
   scene.add(table);

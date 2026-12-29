@@ -1,0 +1,10 @@
+# Réponse humaine donnée dans la conversation, consignée par l'agent avec
+# le texte exact de l'humain (`citation`). Relue avec le diff.
+# Elle porte sur le texte exact de D-0005-cadrer-l-echiquier-au-depart-plutot-que-toute-la-t.md, dont l'empreinte suit.
+reponse = "valider"
+texte = ""
+par = "Théo"
+date = "2026-12-29"
+canal = "conversation"
+citation = "Ouvre de près, transmets-lui"
+empreinte = "sha256:66ea9d881fe03b012bfade47251f1e11fdf897395c998a27a1a4fdd7e6175c6d"
