@@ -25,10 +25,12 @@ const SHARES = [0.45, 0.3, 0.25] as const;
 const SHRUG = 0.4;
 // Ce dos-ci tourne plus que celui du mannequin : son épaule part de plus loin.
 const TWIST = 1.5;
+// Vers sa droite, il tourne à peine : l'épaule qui joue reculerait, et son coude avec elle.
+const BACKWARD = -0.05;
 // Un bras qui va chercher ne se tend pas tout à fait : passé cette part, le dos se penche.
 const COMFORT = 0.94;
-// Où se pose l'autre main, et le point qu'elle regarde.
-const OTHER_GRIP = new Vector3(-0.31, 0.757, 0.35);
+// Où se pose l'autre main : à gauche de l'échiquier, assez loin pour que le coude reste devant.
+const OTHER_GRIP = new Vector3(-0.35, 0.757, 0.14);
 
 // Le point que pincent les doigts, vu du poignet d'une main droite, la paume vers le bas et
 // les doigts vers les z négatifs.
@@ -261,16 +263,17 @@ export class RiggedPlayer extends Group implements Player {
     const turn = handTurn(grip, flat, 1);
     const pinch = this.right.close(flat, open, held).applyQuaternion(turn);
     const wrist = grip.clone().sub(pinch);
-    const yaw = TWIST * yawFor(wrist);
+    const yaw = TWIST * Math.max(yawFor(wrist), BACKWARD);
     const lean = this.leanFor(wrist, yaw);
     const chest = this.bendBack(lean, yaw);
 
-    // Le coude de la main qui joue pend, un peu écarté ; celui de l'autre part de côté.
-    const arm = this.right.reach(chest, shrugFor(lean), wrist, turn, new Vector3(0.75, -0.8, 0.25));
+    // Le coude de la main qui joue pend, un peu écarté. Celui de l'autre aussi, et s'écarte
+    // quand le dos se penche : l'épaule descend, et il passerait à travers la table.
+    const arm = this.right.reach(chest, shrugFor(lean), wrist, turn, new Vector3(0.5, -1, -0.1));
     const otherTurn = handTurn(OTHER_GRIP, 1, -1);
     const otherPinch = this.left.close(1, 0.3, 0.008).applyQuaternion(otherTurn);
     const otherWrist = OTHER_GRIP.clone().sub(otherPinch);
-    this.left.reach(chest, 0, otherWrist, otherTurn, new Vector3(-1, 0.1, 0.9));
+    this.left.reach(chest, 0, otherWrist, otherTurn, new Vector3(-0.8, MathUtils.lerp(-1, 0.4, lean / BACK.most), -0.1));
 
     this.turnHead(chest, gaze);
     return { arm, lean, grip: arm.end.clone().add(pinch) };

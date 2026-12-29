@@ -20,8 +20,11 @@ export const HOLDS: Record<PieceSymbol, { height: number; radius: number }> = {
   k: { height: 0.073, radius: 0.01 },
 };
 
-/** Où la main attend, posée sur la table, entre l'échiquier et le joueur. */
-export const REST = new Vector3(0.15, 0.757, 0.325);
+/**
+ * Où la main attend, posée sur la table, à droite des pièces prises. Plus près du joueur, le
+ * bras se plierait, et le coude partirait derrière le dos.
+ */
+export const REST = new Vector3(0.39, 0.757, 0.2);
 
 // Le temps d'aller chercher une pièce et de revenir : un départ, puis tant par mètre.
 const REACH = { least: 0.26, perMetre: 0.95 };

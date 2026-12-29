@@ -86,6 +86,41 @@ describe('RiggedPlayer', () => {
     expect(furthest).toBeLessThan(BACK.most);
   });
 
+  it('garde les coudes devant le dos, au repos comme pendant l’Opéra, et aucun ne saute', async () => {
+    const player = await loadRiggedPlayer();
+    const game = readPgn(opera);
+    const playback = new Playback(new SeatedPlay(createPieces(game.start), player), game);
+    const furthest = { shoulder: -Infinity, back: -Infinity };
+    let jump = 0;
+    let before: Vector3[] = [];
+    const look = () => {
+      player.updateMatrixWorld(true);
+      const back = placeOf(player, 'spine003');
+      const elbows = ['R', 'L'].map((side) => {
+        const elbow = placeOf(player, `forearm${side}`);
+        const shoulder = placeOf(player, `upper_arm${side}`);
+        furthest.shoulder = Math.max(furthest.shoulder, elbow.z - shoulder.z);
+        furthest.back = Math.max(furthest.back, elbow.z - back.z);
+        return elbow;
+      });
+      before.forEach((last, index) => {
+        jump = Math.max(jump, last.distanceTo(elbows[index] ?? last));
+      });
+      before = elbows;
+    };
+    look();
+    playback.play();
+    while (playback.moving) {
+      playback.advance(STEP_SECONDS);
+      look();
+    }
+
+    // Le joueur regarde vers les z négatifs : derrière lui, z grandit.
+    expect(furthest.shoulder).toBeLessThan(0.02);
+    expect(furthest.back).toBeLessThan(0);
+    expect(jump).toBeLessThan(0.0065);
+  });
+
   it('atteint toutes les cases avec toutes les pièces, et presque toutes leurs places sur la table', async () => {
     const player = await loadRiggedPlayer();
     const missed: string[] = [];
@@ -110,22 +145,27 @@ describe('RiggedPlayer', () => {
     const player = await loadRiggedPlayer();
     let feet = Infinity;
     let seat = Infinity;
+    const through = new Set<string>();
+    const cross = ({ x, y, z }: Vector3, name: string) => {
+      const inside = Math.abs(x) < TABLE.width / 2 && Math.abs(z) < TABLE.depth / 2;
+      const within = y < TABLE.height && y > TABLE.height - TABLE.topThickness;
+      if (inside && within) through.add(name);
+    };
     player.pose(RESTING);
-    skin(player, ({ y }, bone) => {
+    skin(player, (at, bone) => {
+      const { y } = at;
+      cross(at, `repos ${bone}`);
       feet = Math.min(feet, y);
       if (/hips|thigh/.test(bone)) seat = Math.min(seat, y);
     });
     expect(Math.abs(feet)).toBeLessThan(0.002);
     expect(Math.abs(seat - SEAT_TOP)).toBeLessThan(0.002);
 
-    const through = new Set<string>();
     for (const square of SQUARES) {
       const grip = squareCenter(square);
       player.pose(holding(grip.setY(grip.y + TABLE.height + HOLDS.p.height)));
-      skin(player, ({ x, y, z }, bone) => {
-        const inside = Math.abs(x) < TABLE.width / 2 && Math.abs(z) < TABLE.depth / 2;
-        const within = y < TABLE.height && y > TABLE.height - TABLE.topThickness;
-        if (inside && within) through.add(`${square} ${bone}`);
+      skin(player, (at, bone) => {
+        cross(at, `${square} ${bone}`);
       });
     }
     expect([...through]).toEqual([]);
