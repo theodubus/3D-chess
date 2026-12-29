@@ -12,4 +12,4 @@ lecture, pause, pas à pas et vitesse. Les pièces sont générées en code, le 
 - [x] un PGN de test, construit et vérifié par chess.js, se rejoue de bout en bout : les deux roques, une prise en passant, une promotion avec prise, un mat
 - [x] à chaque demi-coup, la scène a les pièces de chess.js, un test automatique le montre
 - [x] quelques parties en exemple se choisissent dans la page
-- [ ] Théo a validé le lien
+- [x] Théo a validé le lien
