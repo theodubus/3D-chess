@@ -1,8 +1,11 @@
 # 3D-chess
 
 Une page web où deux personnages stylisés, assis à une table, joueront une partie
-d'échecs en 3D. Pour l'instant, elle montre la table.
+d'échecs en 3D. Pour l'instant, elle montre la table :
+<https://theodubus.github.io/3D-chess/>.
 
-Avec Node 22.12 ou plus récent : `npm ci`, puis `npm run dev`.
+Avec Node 22.12 ou plus récent : `npm ci`, puis `npm run dev`. Chaque fusion dans `main`
+publie la page, une fois les contrôles de `.github/workflows/project.yml` passés.
 
-Licence : [AGPL-3.0-or-later](LICENSE).
+Licence : [AGPL-3.0-or-later](LICENSE). Celles du code embarqué dans la page sont publiées
+avec elle, dans `licences.txt`.

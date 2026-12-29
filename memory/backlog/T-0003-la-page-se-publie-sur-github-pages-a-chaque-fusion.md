@@ -7,6 +7,22 @@ Un workflow construit la page et la publie quand la branche par défaut change. 
 attendue est https://theodubus.github.io/3D-chess/ : la page vit donc dans un
 sous-dossier, dont ses liens tiennent compte.
 
+Le workflow du projet le fait lui-même, après ses contrôles : la page publiée est celle
+qu'ils ont jugée. Elle porte la licence du code tiers qu'elle embarque, `licences.txt`.
+
+## Modèle de menace
+
+Ce que la publication arrête : une page dont le lint, les types, un test ou la construction
+échoue n'est jamais mise en ligne, même fusionnée malgré le rouge ; une pull request ne
+publie rien ; les droits d'écriture sur le site ne vont qu'à une tâche qui n'exécute ni le
+code du dépôt ni ses dépendances.
+
+Ce qu'elle laisse passer : une page qui passe les contrôles mais s'affiche mal, qu'une
+capture regardée montre seule ; une exécution ancienne relancée à la main, qui remet en
+ligne une page d'avant ; une dépendance de construction malveillante, qui écrirait dans la
+page ; une action de GitHub changée sous la même étiquette de version, comme partout dans
+la CI.
+
 ## Fait quand
 
 - [ ] l'exécution qui suit la fusion a réussi, et l'adresse répond
