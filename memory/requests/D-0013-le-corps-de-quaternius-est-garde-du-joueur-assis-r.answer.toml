@@ -1,0 +1,10 @@
+# Réponse humaine donnée dans la conversation, consignée par l'agent avec
+# le texte exact de l'humain (`citation`). Relue avec le diff.
+# Elle porte sur le texte exact de D-0013-le-corps-de-quaternius-est-garde-du-joueur-assis-r.md, dont l'empreinte suit.
+reponse = "valider"
+texte = ""
+par = "Théo"
+date = "2026-12-29"
+canal = "conversation"
+citation = "On garde le corps de Quaternius\n\nLes choses comme les petits gestes (la main sur le menton pour reflechir par ex), c'est typiquement le genre de chose a voir plus tard ? \n\nEn soit rien me gêne énormément, sauf le coude très en arrière en permanence"
+empreinte = "sha256:fbd5e7a2cda2ccef6f31bb3cae12ad51885bf926963d2a78323222d6fcbaf13f"

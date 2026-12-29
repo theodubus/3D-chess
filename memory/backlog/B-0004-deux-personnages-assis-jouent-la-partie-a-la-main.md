@@ -9,11 +9,16 @@ avec Théo, sur ce qu'il aura vu. Le son (pièce posée, pendule) se décide à 
 
 ## Ce que l'essai a appris (B-0015, J-2026-12-29-AX à AZ)
 
-Le code de l'essai est sur la branche `proto/personnage-assis` (commit:a849e9d), à reprendre, pas à fusionner.
+Le code de l'essai est sur la branche `proto/personnage-assis` (commit:e80d462), à reprendre, pas à fusionner.
 
 - **Le bras** : deux os pliés par calcul direct, sans tremblement. L'échiquier entier s'atteint si le dos se
   penche, jusqu'à 52 degrés en a8. Le bout des files de pièces prises, à gauche de l'adversaire, non : y
   aller chercher une dame promue demandera de les ranger autrement.
+- **Les coudes** : ils partent derrière le dos dès que la main attend près du buste. Les avant-bras se
+  posent de part et d'autre de l'échiquier, la main droite au-delà des pièces prises (J-2026-12-29-BC).
+- **L'épaule qui joue** : sa forme bizarre, vue par Théo, vient de la torsion du bras, jusqu'à 140 degrés, mise
+  toute à l'épaule par le calcul, sur un squelette sans os pour la répartir (J-2026-12-29-BE). La partager
+  avec le coude, ou l'ôter, redonne la ligne du bras à 2. Nf3 ; à regarder alors : le coude, et les coups au fond.
 - **Les prises** : une seule main suffit si elle mène la pièce qui prend, écarte l'autre du bout des doigts,
   puis repart avec elle. Le trajet d'ADR-0008@eefb40cc est à changer pour cela.
 - **La durée** : aller chercher et revenir allonge la partie de moitié. Laisser l'autre joueur commencer
@@ -24,6 +29,14 @@ Le code de l'essai est sur la branche `proto/personnage-assis` (commit:a849e9d),
   humanoïde que les Universal Base Characters, avec visage et cheveux, devraient partager : pas vérifié.
   Ceux-là restent derrière la vérification d'itch.io, et Théo aurait à les télécharger. L'Animated
   Characters Pack a des personnages habillés, CC0 selon sa page ; leurs mains restent à regarder.
+
+## Ce que Théo a tranché (D-0013)
+
+Le corps est celui de Quaternius, sans visage pour l'instant. Les petits gestes, comme une main au menton
+pour réfléchir, viennent ici, une fois que les deux joueurs jouent : pas avant.
+
+Le joueur assis lui convient comme base pour continuer (D-0014). Reste, dit-il, que le bras gauche laissé là
+tout le temps n'est pas très naturel : à faire vivre ici, avec les petits gestes.
 
 ## Satisfait quand
 
