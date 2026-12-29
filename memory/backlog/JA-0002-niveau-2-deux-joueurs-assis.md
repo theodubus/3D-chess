@@ -1,7 +1,7 @@
 <!-- socle: couche=backlog zone=publique -->
 # JA-0002 — Niveau 2 : deux joueurs assis
 
-> statut : ouvert · origine : J-2026-12-29-B · lu : backlog@e3b0c442 · après : JA-0001, B-0004, B-0014, B-0015
+> statut : ouvert · origine : J-2026-12-29-B · lu : backlog@e3b0c442 · après : JA-0001, B-0004, B-0014, B-0015, B-0017
 
 Le niveau visé par le cadrage : les deux joueurs sont dans la scène et déplacent les
 pièces eux-mêmes. Le niveau 3 se décide après l'avoir vu.
