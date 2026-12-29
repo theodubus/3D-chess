@@ -1,12 +1,152 @@
+:root {
+  color-scheme: dark;
+  --ground: #1d1a17;
+  --raised: #302a25;
+  --edge: #5a4d42;
+  --text: #f0e6d8;
+  --accent: #d9a05b;
+}
+
 html,
 body {
   height: 100%;
   margin: 0;
-  background: #1d1a17;
+  background: var(--ground);
+  color: var(--text);
+  font: 16px/1.4 system-ui, sans-serif;
 }
 
+body {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+}
+
+/* Le canvas prend la place que laissent les commandes, sans jamais l'imposer. */
 #view {
   display: block;
+  flex: 1 1 0;
   width: 100%;
-  height: 100%;
+  min-height: 0;
+}
+
+footer {
+  flex: none;
+  padding: 0.5rem max(0.75rem, env(safe-area-inset-right)) max(0.75rem, env(safe-area-inset-bottom))
+    max(0.75rem, env(safe-area-inset-left));
+}
+
+#notice {
+  margin: 0;
+  text-align: center;
+}
+
+#status {
+  display: block;
+  min-height: 1.4em;
+  margin-bottom: 0.5rem;
+  text-align: center;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.5rem;
+}
+
+/* 44 pixels : ce qu'un doigt vise sans se tromper. */
+button,
+select,
+.button {
+  box-sizing: border-box;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 0.75rem;
+  border: 1px solid var(--edge);
+  border-radius: 0.5rem;
+  background: var(--raised);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  /* Deux touchers rapides avancent de deux coups, sans agrandir la page. */
+  touch-action: manipulation;
+}
+
+button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+:focus-visible,
+.button:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+button svg {
+  display: block;
+  width: 20px;
+  height: 20px;
+  fill: currentColor;
+}
+
+/* Un chevron pour un pas, un triangle plein pour la lecture. */
+button svg .line {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 3;
+}
+
+#play[aria-label='Lecture'] .when-playing,
+#play[aria-label='Pause'] .when-paused {
+  display: none;
+}
+
+.button {
+  display: inline-flex;
+  align-items: center;
+}
+
+/* Le champ de fichier reste au clavier et aux lecteurs d'écran ; on n'en voit que l'étiquette. */
+.button input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+
+#pgn-panel {
+  box-sizing: border-box;
+  /* Sur un téléphone couché, le volet défile et les commandes restent visibles. */
+  overflow: auto;
+  width: min(100%, 40rem);
+  margin: 0 auto;
+  padding: 0.75rem;
+}
+
+#pgn-panel label:first-child {
+  display: block;
+  margin-bottom: 0.5rem;
+}
+
+#pgn-text {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  margin-bottom: 0.5rem;
+  padding: 0.5rem;
+  border: 1px solid var(--edge);
+  border-radius: 0.5rem;
+  background: var(--raised);
+  color: inherit;
+  /* Sous 16 pixels, un iPhone agrandit la page quand on écrit. */
+  font: 16px/1.4 ui-monospace, monospace;
+  resize: none;
+}
+
+#pgn-error {
+  margin: 0 0 0.5rem;
+  color: #ffb4a0;
+  overflow-wrap: anywhere;
 }

@@ -5,10 +5,10 @@ d'échecs en déplaçant les pièces à la main : rejouée depuis un PGN, ou jou
 par le moteur ShallowRed, compilé en WebAssembly et jamais modifié ici.
 
 - **Pile** : TypeScript, Vite, three.js ; règles d'échecs par chess.js ; tests par vitest.
-- **Structure** : `index.html` et `src/main.ts` branchent la page au navigateur ;
-  `src/game/` lit une partie et en fait des gestes, sans connaître la scène ; `src/scene/`
-  construit la scène et la dessine. Les deux sont testés sans navigateur, chaque test à
-  côté de son module.
+- **Structure** : `index.html` et `src/main.ts` branchent la page au navigateur ; `src/ui/`
+  relie ses commandes à la partie ; `src/game/` lit une partie, en fait des gestes et les
+  enchaîne, sans connaître la scène ; `src/scene/` construit la scène, joue les gestes et la
+  dessine. Tout est testé sans navigateur, chaque test à côté de son module.
 - **Commandes** : `npm ci`, puis `npm run dev` (la page), `lint`, `typecheck`, `test`,
   `build`, `preview` (la page construite). `.github/workflows/project.yml` lance lint,
   types, tests et construction sur chaque pull request, puis publie la page à chaque
