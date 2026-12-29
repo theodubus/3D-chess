@@ -135,22 +135,17 @@ describe('carryPath', () => {
   });
 });
 
+/** De combien la pièce passe au-dessus de ce qu'elle survole, au plus juste, à chaque pas. */
+function margin(plan: Carry, topAt: (at: Vector3) => number): number {
+  return Math.min(...carryPath(plan).map((at) => at.y - topAt(at)));
+}
+
 describe('planCarry', () => {
   const from = new Vector3(0, 0.02, 0);
   const to = new Vector3(0.3, 0.02, 0);
   /** Un mur de cette hauteur, entre ces deux endroits du trajet, posé sur l'échiquier. */
   const wall = (start: number, end: number, height: number) => (at: Vector3) =>
     at.x > start && at.x < end ? 0.02 + height : 0.02;
-  /** De combien la pièce passe au-dessus de ce qu'elle survole, au plus juste, à chaque pas. */
-  const margin = (plan: Carry, topAt: (at: Vector3) => number) => {
-    const steps = carrySteps(plan);
-    return Math.min(
-      ...Array.from({ length: steps + 1 }, (_, step) => {
-        const { position } = carryPose(plan, step / steps);
-        return position.y - topAt(position);
-      }),
-    );
-  };
 
   it('reste au ras de l’échiquier quand rien ne barre le chemin, en un seul arc', () => {
     const plan = planCarry(from, to, () => 0.02);
@@ -223,6 +218,8 @@ describe('planExit', () => {
   const aside = new Vector3(0.3, 0, 0);
   const topAt = (at: Vector3) => (at.x < 0.25 ? 0.02 : 0);
   const pawn: Extent = { height: 0.045, radius: 0.015 };
+  const king: Extent = { height: 0.0955, radius: 0.0196 };
+  const bishop: Extent = { height: 0.06, radius: 0.0196 };
   const exitFrom = (from: Vector3, taker = pawn, to = square, hand = HAND) => {
     const taking = planCarry(from, to, () => 0.02, 0, hand);
     const exit = planExit(square, aside, topAt, pawn, { ...taker, carry: taking });
@@ -279,7 +276,6 @@ describe('planExit', () => {
   });
 
   it('se presse davantage quand une pièce haute vient de tout près', () => {
-    const king: Extent = { height: 0.0955, radius: 0.0196 };
     const { taking, exit } = exitFrom(new Vector3(0.055, 0.02, 0), king);
 
     expect(gap(taking, exit, king)).toBeGreaterThanOrEqual(0.003 - 1e-9);
@@ -298,6 +294,54 @@ describe('planExit', () => {
     expect(exit.carry.hand).toEqual(hand);
     expect(exit.carry.lift).toBeGreaterThanOrEqual(0.005);
     if (x !== 0.02) expect(gap(taking, exit)).toBeGreaterThanOrEqual(0.003 - 1e-9);
+  });
+
+  it.each([
+    ['droit sur elle, du plus loin', [0.2, 0, 0], pawn, 0],
+    ['droit sur elle, un grand roi depuis la case voisine', [0.055, 0, 0], king, 0],
+    ['droit sur elle, un grand roi porté haut', [0.055, 0, 0.06], king, 0],
+    ['de biais, un fou porté haut, quand une rangée barre la sortie', [0.04, 0.035, 0.12], bishop, 0.09],
+    ['droit sur elle, quand une rangée toute proche barre la sortie', [0.2, 0, 0], pawn, 0.03],
+    ['par-dessus elle, comme un cavalier', [0.055, 0.11, 0.06], pawn, 0],
+  ] as const)('sort au mieux, sans toucher ni l’autre ni ses voisines : %s', (_, [x, z, lift], taker, row) => {
+    const beyond = row === 0.03 ? 0.04 : 0.1;
+    const over = (at: Vector3) => Math.max(topAt(at), Math.abs(at.x - beyond) < 0.02 ? 0.02 + row : 0);
+    const taking = planCarry(new Vector3(x, 0.02, z), square, () => 0.02, lift);
+    const { carry: leaving, delay } = planExit(square, aside, over, pawn, { ...taker, carry: taking });
+    const latest = Math.floor(0.75 * (carrySteps(taking) + 1));
+    /** Vrai si cette sortie passe, à un pas ou à un autre. */
+    const passes = (carry: Carry) =>
+      margin(carry, over) >= 0 &&
+      Array.from({ length: latest }, (_, before) => before + 1).some(
+        (later) => gap(taking, { carry, delay: later }, taker) >= 0.003,
+      );
+    const lowest = planCarry(square, aside, over);
+    const highest = Math.max(...carryPath(taking).map(({ y }) => y));
+
+    expect(gap(taking, { carry: leaving, delay }, taker)).toBeGreaterThanOrEqual(0.003);
+    expect(margin(leaving, over)).toBeGreaterThanOrEqual(0);
+    // Après l'autre, mais pas un pas trop tôt.
+    expect(delay).toBeGreaterThan(0);
+    if (delay < latest) expect(gap(taking, { carry: leaving, delay: delay + 1 }, taker)).toBeLessThan(0.003);
+    // Pas plus vite, ni plus haut, qu'il ne faut.
+    if (leaving.rise !== 0.5) expect(passes({ ...leaving, rise: (leaving.rise ?? NaN) + 0.01 })).toBe(false);
+    if (leaving.lift === lowest.lift) return;
+    expect(passes(lowest)).toBe(false);
+    // Plus vive qu'un cinquième du geste, seulement si s'élever davantage n'y ferait rien.
+    if ((leaving.rise ?? NaN) < 0.2) expect(leaving.lift).toBeCloseTo(highest + taker.height + 0.003, 9);
+    for (let rise = 20; rise <= 50; rise += 1) {
+      const lower = { ...leaving, lift: leaving.lift - 0.01, rise: rise / 100 };
+      if (lower.lift >= taker.height) expect(passes(lower), `${String(rise)} %`).toBe(false);
+    }
+  });
+
+  it('se contente de 3 mm, tout juste, entre une pièce et l’autre', () => {
+    // Deux pièces sans épaisseur : la première glisse 3 mm sous la seconde, exactement.
+    const flat: Extent = { height: 0, radius: 0.015 };
+    const carry: Carry = { from: new Vector3(-0.3, 0, 0), to: new Vector3(), lift: 0, scaleFrom: 1 };
+    const exit = planExit(new Vector3(0, 0.003, 0), new Vector3(0.3, 0.003, 0), () => 0, flat, { ...flat, carry });
+
+    expect(exit.delay).toBe(Math.floor(0.75 * (carrySteps(carry) + 1)));
   });
 
   it('part aussitôt et au plus raide si rien ne passe', () => {

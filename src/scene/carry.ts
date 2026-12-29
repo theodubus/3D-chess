@@ -58,10 +58,9 @@ const STEEPEST = 0.01;
 // première a faite, au plus, quand l'autre part.
 const GAP = 0.003;
 const LATEST_EXIT = 0.75;
-// Avec quelle finesse le départ de la pièce prise se cherche : en pas, puis, si
-// l'autre vient droit sur elle, en part du geste et en mètres plus haut. Une main ne
-// la lève pas plus vite que `BRISK`, sauf si rien d'autre ne passe.
-const EXIT_STEPS = 2;
+// De combien en combien la pièce prise s'enlève plus haut, en mètres, si l'autre vient
+// droit sur elle. Une main ne la lève pas plus vite que `BRISK`, sauf si rien d'autre
+// ne passe.
 const EXIT_LIFT = 0.01;
 const BRISK = 0.2;
 
@@ -153,25 +152,23 @@ export function planExit(
 ): Exit {
   const { hand } = taker.carry;
   const arriving = carryPath(taker.carry);
-  const latest = Math.floor(LATEST_EXIT * arriving.length);
-  const reach = taken.radius + taker.radius + GAP;
-
-  const meet = (leaving: Vector3[], delay: number) => {
-    // Une fois sur la table, la pièce prise est hors d'atteinte.
-    for (let step = 0; step < delay + leaving.length; step += 1) {
-      const at = arriving[step] ?? taker.carry.to;
-      const takenAt = leaving[step - delay] ?? from;
-      // Sans `Math.hypot`, bien plus lente : une prise peut passer ici des millions de fois.
-      if ((at.x - takenAt.x) ** 2 + (at.z - takenAt.z) ** 2 >= reach ** 2) continue;
-      if (at.y >= takenAt.y + taken.height + GAP) continue;
-      if (takenAt.y < at.y + taker.height + GAP) return true;
-    }
-    return false;
-  };
+  /** Vrai si les deux pièces sont plus proches que `GAP`, de côté comme en hauteur. */
+  const touch = (at: Vector3, takenAt: Vector3) =>
+    Math.max(
+      // Sans `Math.hypot`, bien plus lente : une prise passe ici jusqu'à un million de fois.
+      Math.sqrt((at.x - takenAt.x) ** 2 + (at.z - takenAt.z) ** 2) - taken.radius - taker.radius,
+      at.y - takenAt.y - taken.height,
+      takenAt.y - at.y - taker.height,
+    ) < GAP;
+  // Au plus tard, elle attend que l'autre la touche, encore sur sa case.
+  const end = Math.floor(LATEST_EXIT * arriving.length);
+  const latest = arriving.findIndex((at, step) => step === end || touch(at, from));
   const exitBy = (carry: Carry): Exit | undefined => {
     const leaving = carryPath(carry);
-    for (let delay = latest; delay > 0; delay -= EXIT_STEPS) {
-      if (!meet(leaving, delay)) return { carry, delay };
+    for (let delay = latest; delay > 0; delay -= 1) {
+      // Une fois sur la table, la pièce prise est hors d'atteinte.
+      const met = leaving.some((takenAt, step) => touch(arriving[delay + step] ?? taker.carry.to, takenAt));
+      if (!met) return { carry, delay };
     }
     return undefined;
   };
@@ -190,12 +187,18 @@ export function planExit(
   const beside = exitBy(lowest);
   if (beside) return beside;
 
-  const over = Math.max(...arriving.map(({ y }) => y)) + taker.height + GAP - to.y;
-  for (let lift = Math.max(lowest.lift, taker.height); lift < over; lift += EXIT_LIFT) {
+  // De plus en plus haut, jusqu'à passer au-dessus de l'autre, où qu'elle soit de son trajet.
+  const climb = Math.max(...arriving.map(({ y }) => y)) + GAP;
+  const lifts = Array.from(
+    { length: Math.ceil(climb / EXIT_LIFT) },
+    (_, index) => taker.height + index * EXIT_LIFT,
+  );
+  for (const lift of lifts) {
     const above = exitOver(lift, BRISK);
     if (above) return above;
   }
   // Si rien ne passe, elle part aussitôt, au plus raide.
+  const over = taker.height + climb;
   const steepest = { ...planCarry(from, to, topAt, over, hand), rise: STEEPEST };
   return exitOver(over, STEEPEST) ?? { carry: steepest, delay: 1 };
 }
