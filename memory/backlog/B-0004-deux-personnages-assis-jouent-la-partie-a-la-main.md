@@ -7,9 +7,23 @@ D'abord les deux personnages assis et au repos, qui respirent et regardent le pl
 puis le bras qui va chercher la pièce, qui suit la main. Les critères de fin se fixent
 avec Théo, sur ce qu'il aura vu. Le son (pièce posée, pendule) se décide à ce niveau.
 
-Les téléchargements de quaternius.com passent par itch.io (bouton d'achat de la page des
-Universal Base Characters, lue le 29 décembre 2026), que le réseau de l'environnement
-n'autorise pas : la session qui prend ce besoin demande les hôtes exacts, essai à l'appui.
+## Ce que l'essai a appris (B-0015, J-2026-12-29-AX à AZ)
+
+Le code de l'essai est sur la branche `proto/personnage-assis` (commit:a849e9d), à reprendre, pas à fusionner.
+
+- **Le bras** : deux os pliés par calcul direct, sans tremblement. L'échiquier entier s'atteint si le dos se
+  penche, jusqu'à 52 degrés en a8. Le bout des files de pièces prises, à gauche de l'adversaire, non : y
+  aller chercher une dame promue demandera de les ranger autrement.
+- **Les prises** : une seule main suffit si elle mène la pièce qui prend, écarte l'autre du bout des doigts,
+  puis repart avec elle. Le trajet d'ADR-0008@eefb40cc est à changer pour cela.
+- **La durée** : aller chercher et revenir allonge la partie de moitié. Laisser l'autre joueur commencer
+  pendant que la main revient en regagnerait une part ; pas essayé.
+- **Le poids** : un modèle réduit à sa maille, son squelette et une pose fait 278 Ko, au lieu de 6,7 Mo.
+- **Les modèles** : l'auteur dépose une partie de ses packs sur opengameart.org, que le réseau autorise
+  maintenant. Le mannequin de l'Universal Animation Library, CC0, licence lue, a un squelette
+  humanoïde que les Universal Base Characters, avec visage et cheveux, devraient partager : pas vérifié.
+  Ceux-là restent derrière la vérification d'itch.io, et Théo aurait à les télécharger. L'Animated
+  Characters Pack a des personnages habillés, CC0 selon sa page ; leurs mains restent à regarder.
 
 ## Satisfait quand
 

@@ -17,4 +17,4 @@ Théo, la page en ligne ne se publiant que depuis la branche par défaut.
 ## Satisfait quand
 
 - [ ] Théo a vu un personnage assis dont le bras déplace une pièce, et a dit ce qu'il en pense
-- [ ] ce que l'essai apprend (bras, poids des fichiers, licence lue) est noté dans B-0004
+- [x] ce que l'essai apprend (bras, poids des fichiers, licence lue) est noté dans B-0004

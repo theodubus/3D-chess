@@ -1,7 +1,7 @@
 <!-- socle: couche=backlog zone=publique -->
 # T-0014 — Un mannequin fait en code, assis à la table, prend et pose les pièces d'une partie, sur une branche jetable
 
-> statut : ouvert · origine : J-2026-12-29-AJ · besoin : B-0015 · lu : backlog@d0203bec
+> statut : fait · origine : J-2026-12-29-AJ · besoin : B-0015 · lu : backlog@d0203bec · ref : J-2026-12-29-AX
 
 Le plus gros risque est le bras : il se juge sans attendre un vrai personnage. Sur une branche
 `proto/…` qui part de la branche par défaut, un mannequin fait de formes simples, assis du côté des
@@ -15,5 +15,5 @@ de se pencher, ou un bras trop long.
 
 ## Fait quand
 
-- [ ] un test de cette branche montre qu'aucun os ne s'étire et que la main est sur la pièce à chaque pas, sur les coups blancs de la partie de l'Opéra, ou nomme les cases hors d'atteinte
-- [ ] l'agent a regardé des planches à pas fixe d'un coup simple, d'une prise et d'un roque, et le journal dit ce qu'il y a vu
+- [x] un test de cette branche montre qu'aucun os ne s'étire et que la main est sur la pièce à chaque pas, sur les coups blancs de la partie de l'Opéra, ou nomme les cases hors d'atteinte
+- [x] l'agent a regardé des planches à pas fixe d'un coup simple, d'une prise et d'un roque, et le journal dit ce qu'il y a vu

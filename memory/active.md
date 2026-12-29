@@ -5,11 +5,11 @@ Réécrit au fil du travail et borné. Ce qui en sort s'archive dans le journal.
 
 ## En cours
 
-Aucun lot. L-0009 est clos : la tour du roque contourne son roi, et la page dit sa version. La page en
-ligne d'avant lui allait à Théo (D-0012) ; il n'a pas encore vu ce roque-là.
+Aucun lot. L-0008 est clos : deux prototypes du joueur assis attendent l'avis de Théo (B-0017). Leur code
+reste sur la branche `proto/personnage-assis`, qu'on ne fusionne pas.
 
 ## Prochaines étapes
 
-1. L-0008, le prototype jetable d'un personnage assis dont le bras suit la pièce, sur une branche
-   `proto/`. Rien n'y attend Théo.
-2. Ensuite B-0003, la partie jouée en direct par ShallowRed, une fois le prototype vu.
+1. L'avis de Théo : croit-il au geste, et quel corps préfère-t-il ? Il clôt B-0017 et B-0015.
+2. S'il y croit : B-0003, la partie jouée en direct par ShallowRed, à découper en tâches ; le dépôt du
+   moteur se joint alors à la session. Sinon, ce qui cloche d'abord, sur la même branche jetable.
