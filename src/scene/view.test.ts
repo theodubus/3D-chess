@@ -1,11 +1,11 @@
 import { Scene } from 'three';
 import { describe, expect, it, vi } from 'vitest';
-import { createCamera } from './camera';
+import { TableCamera } from './camera';
 import { renderView } from './view';
 
 function setup() {
   const renderer = { setPixelRatio: vi.fn(), setSize: vi.fn(), render: vi.fn() };
-  return { renderer, scene: new Scene(), camera: createCamera() };
+  return { renderer, scene: new Scene(), camera: new TableCamera() };
 }
 
 describe('renderView', () => {

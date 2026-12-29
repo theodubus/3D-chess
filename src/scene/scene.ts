@@ -4,6 +4,7 @@ import {
   Color,
   DirectionalLight,
   HemisphereLight,
+  MathUtils,
   Mesh,
   MeshStandardMaterial,
   type Object3D,
@@ -12,17 +13,23 @@ import {
 import { positionOf } from '../game/position';
 import { createBoard } from './board';
 import { createPieces } from './pieces';
+import { type Light, SETTINGS } from './settings';
 import { TABLE, createTable } from './table';
 
 const FLOOR_RADIUS = 4;
 // Demi-côté de la zone où la lumière calcule des ombres : la table et ses abords.
 const SHADOW_HALF_SIZE = 1.1;
+// D'assez loin pour que la table entière soit devant, d'où que vienne la lumière.
+const LIGHT_DISTANCE = 4;
 
 /**
  * La scène complète, sans caméra ni rendu : elle se construit sans navigateur.
  * Qui anime les pièces donne les siennes ; sinon, elles sont à leur départ.
  */
-export function createScene(pieces: Object3D = createPieces(positionOf(new Chess()))): Scene {
+export function createScene(
+  pieces: Object3D = createPieces(positionOf(new Chess())),
+  light: Light = SETTINGS.light,
+): Scene {
   const scene = new Scene();
   scene.background = new Color(0x1d1a17);
 
@@ -42,13 +49,12 @@ export function createScene(pieces: Object3D = createPieces(positionOf(new Chess
   table.add(board);
   scene.add(table);
 
-  const ambient = new HemisphereLight(0xfff1dc, 0x3a2f28, 0.9);
+  const ambient = new HemisphereLight(0xfff1dc, 0x3a2f28);
   ambient.name = 'ambient-light';
   scene.add(ambient);
 
-  const key = new DirectionalLight(0xfff0d8, 2.6);
+  const key = new DirectionalLight(0xfff0d8);
   key.name = 'key-light';
-  key.position.set(1.6, 3.2, 1.8);
   key.castShadow = true;
   key.shadow.mapSize.set(2048, 2048);
   key.shadow.camera.left = -SHADOW_HALF_SIZE;
@@ -62,5 +68,22 @@ export function createScene(pieces: Object3D = createPieces(positionOf(new Chess
   key.shadow.normalBias = 0.002;
   scene.add(key);
 
+  setLight(scene, light);
   return scene;
+}
+
+/** Règle les deux lumières de la scène. */
+export function setLight(scene: Scene, { azimuth, elevation, key, ambient }: Light): void {
+  for (const light of scene.children) {
+    if (light instanceof HemisphereLight) {
+      light.intensity = ambient;
+    } else if (light instanceof DirectionalLight) {
+      light.intensity = key;
+      light.position.setFromSphericalCoords(
+        LIGHT_DISTANCE,
+        MathUtils.degToRad(90 - elevation),
+        MathUtils.degToRad(azimuth),
+      );
+    }
+  }
 }

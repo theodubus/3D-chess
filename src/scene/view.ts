@@ -1,5 +1,5 @@
-import type { PerspectiveCamera, Scene, WebGLRenderer } from 'three';
-import { frameTable } from './camera';
+import type { Scene, WebGLRenderer } from 'three';
+import type { TableCamera } from './camera';
 
 // Au-delà, un écran de téléphone coûte cher sans rien montrer de plus.
 const MAX_PIXEL_RATIO = 2;
@@ -17,13 +17,13 @@ export interface ViewSize {
 export function renderView(
   renderer: ViewRenderer,
   scene: Scene,
-  camera: PerspectiveCamera,
+  camera: TableCamera,
   { width, height, pixelRatio }: ViewSize,
 ): void {
   if (width === 0 || height === 0) return;
   renderer.setPixelRatio(Math.min(pixelRatio, MAX_PIXEL_RATIO));
   // La feuille de style fixe la taille du canvas : le rendu ne l'écrit pas.
   renderer.setSize(width, height, false);
-  frameTable(camera, width / height);
+  camera.resize(width / height);
   renderer.render(scene, camera);
 }

@@ -7,11 +7,24 @@
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
-    <canvas id="view"></canvas>
+    <main>
+      <canvas id="view"></canvas>
+      <div id="views" class="row" role="group" aria-label="Caméra">
+        <button id="far" type="button">Loin</button>
+        <button id="near" type="button">Près</button>
+      </div>
+      <div id="settings">
+        <p id="about">
+          <a href="https://github.com/theodubus/3D-chess" target="_blank" rel="noopener">Code source</a>
+          <a href="licences.txt" target="_blank" rel="noopener">Licences</a>
+        </p>
+      </div>
+    </main>
 
     <section id="pgn-panel" aria-label="Choisir une partie" hidden>
-      <label for="pgn-text">Collez une partie en PGN</label>
-      <textarea id="pgn-text" rows="5" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="1. e4 e5 2. Nf3 …"></textarea>
+      <div id="examples" role="group" aria-label="Parties en exemple"></div>
+      <label for="pgn-text">Ou collez une partie en PGN</label>
+      <textarea id="pgn-text" rows="3" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="1. e4 e5 2. Nf3 …"></textarea>
       <p id="pgn-error" role="alert" hidden></p>
       <div class="row">
         <button id="pgn-read" type="button">Jouer cette partie</button>

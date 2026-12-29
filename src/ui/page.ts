@@ -1,25 +1,27 @@
 import { readPgn } from '../game/pgn';
 import { Playback } from '../game/playback';
-import { createCamera } from '../scene/camera';
+import { TableCamera } from '../scene/camera';
 import { createPieces } from '../scene/pieces';
-import { createScene } from '../scene/scene';
+import { createScene, setLight } from '../scene/scene';
+import { SETTINGS, type Settings } from '../scene/settings';
 import { type ViewRenderer, renderView } from '../scene/view';
 import { elementOf } from './element';
 import { connectPgnPanel } from './pgn-panel';
+import { connectSettingsPanel } from './settings-panel';
 
 // Une page cachée ne reçoit plus d'images : à son retour, la partie reprend où
 // elle était au lieu de rattraper d'un coup le temps passé.
 const LONGEST_FRAME = 100;
 
 /** Branche les commandes de la page sur cette partie, et la partie sur la scène. */
-export function startPage(renderer: ViewRenderer, pgn: string): void {
+export function startPage(renderer: ViewRenderer, pgn: string, settings: Settings = SETTINGS): void {
   const game = readPgn(pgn);
   const pieces = createPieces(game.start);
   const scene = createScene(pieces);
-  const camera = createCamera();
+  const view = elementOf('#view', HTMLCanvasElement);
+  const camera = new TableCamera(settings.near, view);
   const playback = new Playback(pieces, game);
 
-  const view = elementOf('#view', HTMLCanvasElement);
   const status = elementOf('#status', HTMLOutputElement);
   const start = elementOf('#start', HTMLButtonElement);
   const previous = elementOf('#previous', HTMLButtonElement);
@@ -45,10 +47,12 @@ export function startPage(renderer: ViewRenderer, pgn: string): void {
   let drawing = false;
   let last: number | undefined;
   const draw = (now: number) => {
-    playback.advance(Math.min(now - (last ?? now), LONGEST_FRAME) / 1000);
+    const seconds = Math.min(now - (last ?? now), LONGEST_FRAME) / 1000;
+    playback.advance(seconds);
+    camera.turn(seconds);
     renderer.render(scene, camera);
     refresh();
-    drawing = playback.moving;
+    drawing = playback.moving || camera.turning;
     last = drawing ? now : undefined;
     if (drawing) requestAnimationFrame(draw);
   };
@@ -77,9 +81,36 @@ export function startPage(renderer: ViewRenderer, pgn: string): void {
   onClick(next, () => {
     playback.next();
   });
-  speed.addEventListener('change', () => {
-    playback.speed = Number(speed.value);
+  onClick(elementOf('#far', HTMLButtonElement), () => {
+    camera.place(settings.far);
   });
+  onClick(elementOf('#near', HTMLButtonElement), () => {
+    camera.place(settings.near);
+  });
+
+  let handSpeed = settings.speed;
+  const setSpeed = () => {
+    playback.speed = Number(speed.value) * handSpeed;
+  };
+  speed.addEventListener('change', setSpeed);
+  const apply = (tuned: Settings) => {
+    camera.place(tuned.near);
+    camera.turns = tuned.turns;
+    setLight(scene, tuned.light);
+    handSpeed = tuned.speed;
+    setSpeed();
+  };
+  const panel = connectSettingsPanel(settings, (tuned) => {
+    apply(tuned);
+    wake();
+  });
+  camera.onMove(() => {
+    panel.show(camera.current);
+    wake();
+  });
+  apply(settings);
+  if (camera.turning) wake();
+
   connectPgnPanel((chosen, others) => {
     notice.hidden = !others;
     playback.load(chosen);

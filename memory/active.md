@@ -5,12 +5,12 @@ Réécrit au fil du travail et borné. Ce qui en sort s'archive dans le journal.
 
 ## En cours
 
-L-0005, la caméra et les parties d'exemple, à commencer : T-0009, puis T-0008. Une partie se
-regarde déjà dans la page (L-0004, clos).
+Aucun lot. La page rejoue une partie, choisie ou collée, sous une caméra qu'on tourne à la main ;
+Théo doit la juger (B-0011), dernière case de B-0002.
 
 ## Prochaines étapes
 
-1. T-0009 : la page s'ouvre de près, la caméra se tourne à la main, deux boutons « loin » et
-   « près » la placent (D-0005, D-0006), un panneau règle la vue.
-2. T-0008 : des parties connues à choisir, dans le volet du PGN.
-3. Puis Théo juge le lien, dernière case de B-0002 ; ensuite B-0003, le direct.
+1. La revue de cap, due après cinq lots : skill `socle-direction-review`.
+2. La réponse de Théo à B-0011 : clore B-0002, ou corriger ce qui cloche. S'il renvoie des
+   réglages, les mettre dans `src/scene/settings.json`.
+3. Ensuite B-0003, la partie jouée en direct par ShallowRed, à découper en tâches.
