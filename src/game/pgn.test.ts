@@ -134,6 +134,12 @@ describe('readPgn', () => {
     expect(() => readPgn(`${line}x`)).toThrow(`« ${line}… »`);
   });
 
+  it('accuse la parenthèse jamais fermée, pas les commentaires d’avant', () => {
+    expect(() => readPgn('1. e4 { a } { b } e5\n2. Nf3 (2. d4 exd4')).toThrow(
+      new PgnError('PGN illisible à la ligne 2, colonne 8 : « 2. Nf3 (2. d4 exd4 ».'),
+    );
+  });
+
   it('garde la cause d’un départ impossible', () => {
     expect(() => readPgn('[FEN "4k3/8/8/8/8/8/8/4K3 w K - 0 1"]\n\n1. O-O *')).toThrow(
       expect.objectContaining({ cause: new Error('geste impossible : aucune pièce en h1') }),

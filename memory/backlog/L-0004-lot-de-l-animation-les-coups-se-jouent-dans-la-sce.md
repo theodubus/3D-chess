@@ -12,3 +12,5 @@ d'abord. Le cadre de départ de la caméra, lui, attend D-0005 et reste à T-000
 ### Passe 1 — 2026-12-29
 
 Commits : 4bd4de1..d7f0293
+- Bloquant : une parenthèse jamais fermée dans un PGN annoté faisait accuser les commentaires d'avant, pas elle.
+- Ouvre : rien

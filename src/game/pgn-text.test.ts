@@ -20,8 +20,8 @@ describe('withoutAsides', () => {
 
   it.each([
     ['un signe % au milieu d’une ligne', '1. e4 % e5'],
-    ['une parenthèse jamais fermée', '1. e4 { a } (1. d4 e5 2. Nf3'],
-    ['une parenthèse jamais ouverte', '1. e4 { a } ) e5'],
+    ['une parenthèse jamais fermée', '1. e4 (1. d4 (1. c4) e5 2. Nf3'],
+    ['une parenthèse jamais ouverte', '1. e4 ) e5'],
     ['un commentaire jamais fermé', '1. e4 { a e5'],
   ])('laisse telles quelles %s', (_, text) => {
     expect(withoutAsides(text)).toBe(text);
