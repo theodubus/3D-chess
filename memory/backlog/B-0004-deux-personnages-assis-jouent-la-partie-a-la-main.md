@@ -41,5 +41,9 @@ tout le temps n'est pas très naturel : à faire vivre ici, avec les petits gest
 
 ## Satisfait quand
 
-- [ ] les critères de fin sont fixés avec Théo, et remplacent cette ligne
+Les trois premières cases sont les critères de Théo pour passer à la suite (D-0017).
+
+- [ ] les deux joueurs jouent une partie entière à la main, sans que rien ne se traverse
+- [ ] celui qui attend respire et regarde l'échiquier
+- [ ] le bras gauche ne reste pas figé
 - [ ] Théo a validé le lien

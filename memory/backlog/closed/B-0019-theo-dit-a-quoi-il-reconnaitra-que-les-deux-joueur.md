@@ -1,7 +1,7 @@
 <!-- socle: couche=backlog zone=publique -->
 # B-0019 — Théo dit à quoi il reconnaîtra que les deux joueurs assis sont finis, et s'il veut du son
 
-> statut : ouvert · pour : humain · origine : J-2026-12-29-BH · lu : backlog@7489dc32
+> statut : fait · pour : humain · origine : J-2026-12-29-BH · lu : backlog@7489dc32 · ref : D-0017
 
 Après la partie en direct viennent les deux joueurs assis (B-0004), le cœur du projet. Le cadrage veut que leurs
 critères de fin se fixent avec toi, sur ce que tu as vu : tu as vu un joueur seul, deux fois, et tu l'acceptes comme
@@ -17,4 +17,4 @@ possibles après, comme pour l'échiquier.
 
 ## Satisfait quand
 
-- [ ] la réponse de Théo est consignée, et la première case de B-0004 dit les critères qu'il a donnés
+- [x] la réponse de Théo est consignée, et la première case de B-0004 dit les critères qu'il a donnés
