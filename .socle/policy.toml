@@ -108,3 +108,6 @@ allowed = []
 # une mémoire existante n'a rien à réécrire. Sans ce réglage, le français.
 # [memory]
 # language = "fr"
+
+[handoff]
+week_ceiling = 85

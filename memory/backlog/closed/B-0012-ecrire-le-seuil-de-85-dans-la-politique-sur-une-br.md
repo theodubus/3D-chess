@@ -1,7 +1,7 @@
 <!-- socle: couche=backlog zone=publique -->
 # B-0012 — Écrire le seuil de 85 % dans la politique, sur une branche à toi
 
-> statut : ouvert · pour : humain · origine : J-2026-12-29-AC · lu : backlog@82b5ea33
+> statut : fait · pour : humain · origine : J-2026-12-29-AC · lu : backlog@82b5ea33 · ref : J-2026-12-29-AD
 
 Théo veut que les sessions programmées s'arrêtent à 85 % de la limite d'usage de la semaine, et non
 plus à 75 % (D-0007@73ab9676). Ce seuil est dans `.socle/policy.toml`, que lui seul peut changer.
@@ -20,4 +20,4 @@ réunit la branche à la sienne.
 
 ## Satisfait quand
 
-- [ ] une branche de Théo porte `week_ceiling = 85` dans la politique, et il l'a dit
+- [x] une branche de Théo porte `week_ceiling = 85` dans la politique, et il l'a dit
