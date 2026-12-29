@@ -1,0 +1,33 @@
+# La CI du projet : ce que celle du socle ne lance pas (lint, types,
+# construction), et les tests, pour qu'un seul workflow dise si la page tient.
+name: Projet
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+
+# Un push plus récent annule l'exécution du précédent sur la même pull
+# request ; sur la branche par défaut, chaque commit garde la sienne.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Projet — lint, types, tests, construction
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build

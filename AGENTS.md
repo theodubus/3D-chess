@@ -9,7 +9,8 @@ par le moteur ShallowRed, compilé en WebAssembly et jamais modifié ici.
   `src/scene/` construit la scène et la dessine, testé sans navigateur, chaque test à
   côté de son module.
 - **Commandes** : `npm ci`, puis `npm run dev` (la page), `lint`, `typecheck`, `test`,
-  `build`, `preview` (la page construite).
+  `build`, `preview` (la page construite). `.github/workflows/project.yml` lance lint,
+  types, tests et construction sur chaque pull request.
 - **Avant de concevoir ou d'écrire du code**, lire le cadrage,
   `memory/archives/cadrage.md`, en entier : ses décisions du 29 octobre 2026, puis le
   texte « CLAUDE.md du nouveau dépôt », qui détaille le moteur, le déroulé d'un coup, la
