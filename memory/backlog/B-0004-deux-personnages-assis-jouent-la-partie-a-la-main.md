@@ -9,11 +9,13 @@ avec Théo, sur ce qu'il aura vu. Le son (pièce posée, pendule) se décide à 
 
 ## Ce que l'essai a appris (B-0015, J-2026-12-29-AX à AZ)
 
-Le code de l'essai est sur la branche `proto/personnage-assis` (commit:a849e9d), à reprendre, pas à fusionner.
+Le code de l'essai est sur la branche `proto/personnage-assis` (commit:e80d462), à reprendre, pas à fusionner.
 
 - **Le bras** : deux os pliés par calcul direct, sans tremblement. L'échiquier entier s'atteint si le dos se
   penche, jusqu'à 52 degrés en a8. Le bout des files de pièces prises, à gauche de l'adversaire, non : y
   aller chercher une dame promue demandera de les ranger autrement.
+- **Les coudes** : ils partent derrière le dos dès que la main attend près du buste. Les avant-bras se
+  posent de part et d'autre de l'échiquier, la main droite au-delà des pièces prises (J-2026-12-29-BC).
 - **Les prises** : une seule main suffit si elle mène la pièce qui prend, écarte l'autre du bout des doigts,
   puis repart avec elle. Le trajet d'ADR-0008@eefb40cc est à changer pour cela.
 - **La durée** : aller chercher et revenir allonge la partie de moitié. Laisser l'autre joueur commencer
