@@ -1,42 +1,17 @@
 // La page construite est-elle isolée dans un vrai navigateur, et le moteur y répond-il ?
 // `npm run check:browser`, après `npm run engine`.
 //
-// Elle est servie comme par GitHub Pages : sous `/3D-chess/`, sans en-têtes COOP ni COEP, à garder
-// dix minutes, avec `/chess/`, la page du moteur, sur la même origine.
+// Elle est servie comme par GitHub Pages, avec `/chess/`, la page du moteur, sur la même origine.
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { createServer } from 'node:http';
-import type { AddressInfo } from 'node:net';
-import { tmpdir } from 'node:os';
-import { extname, join } from 'node:path';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { Chess } from 'chess.js';
 import type { Page } from 'playwright-core';
-import { build } from 'vite';
 import { launchChromium } from '../chromium.ts';
 import type { PlayMove } from './browser-entry.ts';
+import { type Body, serveSite } from './site.ts';
 
 const path = (relative: string) => fileURLToPath(new URL(relative, import.meta.url));
-const TYPES: Record<string, string> = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.wasm': 'application/wasm',
-};
-
-const site = mkdtempSync(join(tmpdir(), '3d-chess-'));
-const built = await build({
-  root: path('../..'),
-  logLevel: 'error',
-  build: {
-    outDir: site,
-    chunkSizeWarningLimit: 1000,
-    rolldownOptions: { input: [path('../../index.html'), path('./browser-entry.ts')] },
-  },
-});
-assert.ok('output' in built);
-const entry =
-  built.output.find((file) => file.type === 'chunk' && file.name === 'browser-entry')?.fileName ?? '';
 
 /** Les modules demandés au serveur depuis le début de l'essai en cours. */
 let modules: string[] = [];
@@ -44,29 +19,19 @@ let newerOnline = false;
 let threadsMissing = false;
 const NEWER = '2999-01-01T00:00:00.000Z';
 
-function content(url: string) {
+function alter(url: string, body: Body): Body {
+  if (url.endsWith('.wasm')) modules.push(url.slice(url.lastIndexOf('/') + 1));
   if (url === '/chess/')
     return `<!doctype html><script>${readFileSync(path('../../vendor/shallowred/pages/register-coi-sw.js'), 'utf8')}</script>`;
   if (url === '/chess/coi-sw.js') return readFileSync(path('../../vendor/shallowred/pages/coi-sw.js'));
-  if (!url.startsWith('/3D-chess/')) return undefined;
   if (threadsMissing && url.includes('/threadWorker-')) return undefined;
-  const file = join(site, url.slice('/3D-chess/'.length) || 'index.html');
-  if (!existsSync(file)) return undefined;
-  if (file.endsWith('index.html') && newerOnline)
-    return readFileSync(file, 'utf8').replace(/(name="built-at" content=")[^"]*/, `$1${NEWER}`);
-  return readFileSync(file);
+  if (url === '/3D-chess/' && newerOnline)
+    return body?.toString().replace(/(name="built-at" content=")[^"]*/, `$1${NEWER}`);
+  return body;
 }
 
-const server = createServer((request, response) => {
-  const url = request.url ?? '';
-  const type = TYPES[extname(url) || '.html'] ?? 'text/plain; charset=utf-8';
-  if (url.endsWith('.wasm')) modules.push(url.slice(url.lastIndexOf('/') + 1));
-  const body = content(url);
-  response.writeHead(body ? 200 : 404, { 'content-type': type, 'cache-control': 'max-age=600' }).end(body);
-});
-await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-const origin = `http://127.0.0.1:${String((server.address() as AddressInfo).port)}`;
-const home = `${origin}/3D-chess/`;
+const { home, origin, scripts, close } = await serveSite([path('./browser-entry.ts')], alter);
+const entry = scripts.get('browser-entry') ?? '';
 
 // Un moteur qui n'aboutit jamais ne doit pas retenir la CI.
 setTimeout(() => {
@@ -143,6 +108,5 @@ try {
   console.log('Isolée, mais un fil du moteur ne se charge pas : un coup légal par le moteur à un fil.');
 } finally {
   await browser.close();
-  server.close();
-  rmSync(site, { recursive: true });
+  close();
 }

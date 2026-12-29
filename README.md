@@ -23,8 +23,9 @@ commande. `npm run check:engine` refuse une page construite sans ce moteur, et l
 Le code qui fait parler la page et le moteur vient du même dépôt, au même commit : `npm run engine` le recopie
 sans le changer dans `vendor/shallowred/`, et `src/engine/connect.ts` s'en sert. Pour que le moteur ait
 plusieurs fils, la page s'isole par un service worker, au prix d'une recharge à la toute première visite ; là où
-c'est impossible, il tourne sur un seul fil. Deux essais le font répondre pour de vrai : `npm run check:transport`
-dans Node, et `npm run check:browser` dans la page construite, avec un Chrome déjà installé.
+c'est impossible, il tourne sur un seul fil. Trois essais le font répondre pour de vrai : `npm run check:transport`
+dans Node, `npm run check:browser` dans la page construite, avec un Chrome déjà installé, et `npm run check:game`, qui
+y joue une partie entière par chaque voie, en comparant à chaque coup la scène, chess.js et le moteur.
 
 Pour voir un changement sans ouvrir de navigateur, `npm run look:sheet` enregistre les images d'un demi-coup côte à
 côte, et `npm run look:page` la page entière au format d'un téléphone et d'un ordinateur, avec un Chrome déjà

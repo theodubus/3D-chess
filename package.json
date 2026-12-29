@@ -19,6 +19,7 @@
     "check:engine": "node scripts/engine/check.ts",
     "check:transport": "vitest run --config scripts/transport/vitest.config.ts",
     "check:browser": "node scripts/transport/browser.ts",
+    "check:game": "node scripts/transport/game.ts",
     "look:sheet": "node scripts/look/sheet.ts",
     "look:page": "node scripts/look/page.ts"
   },
