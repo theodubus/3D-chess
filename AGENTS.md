@@ -5,7 +5,11 @@ d'échecs en déplaçant les pièces à la main : rejouée depuis un PGN, ou jou
 par le moteur ShallowRed, compilé en WebAssembly et jamais modifié ici.
 
 - **Pile** : TypeScript, Vite, three.js ; règles d'échecs par chess.js ; tests par vitest.
-- **Structure et commandes** : aucun code encore. Le squelette (B-0001) les écrit ici.
+- **Structure** : `index.html` et `src/main.ts` branchent la page au navigateur ;
+  `src/scene/` construit la scène et la dessine, testé sans navigateur, chaque test à
+  côté de son module.
+- **Commandes** : `npm ci`, puis `npm run dev` (la page), `lint`, `typecheck`, `test`,
+  `build`, `preview` (la page construite).
 - **Avant de concevoir ou d'écrire du code**, lire le cadrage,
   `memory/archives/cadrage.md`, en entier : ses décisions du 29 octobre 2026, puis le
   texte « CLAUDE.md du nouveau dépôt », qui détaille le moteur, le déroulé d'un coup, la

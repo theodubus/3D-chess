@@ -151,3 +151,8 @@ spec_paths = ["memory/decisions/**"]
 # hebdomadaire l'imprime, à recopier) ;
 # un plafond non nul écrit sans sa raison de mesure assouplit le cliquet.
 # "src/lib.rs" = { max = 0 }
+"src/main.ts" = { max = 10, reason = "mesuré le 2026-12-29 : 10 survivants, le branchement au navigateur, que seule une capture exerce" }
+"src/scene/camera.ts" = { max = 0 }
+"src/scene/scene.ts" = { max = 2, reason = "mesuré le 2026-12-29 : 2 survivants, la couleur du sol et la finesse des ombres, jugées à l'œil" }
+"src/scene/table.ts" = { max = 1, reason = "mesuré le 2026-12-29 : 1 survivant, la couleur du bois, jugée à l'œil" }
+"src/scene/view.ts" = { max = 0 }

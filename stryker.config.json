@@ -1,0 +1,7 @@
+{
+  "$schema": "./node_modules/@stryker-mutator/core/schema/stryker-schema.json",
+  "testRunner": "vitest",
+  "mutate": ["src/**/*.ts", "!src/**/*.test.ts"],
+  "reporters": ["json", "clear-text"],
+  "ignorePatterns": [".socle", ".claude", "memory", "dist"]
+}
