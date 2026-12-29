@@ -4,8 +4,9 @@ import { type Aside, type Row, emptyAside, freePlace, takeBack } from '../game/a
 import type { Gesture } from '../game/gestures';
 import type { Position } from '../game/position';
 import { BOARD, BOARD_SIDE, squareCenter } from './board';
-import { type Carry, carryPose, carrySteps, planCarry } from './carry';
+import { type Carry, type Extent, HAND, carryPose, carrySteps, planCarry, planExit } from './carry';
 import { createPieceGeometry } from './piece-shapes';
+import type { Hand } from './settings';
 
 const NAMES: Record<PieceSymbol, string> = {
   p: 'pawn',
@@ -39,38 +40,42 @@ export class PieceMesh extends Mesh<BufferGeometry, MeshStandardMaterial> {
   }
 }
 
-/** La forme d'un type de pièce, que partagent toutes celles de ce type. */
-interface Form {
+/** La forme d'un type de pièce, et sa place : toutes celles de ce type les partagent. */
+interface Form extends Extent {
   geometry: BufferGeometry;
-  height: number;
-  /** La place qu'elle prend sur la table, vue de dessus, d'où qu'on la tourne. */
-  radius: number;
 }
 
-/** Le geste en cours : la pièce portée, son trajet, et ce qui arrive quand elle se pose. */
+/** Une pièce portée : son trajet, et ce qui arrive quand elle se pose. */
 interface Carrying {
   mesh: PieceMesh;
   carry: Carry;
   land: () => void;
+  /** Le pas où elle en est ; négatif tant qu'elle attend de partir. */
   step: number;
   steps: number;
 }
 
 /**
- * Les pièces sur l'échiquier, dans son repère. Elles jouent un geste à la fois,
- * par pas de `STEP_SECONDS` : elles ignorent l'heure, et qui mène la partie.
+ * Les pièces sur l'échiquier, dans son repère. Elles jouent un geste à la fois, ou
+ * les deux d'une prise ensemble, par pas de `STEP_SECONDS` : elles ignorent l'heure,
+ * et qui mène la partie.
  */
 export class PieceSet extends Group {
   /** Les pièces sorties de l'échiquier, posées sur la table ; dans le même repère. */
   readonly aside = new Group();
+  /** La main qui porte les pièces, lue au début de chaque geste : la changer change le suivant. */
+  hand: Hand = HAND;
   private rows: Record<Color, Row<PieceMesh>> = { w: [], b: [] };
   private readonly forms = new Map<PieceSymbol, Form>();
   private readonly materials = {
     w: new MeshStandardMaterial({ color: 0xf0e2c4, roughness: 0.45 }),
     b: new MeshStandardMaterial({ color: 0x3a2c26, roughness: 0.4 }),
   };
-  private readonly standing = new Map<Square, PieceMesh>();
-  private carrying: Carrying | undefined;
+  private standing = new Map<Square, PieceMesh>();
+  /** Les pièces en l'air ; d'une prise, celle qui prend, puis l'autre. */
+  private carrying: Carrying[] = [];
+  /** Le second geste d'une prise, déjà mené avec le premier, tant qu'on ne l'a pas commencé. */
+  private ahead: Gesture | undefined;
 
   constructor() {
     super();
@@ -83,7 +88,8 @@ export class PieceSet extends Group {
     this.clear();
     this.aside.clear();
     this.standing.clear();
-    this.carrying = undefined;
+    this.carrying = [];
+    this.ahead = undefined;
     const layOut = (piece: Piece | undefined, place: number) => {
       if (!piece) return undefined;
       const mesh = this.create(piece);
@@ -101,31 +107,38 @@ export class PieceSet extends Group {
   }
 
   /**
-   * Commence un geste, que `step` fait avancer. Un geste impossible lève une
-   * erreur : la scène ne s'écarte pas de la partie en silence.
+   * Commence un geste, que `step` fait avancer. Retirer une pièce pour en avancer une
+   * autre, `following`, c'est une prise, et les deux gestes se mènent ensemble : le
+   * premier finit quand la pièce prise quitte sa case, et le second, à commencer
+   * aussitôt, quand tout est posé. Un geste impossible lève une erreur : la scène ne
+   * s'écarte pas de la partie en silence.
    */
-  begin(gesture: Gesture): void {
-    if (this.carrying) throw new Error('geste impossible : un autre est en cours');
+  begin(gesture: Gesture, following?: Gesture): void {
+    if (gesture === this.ahead) {
+      this.ahead = undefined;
+      return;
+    }
+    if (this.carrying.length > 0) throw new Error('geste impossible : un autre est en cours');
     switch (gesture.kind) {
       case 'remove': {
-        const mesh = this.pick(gesture.square);
-        const { color } = mesh.piece;
-        const row = this.rows[color];
-        const place = freePlace(row);
-        this.carry(mesh, asidePlace(color, place), () => {
-          row[place] = mesh;
-          this.aside.add(mesh);
-        });
+        if (following?.kind === 'move') {
+          this.capture(gesture.square, following.from, following.to);
+          this.ahead = following;
+          return;
+        }
+        const mesh = pick(this.standing, gesture.square);
+        const { to, land } = this.wayOut(mesh);
+        this.carry(mesh, this.planTo(to, mesh), land);
         return;
       }
       case 'move': {
-        this.expectFree(gesture.to);
-        this.carryTo(gesture.to, this.pick(gesture.from));
+        expectFree(this.standing, gesture.to);
+        this.carryTo(gesture.to, pick(this.standing, gesture.from));
         return;
       }
       case 'place': {
         const { square, piece } = gesture;
-        this.expectFree(square);
+        expectFree(this.standing, square);
         const row = this.rows[piece.color];
         const waiting = takeBack(row, (mesh) => mesh.piece.type === piece.type);
         const mesh = waiting ?? this.create(piece);
@@ -138,27 +151,63 @@ export class PieceSet extends Group {
 
   /** Avance le geste d'un pas ; rend vrai au pas qui le finit, et à lui seul. */
   step(): boolean {
-    const { carrying } = this;
-    if (!carrying) return false;
-    carrying.step += 1;
+    const last = this.carrying.at(-1);
+    if (!last) return false;
+    for (const carrying of this.carrying) {
+      carrying.step += 1;
+      pose(carrying);
+      if (carrying.step === carrying.steps) carrying.land();
+    }
+    this.carrying = this.carrying.filter(({ step, steps }) => step < steps);
+    return this.ahead ? last.step === 1 : this.carrying.length === 0;
+  }
+
+  /** La pièce qui prend part aussitôt, et l'autre lui laisse la place à temps. */
+  private capture(square: Square, from: Square, to: Square): void {
+    const standing = new Map(this.standing);
+    const taken = pick(standing, square);
+    const taker = pick(standing, from);
+    expectFree(standing, to);
+    this.standing = standing;
+
+    const carry = this.carryTo(to, taker);
+    const out = this.wayOut(taken);
+    const exit = planExit(
+      taken.position.clone(),
+      out.to,
+      this.topUnder(taken.piece),
+      this.formOf(taken.piece.type),
+      { ...this.formOf(taker.piece.type), carry },
+    );
+    this.carry(taken, exit.carry, out.land, exit.delay);
+  }
+
+  /** Où se pose une pièce qui sort de l'échiquier, et ce qui la range alors. */
+  private wayOut(mesh: PieceMesh): { to: Vector3; land: () => void } {
+    const { color } = mesh.piece;
+    const row = this.rows[color];
+    const place = freePlace(row);
+    const land = () => {
+      row[place] = mesh;
+      this.aside.add(mesh);
+    };
+    return { to: asidePlace(color, place), land };
+  }
+
+  private carryTo(square: Square, mesh: PieceMesh, scaleFrom = 1): Carry {
+    const carry = { ...this.planTo(squareCenter(square), mesh), scaleFrom };
+    this.carry(mesh, carry, () => this.standing.set(square, mesh));
+    return carry;
+  }
+
+  private planTo(to: Vector3, mesh: PieceMesh): Carry {
+    return planCarry(mesh.position.clone(), to, this.topUnder(mesh.piece), 0, this.hand);
+  }
+
+  private carry(mesh: PieceMesh, carry: Carry, land: () => void, delay = 0): void {
+    const carrying = { mesh, carry, land, step: -delay, steps: carrySteps(carry) };
     pose(carrying);
-    if (carrying.step < carrying.steps) return false;
-
-    carrying.land();
-    this.carrying = undefined;
-    return true;
-  }
-
-  private carryTo(square: Square, mesh: PieceMesh, scaleFrom = 1): void {
-    const land = () => this.standing.set(square, mesh);
-    this.carry(mesh, squareCenter(square), land, scaleFrom);
-  }
-
-  private carry(mesh: PieceMesh, to: Vector3, land: () => void, scaleFrom = 1): void {
-    const plan = planCarry(mesh.position.clone(), to, this.topUnder(mesh.piece));
-    const carry = { ...plan, scaleFrom };
-    this.carrying = { mesh, carry, land, step: 0, steps: carrySteps(carry) };
-    pose(this.carrying);
+    this.carrying.push(carrying);
   }
 
   /**
@@ -194,17 +243,17 @@ export class PieceSet extends Group {
     this.forms.set(type, form);
     return form;
   }
+}
 
-  private pick(square: Square): PieceMesh {
-    const mesh = this.standing.get(square);
-    if (!mesh) throw new Error(`geste impossible : aucune pièce en ${square}`);
-    this.standing.delete(square);
-    return mesh;
-  }
+function pick(standing: Map<Square, PieceMesh>, square: Square): PieceMesh {
+  const mesh = standing.get(square);
+  if (!mesh) throw new Error(`geste impossible : aucune pièce en ${square}`);
+  standing.delete(square);
+  return mesh;
+}
 
-  private expectFree(square: Square): void {
-    if (this.standing.has(square)) throw new Error(`geste impossible : ${square} est occupée`);
-  }
+function expectFree(standing: Map<Square, PieceMesh>, square: Square): void {
+  if (standing.has(square)) throw new Error(`geste impossible : ${square} est occupée`);
 }
 
 /** Vrai si deux choses se touchent, vues de dessus : trop près pour la place qu'elles prennent. */

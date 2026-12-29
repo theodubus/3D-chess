@@ -96,6 +96,20 @@ describe('Playback', () => {
     expect(stage.played.at(-1)).toEqual({ kind: 'move', from: 'e4', to: 'd5' });
   });
 
+  it('annonce à la scène le geste qui suit dans le même coup, et aucun après le dernier', () => {
+    const { stage, playback, finish } = setup();
+    const begin = stage.begin.bind(stage);
+    const announced: (Gesture | undefined)[] = [];
+    stage.begin = (gesture: Gesture, following?: Gesture) => {
+      begin(gesture);
+      announced.push(following);
+    };
+    playback.play();
+    finish();
+
+    expect(announced).toEqual(game.plies.flatMap(({ gestures }) => [...gestures.slice(1), undefined]));
+  });
+
   it('s’arrête au milieu d’un geste, et reprend où il en était', () => {
     const { stage, playback, pass, finish } = setup();
     playback.play();

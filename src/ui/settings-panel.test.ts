@@ -1,7 +1,9 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import html from '../../index.html?raw';
-import { SETTINGS, type Settings } from '../scene/settings';
+import { HAND_LIMITS } from '../scene/carry';
+import type { Settings } from '../scene/settings';
+import SETTINGS from '../scene/settings.test.json';
 import { elementOf } from './element';
 import { type SettingsPanel, connectSettingsPanel } from './settings-panel';
 
@@ -37,10 +39,15 @@ const applied = () => {
   return tuned;
 };
 
-beforeEach(() => {
+/** Ouvre une page neuve, dont le panneau part de ces réglages. */
+function open(settings: Settings) {
   document.documentElement.innerHTML = html.replace(/<script[^]*<\/script>|<link[^>]*>/g, '');
   apply = vi.fn();
-  panel = connectSettingsPanel(SETTINGS, apply);
+  panel = connectSettingsPanel(settings, apply);
+}
+
+beforeEach(() => {
+  open(SETTINGS);
 });
 
 afterEach(() => {
@@ -82,6 +89,50 @@ describe('connectSettingsPanel', () => {
       speed: 3,
     });
     expect(SETTINGS).toEqual(before);
+  });
+
+  const hands = ['Hauteur (mm)', 'Saisie (s)', 'Vitesse du trajet'];
+  const shown = () => hands.map((name) => input(name, 'Geste').value);
+
+  it('montre le geste de la page quand le fichier n’en dit rien, et ne le rend qu’une fois réglé', () => {
+    expect(shown()).toEqual(['8', '0.35', '1']);
+    set(2, 'Vitesse des gestes');
+    expect(applied()).toEqual({ ...SETTINGS, speed: 2 });
+    expect(applied()).not.toHaveProperty('hand');
+
+    set(12, 'Hauteur (mm)', 'Geste');
+    expect(applied().hand).toEqual({ clearance: 12, handling: 0.35, travel: 1 });
+    set(0.5, 'Saisie (s)', 'Geste');
+    set(1.45, 'Vitesse du trajet', 'Geste');
+    expect(applied()).toEqual({
+      ...SETTINGS,
+      speed: 2,
+      hand: { clearance: 12, handling: 0.5, travel: 1.45 },
+    });
+  });
+
+  it('montre et rend le geste du fichier, sans y toucher', () => {
+    const settings = { ...SETTINGS, hand: { clearance: 15, handling: 0.6, travel: 2 } };
+    open(settings);
+    expect(shown()).toEqual(['15', '0.6', '2']);
+    set(2, 'Vitesse des gestes');
+    expect(applied().hand).toEqual({ clearance: 15, handling: 0.6, travel: 2 });
+
+    set(3, 'Vitesse du trajet', 'Geste');
+    expect(applied().hand).toEqual({ clearance: 15, handling: 0.6, travel: 3 });
+    expect(settings.hand.travel).toBe(2);
+  });
+
+  it.each([
+    ['Hauteur (mm)', 'clearance'],
+    ['Saisie (s)', 'handling'],
+    ['Vitesse du trajet', 'travel'],
+  ] as const)('garde le geste dans ses bornes, de cran en cran : %s', (name, key) => {
+    const [min, max, step] = HAND_LIMITS[key];
+    for (const [asked, given] of [[-1000, min], [1000, max], [min + 1.4 * step, min + step]] as const) {
+      set(asked, name, 'Geste');
+      expect(applied().hand?.[key]).toBeCloseTo(given, 9);
+    }
   });
 
   it('montre la vue où la main a mené la caméra, sans l’appliquer de nouveau', () => {

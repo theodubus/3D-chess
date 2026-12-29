@@ -4,12 +4,15 @@ import { describe, expect, it } from 'vitest';
 import { EXAMPLES } from '../game/examples';
 import type { Gesture } from '../game/gestures';
 import { asideAfter, positionAfter, readPgn } from '../game/pgn';
+import { Playback } from '../game/playback';
 import { type Position, positionOf } from '../game/position';
 import specialMoves from '../game/special-moves.pgn?raw';
 import { STEP_SECONDS, StepClock } from '../game/steps';
 import { BOARD, BOARD_SIDE, squareCenter } from './board';
+import { HAND_LIMITS } from './carry';
 import { PieceMesh, PieceSet, asidePlace, createPieces } from './pieces';
 import { createScene } from './scene';
+import type { Hand } from './settings';
 import { TABLE } from './table';
 
 const startingPieces = createPieces(positionOf(new Chess())).children.filter(
@@ -125,6 +128,15 @@ function radiusOf({ geometry }: PieceMesh): number {
 function heightOf({ geometry }: PieceMesh): number {
   geometry.computeBoundingBox();
   return geometry.boundingBox?.max.y ?? NaN;
+}
+
+const sizes = new Map<PieceMesh['geometry'], { radius: number; height: number }>();
+
+/** La place que prend une pièce, mesurée une fois par forme. */
+function extentOf(mesh: PieceMesh): { radius: number; height: number } {
+  const size = sizes.get(mesh.geometry) ?? { radius: radiusOf(mesh), height: heightOf(mesh) };
+  sizes.set(mesh.geometry, size);
+  return size;
 }
 
 /** Les pièces du départ que chess.js n'a plus, par leur nom dans la scène. */
@@ -467,6 +479,273 @@ describe('PieceSet', () => {
     expect(() => {
       pieces.begin({ kind: 'move', from: 'e7', to: 'e5' });
     }).toThrow('un autre est en cours');
+  });
+});
+
+/**
+ * Joue ces gestes en entier, chacun annonçant le suivant, et rend la place de tous à
+ * chaque pas, et le pas où finit chaque geste.
+ */
+function film(pieces: PieceSet, gestures: readonly Gesture[], eachStep?: () => void) {
+  const all = [...pieces.children, ...pieces.aside.children].filter((child) => child instanceof PieceMesh);
+  const places = () => new Map(all.map((mesh) => [mesh, mesh.position.clone()]));
+  const steps = [places()];
+  const ends = gestures.map((gesture, index) => {
+    pieces.begin(gesture, gestures[index + 1]);
+    for (let done = false; !done; ) {
+      done = pieces.step();
+      steps.push(places());
+      eachStep?.();
+    }
+    return steps.length - 1;
+  });
+  return { steps, ends };
+}
+
+/** Joue une prise en entier, et dit quelle pièce prend l'autre, et quand celle-ci s'en va. */
+function capture(pieces: PieceSet, [remove, move]: readonly Gesture[]) {
+  if (remove?.kind !== 'remove' || move?.kind !== 'move') throw new Error('ce n’est pas une prise');
+  const at = (square: Square) => {
+    const mesh = meshesOf(pieces).find(({ position }) => position.equals(squareCenter(square)));
+    if (!mesh) throw new Error(`aucune pièce en ${square}`);
+    return mesh;
+  };
+  const taker = at(move.from);
+  const taken = at(remove.square);
+  const { steps, ends: [leaves] } = film(pieces, [remove, move]);
+  return { taker, taken, steps, leaves };
+}
+
+/** Les pas où cette pièce bouge, comptés à partir de 1. */
+function movingSteps(steps: Map<PieceMesh, Vector3>[], mesh: PieceMesh): number[] {
+  return steps.flatMap((places, step) => {
+    const before = steps[step - 1]?.get(mesh);
+    return before && !places.get(mesh)?.equals(before) ? [step] : [];
+  });
+}
+
+/** Les pièces, et l'échiquier, que touchent celles qui bougent. */
+function touchedBy({ steps }: Pick<ReturnType<typeof film>, 'steps'>): string[] {
+  const touched = new Set<string>();
+  const moving = [...(steps[0]?.keys() ?? [])].filter((mesh) => movingSteps(steps, mesh).length > 0);
+  for (const places of steps) {
+    for (const mesh of moving) {
+      const at = places.get(mesh) ?? new Vector3(NaN);
+      const { radius, height } = extentOf(mesh);
+      const overBoard = Math.max(Math.abs(at.x), Math.abs(at.z)) < BOARD_SIDE / 2 + radius;
+      if (overBoard && at.y < BOARD.thickness - 1e-9) touched.add(`${mesh.name}, échiquier`);
+      for (const [other, otherAt] of places) {
+        const size = extentOf(other);
+        if (other === mesh || Math.hypot(at.x - otherAt.x, at.z - otherAt.z) >= radius + size.radius) continue;
+        if (at.y < otherAt.y + size.height && otherAt.y < at.y + height) touched.add(`${mesh.name}, ${other.name}`);
+      }
+    }
+  }
+  return [...touched];
+}
+
+/** Le pas où cette pièce est à un centimètre de son départ : on voit qu'elle a bougé. */
+function movedAt(steps: Map<PieceMesh, Vector3>[], mesh: PieceMesh): number {
+  const start = steps[0]?.get(mesh) ?? new Vector3(NaN);
+  return steps.findIndex((places) => (places.get(mesh)?.distanceTo(start) ?? 0) >= 0.01);
+}
+
+// Des pièces voisines, ou presque, dont l'une vient droit sur l'autre : aucun départ ne
+// laisse celle qui prend bouger la première. Les deux partent alors ensemble.
+const TOGETHER = ['Qxa1+', 'Bxb5+', 'Rxd7'];
+
+describe('une prise', () => {
+  it.each(EXAMPLES)('se mène d’un seul mouvement, la pièce qui prend d’abord, sans que rien se touche : $name', ({ pgn }) => {
+    const game = readPgn(pgn);
+    const pieces = createPieces(game.start);
+    let captures = 0;
+    for (const { san, gestures } of game.plies) {
+      if (!san.includes('x')) {
+        for (const gesture of gestures) perform(pieces, gesture);
+        continue;
+      }
+      captures += 1;
+      const played = capture(pieces, gestures);
+      const taking = movingSteps(played.steps, played.taker);
+      const leaving = movingSteps(played.steps, played.taken);
+      const [departure = NaN] = leaving;
+
+      // Ni l'une ni l'autre ne s'arrête en chemin, et l'une part avant que l'autre se pose.
+      expect(taking, san).toEqual(taking.map((_, index) => index + 1));
+      expect(leaving, san).toEqual(leaving.map((_, index) => departure + index));
+      expect(departure, san).toBeGreaterThan(1);
+      // Et cela se voit ; sinon, à moins d'un vingtième de seconde près.
+      const lead = movedAt(played.steps, played.taken) - movedAt(played.steps, played.taker);
+      expect(lead * STEP_SECONDS, san).toBeGreaterThanOrEqual(TOGETHER.includes(san) ? -0.05 : 0);
+      expect(departure, san).toBeLessThan(taking.length);
+      expect(played.leaves, san).toBe(departure);
+      expect(played.steps, san).toHaveLength(1 + Math.max(taking.length, departure + leaving.length - 1));
+      expect(touchedBy(played), san).toEqual([]);
+      for (const gesture of gestures.slice(2)) perform(pieces, gesture);
+    }
+    expect(captures).toBeGreaterThan(4);
+  });
+
+  it.each([
+    ['une dame dans un coin', 'w', 'a8', 'q', 47],
+    ['un pion au milieu', 'w', 'd4', 'p', 70],
+    ['un cavalier au milieu, pris par les noirs', 'b', 'e5', 'n', 70],
+  ] as const)('ne fait rien se toucher, d’où que vienne la pièce qui prend : %s', (_, color, square, taken, ways) => {
+    const pieces = new PieceSet();
+    const touched: string[] = [];
+    let captures = 0;
+    for (const type of ['n', 'b', 'r', 'q', 'k'] as const) {
+      const reach = new Chess();
+      reach.clear();
+      reach.put({ type, color }, square);
+      for (const from of SQUARES.filter((name) => name !== square && reach.isAttacked(name, color))) {
+        pieces.show(
+          new Map<Square, Piece>([
+            [from, { type, color }],
+            [square, { type: taken, color: color === 'w' ? 'b' : 'w' }],
+          ]),
+        );
+        const played = capture(pieces, [{ kind: 'remove', square }, { kind: 'move', from, to: square }]);
+        touched.push(...touchedBy(played).map((pair) => `${type}${from} : ${pair}`));
+        captures += 1;
+      }
+    }
+
+    expect(captures).toBe(ways);
+    expect(touched).toEqual([]);
+  });
+
+  it('laisse la pièce prise au ras de l’échiquier, sauf si l’autre vient droit sur elle', () => {
+    const highest = (from: Square) => {
+      const pieces = createPieces(
+        new Map<Square, Piece>([[from, { type: 'r', color: 'w' }], ['d4', { type: 'p', color: 'b' }]]),
+      );
+      const { taken, steps } = capture(pieces, [{ kind: 'remove', square: 'd4' }, { kind: 'move', from, to: 'd4' }]);
+      return Math.max(...steps.map((places) => places.get(taken)?.y ?? NaN)) - BOARD.thickness;
+    };
+
+    // Les pièces que prennent les blancs sortent à leur droite.
+    for (const from of ['a4', 'd1', 'd8'] as const) expect(highest(from), from).toBeLessThan(0.02);
+    for (const from of ['e4', 'h4'] as const) {
+      expect(highest(from), from).toBeGreaterThan(0.05);
+      expect(highest(from), from).toBeLessThan(0.09);
+    }
+  });
+
+  it('laisse toutes les pièces posées, coup par coup, quand la lecture s’arrête', () => {
+    const game = readPgn(specialMoves);
+    const pieces = new PieceSet();
+    createScene(pieces).updateMatrixWorld();
+    const playback = new Playback(pieces, game);
+    for (const [index, { san }] of game.plies.entries()) {
+      playback.next();
+      while (playback.moving) playback.advance(1 / 60);
+
+      expect(seenOn(pieces), san).toEqual(positionAfter(game, index + 1));
+      const jumped = createPieces(positionAfter(game, index + 1), asideAfter(game, index + 1));
+      expect(laidAside(pieces), san).toEqual(laidAside(jumped));
+    }
+  });
+
+  it('s’abandonne en chemin comme tout autre geste', () => {
+    const pieces = createPieces(positionOf(new Chess()));
+    createScene(pieces).updateMatrixWorld();
+    const [remove, move] = [{ kind: 'remove', square: 'e7' }, { kind: 'move', from: 'e2', to: 'e7' }] as const;
+    pieces.begin(remove, move);
+    for (let step = 0; step < 20; step += 1) pieces.step();
+    pieces.show(positionOf(new Chess()));
+
+    expect(pieces.step()).toBe(false);
+    expect(seenOn(pieces)).toEqual(positionOf(new Chess()));
+    perform(pieces, remove);
+    expect(perform(pieces, move)).toBeGreaterThan(1);
+  });
+
+  it('ne laisse commencer que le geste annoncé, tant qu’elle dure', () => {
+    const pieces = createPieces(positionOf(new Chess()));
+    const move: Gesture = { kind: 'move', from: 'e2', to: 'e7' };
+    pieces.begin({ kind: 'remove', square: 'e7' }, move);
+    while (!pieces.step());
+
+    expect(() => {
+      pieces.begin({ kind: 'move', from: 'd2', to: 'd4' });
+    }).toThrow('un autre est en cours');
+    expect(perform(pieces, move)).toBeGreaterThan(1);
+    expect(perform(pieces, { kind: 'move', from: 'd2', to: 'd4' })).toBeGreaterThan(1);
+  });
+
+  it.each([
+    ['rien à prendre', 'e4', 'e2', 'e4', 'e4'],
+    ['rien pour prendre', 'e7', 'e4', 'e7', 'e4'],
+    ['la pièce prise elle-même', 'e7', 'e7', 'e5', 'e7'],
+    ['une troisième pièce à l’arrivée', 'e7', 'e2', 'd7', 'd7'],
+  ] as const)('refuse une prise impossible, sans rien changer : %s', (_, square, from, to, wrong) => {
+    const pieces = createPieces(positionOf(new Chess()));
+    createScene(pieces).updateMatrixWorld();
+
+    expect(() => {
+      pieces.begin({ kind: 'remove', square }, { kind: 'move', from, to });
+    }).toThrow(new RegExp(`geste impossible.*${wrong}`));
+    expect(seenOn(pieces)).toEqual(positionOf(new Chess()));
+    expect(perform(pieces, { kind: 'remove', square: 'e7' })).toBeGreaterThan(1);
+    expect(perform(pieces, { kind: 'move', from: 'e2', to: 'e7' })).toBeGreaterThan(1);
+  });
+});
+
+describe('la main', () => {
+  const [take, land] = [{ kind: 'remove', square: 'd4' }, { kind: 'move', from: 'e4', to: 'd4' }] as const;
+  /** Une pièce blanche à côté d'une dame : pour la prendre, elle vient droit sur elle. */
+  const facing = (type: 'r' | 'q' | 'k') =>
+    new Map<Square, Piece>([['e4', { type, color: 'w' }], ['d4', { type: 'q', color: 'b' }]]);
+
+  it('mène jusqu’au bout la prise qu’elle a commencée, et change au geste suivant', () => {
+    const [kept, changed] = [createPieces(facing('r')), createPieces(facing('r'))];
+    const { steps } = film(kept, [take, land]);
+    const slow = film(changed, [take, land], () => {
+      changed.hand = { clearance: 20, handling: 1, travel: 0.5 };
+    }).steps;
+    const placesOf = (places: Map<PieceMesh, Vector3>[]) => places.map((each) => [...each.values()]);
+
+    expect(placesOf(slow)).toEqual(placesOf(steps));
+    const back: Gesture = { kind: 'move', from: 'd4', to: 'e4' };
+    // Une case de 5,5 cm, et deux fois la hauteur : 0,45 seconde, puis 1,27.
+    expect(perform(kept, back) * STEP_SECONDS).toBeCloseTo(0.35 + 1.4 * (0.055 + 0.016), 1);
+    expect(perform(changed, back) * STEP_SECONDS).toBeCloseTo(1 + 2.8 * (0.055 + 0.04), 1);
+  });
+
+  const ends = (name: keyof Hand) => HAND_LIMITS[name].slice(0, 2);
+  const corners: Hand[] = ends('clearance').flatMap((clearance) =>
+    ends('handling').flatMap((handling) => ends('travel').map((travel) => ({ clearance, handling, travel }))),
+  );
+
+  const pieces = new PieceSet();
+  const crowd = positionOf(new Chess('r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1'));
+
+  // Les prises les plus serrées, un roque et un cavalier au milieu d'autres pièces.
+  it.each(corners)('ne fait rien se toucher, réglée à ses bornes : %j', (hand) => {
+    pieces.hand = hand;
+    for (const type of ['r', 'q', 'k'] as const) {
+      pieces.show(facing(type));
+      expect(touchedBy(film(pieces, [take, land])), type).toEqual([]);
+    }
+
+    pieces.show(crowd);
+    const crowded = film(pieces, [
+      { kind: 'move', from: 'e1', to: 'g1' },
+      { kind: 'move', from: 'h1', to: 'f1' },
+      { kind: 'move', from: 'b6', to: 'c8' },
+      { kind: 'remove', square: 'f6' },
+      { kind: 'move', from: 'f3', to: 'f6' },
+    ]);
+    expect(touchedBy(crowded)).toEqual([]);
+
+    pieces.show(positionOf(new Chess('4k3/8/8/8/8/8/8/5RKR w - - 0 1')));
+    const over = film(pieces, [{ kind: 'move', from: 'h1', to: 'e1' }]);
+    const highest = Math.max(...over.steps.flatMap((places) => [...places.values()].map(({ y }) => y)));
+
+    expect(touchedBy(over)).toEqual([]);
+    // Une tour qui survole un roi passe au-dessus de lui, de cette hauteur.
+    expect(highest - BOARD.thickness - extentOf(find('white-king')).height).toBeCloseTo(hand.clearance / 1000, 3);
   });
 });
 

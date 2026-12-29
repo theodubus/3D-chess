@@ -1,7 +1,7 @@
 <!-- socle: couche=backlog zone=publique -->
 # B-0013 — Regarder les nouveaux gestes et les pièces prises dans la page en ligne, et dire si elle te va
 
-> statut : ouvert · pour : humain · origine : J-2026-12-29-AI · lu : backlog@dcfdbece
+> statut : fait · pour : humain · origine : J-2026-12-29-AI · lu : backlog@dcfdbece · ref : ce commit
 
 Théo avait trouvé les gestes peu naturels, les pièces levées trop haut, et les pièces mangées
 disparues. Les trois ont changé (ADR-0006@cfb4d352, ADR-0007@d081ced8). La page à regarder :
@@ -23,4 +23,4 @@ B-0002@36ceab91, et ouvre le travail sur la partie jouée en direct par ShallowR
 
 ## Satisfait quand
 
-- [ ] Théo dit que les gestes et les pièces prises lui vont, ou ce qui cloche
+- [x] Théo dit que les gestes et les pièces prises lui vont, ou ce qui cloche

@@ -1,0 +1,7 @@
+{
+  "near": { "azimuth": 24.2, "elevation": 34.4, "radius": 0.36, "x": 0, "z": 0 },
+  "far": { "azimuth": 24.2, "elevation": 34.4, "radius": 1, "x": 0, "z": 0 },
+  "turns": 0,
+  "light": { "azimuth": 41.6, "elevation": 53, "key": 2.6, "ambient": 0.9 },
+  "speed": 1
+}

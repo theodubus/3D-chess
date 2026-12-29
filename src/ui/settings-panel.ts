@@ -1,5 +1,6 @@
 import { GUI } from 'lil-gui';
 import { LIMITS } from '../scene/camera';
+import { HAND, HAND_LIMITS } from '../scene/carry';
 import type { Settings, View } from '../scene/settings';
 import { elementOf } from './element';
 
@@ -18,7 +19,7 @@ function written(settings: Settings): string {
 }
 
 /**
- * Le panneau où l'on règle la vue, les lumières et la vitesse, replié au départ. Il
+ * Le panneau où l'on règle la vue, les lumières et le geste, replié au départ. Il
  * rend tous les réglages à chaque changement, et les copie pour qui les garde.
  */
 export function connectSettingsPanel(
@@ -41,8 +42,17 @@ export function connectSettingsPanel(
   light.add(tuned.light, 'elevation', 15, 90, 1).name('Hauteur');
   light.add(tuned.light, 'ambient', 0, 3, 0.1).name('Ambiante');
 
+  const hand = { ...HAND, ...tuned.hand };
+  const gesture = gui.addFolder('Geste');
+  gesture.add(hand, 'clearance', ...HAND_LIMITS.clearance).name('Hauteur (mm)');
+  gesture.add(hand, 'handling', ...HAND_LIMITS.handling).name('Saisie (s)');
+  gesture.add(hand, 'travel', ...HAND_LIMITS.travel).name('Vitesse du trajet');
+
   gui.add(tuned, 'speed', 0.25, 4, 0.05).name('Vitesse des gestes');
-  gui.onChange(() => {
+  gui.onChange(({ object }) => {
+    // Un geste auquel on n'a pas touché reste hors des réglages : ce sera celui de la
+    // page, même s'il change un jour.
+    if (object === hand) tuned.hand = hand;
     apply(tuned);
   });
 
