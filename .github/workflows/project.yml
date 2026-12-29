@@ -1,5 +1,7 @@
 # La CI du projet : ce que celle du socle ne lance pas (lint, types,
 # construction), et les tests, pour qu'un seul workflow dise si la page tient.
+# Sur la branche par défaut, il publie ensuite sur GitHub Pages la page même
+# qu'il vient de juger, jamais une autre construction.
 name: Projet
 
 on:
@@ -31,3 +33,29 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+      - uses: actions/upload-pages-artifact@v5
+        if: github.event_name == 'push'
+        with:
+          path: dist
+
+  publish:
+    name: Projet — publication sur GitHub Pages
+    needs: check
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    # Une publication commencée va au bout : annulée, elle laisserait le site
+    # dans un état incertain. La suivante attend son tour.
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    # Ces droits ne valent que pour cette tâche, qui n'exécute aucun code du
+    # dépôt ni de ses dépendances.
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
