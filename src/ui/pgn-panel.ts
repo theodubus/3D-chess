@@ -1,3 +1,4 @@
+import { EXAMPLES } from '../game/examples';
 import { type Game, PgnError, readPgn } from '../game/pgn';
 import { firstGame } from '../game/pgn-text';
 import { elementOf } from './element';
@@ -6,8 +7,8 @@ import { elementOf } from './element';
 export type OnGame = (game: Game, others: boolean) => void;
 
 /**
- * Le volet où coller un PGN, ou en ouvrir un depuis un fichier. Un texte refusé
- * y dit pourquoi, et la partie en cours n'en sait rien.
+ * Le volet où choisir une partie en exemple, coller un PGN, ou en ouvrir un depuis un
+ * fichier. Un texte refusé y dit pourquoi, et la partie en cours n'en sait rien.
  */
 export function connectPgnPanel(onGame: OnGame): void {
   const opener = elementOf('#pgn-open', HTMLButtonElement);
@@ -20,8 +21,9 @@ export function connectPgnPanel(onGame: OnGame): void {
     panel.hidden = !open;
     opener.setAttribute('aria-expanded', String(open));
     problem.hidden = true;
-    if (open) text.focus();
-    else opener.focus();
+    if (!open) opener.focus();
+    // Au doigt, viser le texte ouvrirait le clavier, par-dessus les exemples.
+    else if (!window.matchMedia('(pointer: coarse)').matches) text.focus();
   };
   const refuse = (message: string) => {
     problem.textContent = message;
@@ -40,6 +42,17 @@ export function connectPgnPanel(onGame: OnGame): void {
     toggle(false);
     onGame(game, others);
   };
+
+  for (const { name, about, pgn } of EXAMPLES) {
+    const button = document.createElement('button');
+    const details = document.createElement('small');
+    details.textContent = about;
+    button.append(name, details);
+    button.addEventListener('click', () => {
+      read(pgn);
+    });
+    elementOf('#examples', HTMLElement).append(button);
+  }
 
   opener.addEventListener('click', () => {
     toggle(panel.hasAttribute('hidden'));

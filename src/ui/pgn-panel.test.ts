@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import html from '../../index.html?raw';
+import { EXAMPLES } from '../game/examples';
 import { readPgn } from '../game/pgn';
 import { elementOf } from './element';
 import { type OnGame, connectPgnPanel } from './pgn-panel';
@@ -29,7 +30,36 @@ beforeEach(() => {
   connectPgnPanel(onGame);
 });
 
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
 describe('connectPgnPanel', () => {
+  it('propose les parties en exemple, et rend celle qu’on choisit', () => {
+    const buttons = () => [...document.querySelectorAll<HTMLButtonElement>('#examples button')];
+    expect(buttons().map((button) => button.textContent)).toEqual(
+      EXAMPLES.map(({ name, about }) => name + about),
+    );
+    expect(buttons()[2]?.querySelector('small')?.textContent).toBe('Morphy – Brunswick et Isouard, 1858');
+
+    for (const [index, { pgn }] of EXAMPLES.entries()) {
+      click('#pgn-open');
+      buttons()[index]?.click();
+      expect(onGame).toHaveBeenLastCalledWith(readPgn(pgn), false);
+      expect(panel().hidden).toBe(true);
+    }
+    expect(onGame).toHaveBeenCalledTimes(EXAMPLES.length);
+  });
+
+  it('n’ouvre pas le clavier d’un téléphone, qui couvrirait les exemples', () => {
+    const matchMedia = vi.fn((query: string) => ({ matches: query === '(pointer: coarse)' }));
+    vi.stubGlobal('matchMedia', matchMedia);
+    click('#pgn-open');
+
+    expect(panel().hidden).toBe(false);
+    expect(document.activeElement).not.toBe(elementOf('#pgn-text', HTMLTextAreaElement));
+  });
+
   it('ouvre et ferme le volet, le dit aux lecteurs d’écran, et y mène le clavier', () => {
     const opener = elementOf('#pgn-open', HTMLButtonElement);
     expect(panel().hidden).toBe(true);
