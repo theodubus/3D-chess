@@ -6,3 +6,9 @@
 Les deux tâches changent le même geste, dans `src/scene/pieces.ts` et `src/scene/carry.ts`, et ses
 tests. T-0012 d'abord, que Théo a vue ; T-0013 ensuite, qui rend réglable le geste une fois fixé. Le
 lot clos, une entrée lui redemande de juger les prises, dernière case de B-0002.
+
+## Revues
+
+### Passe 1 — 2026-12-29
+
+Commits : 4974e1d..2505def
