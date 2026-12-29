@@ -31,7 +31,7 @@ export function connectSettingsPanel(
 
   const view = gui.addFolder('Vue');
   view.add(tuned.near, 'azimuth', -180, 180).decimals(0).name('Autour');
-  view.add(tuned.near, 'elevation', LIMITS.elevation, 90).decimals(0).name('Hauteur');
+  view.add(tuned.near, 'elevation', LIMITS.lowest, LIMITS.highest).decimals(0).name('Hauteur');
   view.add(tuned.near, 'radius', 0.1, LIMITS.radius).decimals(2).name('Éloignement');
   view.add(tuned, 'turns', 0, 4, 0.1).name('Tours par minute');
 

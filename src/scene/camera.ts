@@ -14,7 +14,9 @@ const TARGET_HEIGHT = TABLE.height + BOARD.thickness + 0.03;
  * visé, donc au-dessus de la table, et au plus bas et au plus près, au-dessus du roi.
  */
 export const LIMITS = {
-  elevation: 12,
+  lowest: 12,
+  /** À la verticale exacte, plus rien ne dirait de quel côté de la table on est. */
+  highest: 89.9,
   distance: 0.4,
   /** Le plus grand rayon d'une vue : au-delà, la table se perd au loin. */
   radius: 1.5,
@@ -34,7 +36,8 @@ export class TableCamera extends PerspectiveCamera {
     // Glisser à deux doigts déplace le point visé à plat, jamais sous la table.
     this.controls.screenSpacePanning = false;
     this.controls.minDistance = LIMITS.distance;
-    this.controls.maxPolarAngle = MathUtils.degToRad(90 - LIMITS.elevation);
+    this.controls.minPolarAngle = MathUtils.degToRad(90 - LIMITS.highest);
+    this.controls.maxPolarAngle = MathUtils.degToRad(90 - LIMITS.lowest);
     this.controls.maxDistance = this.distanceFor(LIMITS.radius);
     this.place(view);
   }
@@ -58,7 +61,7 @@ export class TableCamera extends PerspectiveCamera {
     this.position
       .setFromSphericalCoords(
         this.distanceFor(radius),
-        MathUtils.degToRad(90 - elevation),
+        MathUtils.degToRad(90 - Math.min(elevation, LIMITS.highest)),
         MathUtils.degToRad(azimuth),
       )
       .add(this.controls.target);

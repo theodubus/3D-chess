@@ -407,11 +407,14 @@ describe('les réglages', () => {
     expect(renderer.render).toHaveBeenCalledTimes(drawn);
   });
 
-  it('redonnent la même image, copiés puis remis dans le fichier de configuration', async () => {
+  it.each([
+    ['de biais', 45],
+    ['à la verticale', 200],
+  ])('redonnent la même image, copiés puis remis dans le fichier de configuration : %s', async (_, up) => {
     const writeText = vi.fn<(text: string) => Promise<void>>().mockResolvedValue();
     vi.stubGlobal('navigator', { clipboard: { writeText } });
     tune('Éloignement', 0.55);
-    drag(-130, 45);
+    drag(-130, up);
     tune('Principale', 3.4);
     settle();
     const view = lastView();

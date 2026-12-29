@@ -7,3 +7,11 @@ Les deux tâches qui restent à B-0002, avant que Théo ne juge le lien : elles 
 `index.html` et `src/ui/page.ts`. T-0009 d'abord, que Théo a demandée (D-0005, D-0006) ; T-0008
 ensuite, dont les parties se rangent dans le volet du PGN. Le lot clos, une entrée pour Théo :
 valider le lien, dernière case de B-0002.
+
+## Revues
+
+### Passe 1 — 2026-12-29
+
+Commits : b8994ca..fe77acf
+- Bloquant : à la verticale exacte, l'angle autour de la table se perdait, et la vue copiée ne se redonnait pas
+- Ouvre : rien

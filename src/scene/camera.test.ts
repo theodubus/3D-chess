@@ -165,6 +165,20 @@ describe('TableCamera', () => {
     expectView(camera, view);
   });
 
+  it('garde son angle autour de la table jusqu’à la verticale, même arrondi au millième', () => {
+    const { camera, drag } = held({ ...SETTINGS.near, azimuth: 130, elevation: 90 });
+    expect(camera.current.azimuth).toBeCloseTo(130, 6);
+    expect(camera.current.elevation).toBeGreaterThan(89);
+
+    camera.place({ ...SETTINGS.near, azimuth: 130 });
+    drag(0, 400);
+    const { azimuth, elevation, ...rest } = camera.current;
+    const rounded = (value: number) => Math.round(value * 1000) / 1000;
+    camera.place({ ...rest, azimuth: rounded(azimuth), elevation: rounded(elevation) });
+    expect(camera.current.azimuth).toBeCloseTo(130, 6);
+    expect(camera.current.elevation).toBeCloseTo(elevation, 6);
+  });
+
   it('garde sa vue quand l’image change de forme', () => {
     const { camera, drag } = held();
     drag(70, 20);
@@ -259,7 +273,7 @@ describe('TableCamera', () => {
     const camera = new TableCamera({ azimuth: 10, elevation: -20, radius: 9, x: 3, z: 0 });
     expectView(camera, {
       azimuth: 10,
-      elevation: LIMITS.elevation,
+      elevation: LIMITS.lowest,
       radius: LIMITS.radius,
       x: LIMITS.pan,
       z: 0,
