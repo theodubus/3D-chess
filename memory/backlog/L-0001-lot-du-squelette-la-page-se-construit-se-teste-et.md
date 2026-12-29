@@ -6,3 +6,9 @@
 Les deux tâches prêtes de B-0001 : elles posent ensemble les mêmes fichiers de
 configuration (`package.json`, ESLint, TypeScript, Vite), que le workflow du projet lance.
 T-0003, la publication, attend un réglage de Théo (B-0008) et reste hors du lot.
+
+## Revues
+
+### Passe 1 — 2026-12-29
+
+Commits : 28699bc..69d3ff5

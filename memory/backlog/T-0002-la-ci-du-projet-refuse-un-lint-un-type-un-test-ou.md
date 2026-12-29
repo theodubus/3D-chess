@@ -6,7 +6,17 @@
 Un workflow du projet, à côté de celui du socle, qui ne lance ni lint, ni vérification
 des types, ni construction : le mettre dans l'adaptateur demanderait l'accord de Théo.
 
+## Modèle de menace
+
+Ce que le workflow arrête : un changement de bonne foi qui casse une règle de lint, un type,
+un test ou la construction ; la pull request a alors une CI rouge.
+
+Ce qu'il laisse passer : une page qui se construit mais s'affiche mal ou pas du tout, que
+seule une capture regardée montre ; un changement qui assouplit les réglages de lint, des
+types ou le workflow lui-même, que voit la revue ; la fusion malgré un rouge, `main`
+n'exigeant que la CI du socle.
+
 ## Fait quand
 
 - [ ] le workflow est vert sur la pull request du squelette
-- [ ] chacune des quatre étapes, lancée en local sur une erreur introduite exprès, échoue ; le journal le relève
+- [x] chacune des quatre étapes, lancée en local sur une erreur introduite exprès, échoue ; le journal le relève
