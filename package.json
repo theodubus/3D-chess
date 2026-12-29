@@ -13,8 +13,10 @@
     "build": "vite build",
     "preview": "vite preview",
     "lint": "eslint .",
-    "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "typecheck": "tsc --noEmit && tsc --noEmit -p scripts",
+    "test": "vitest run",
+    "engine": "node scripts/engine/build.ts",
+    "check:engine": "node scripts/engine/check.ts"
   },
   "dependencies": {
     "chess.js": "^1.4.0",
@@ -25,6 +27,7 @@
     "@eslint/js": "^10.0.1",
     "@stryker-mutator/core": "^10.3.0",
     "@stryker-mutator/vitest-runner": "^10.3.0",
+    "@types/node": "^22.20.8",
     "@types/three": "^0.188.0",
     "eslint": "^10.17.0",
     "happy-dom": "^21.0.4",

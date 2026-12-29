@@ -10,7 +10,7 @@ par le moteur ShallowRed, compilé en WebAssembly et jamais modifié ici.
   enchaîne, sans connaître la scène ; `src/scene/` construit la scène, joue les gestes et la
   dessine. Tout est testé sans navigateur, chaque test à côté de son module.
 - **Commandes** : `npm ci`, puis `npm run dev` (la page), `lint`, `typecheck`, `test`,
-  `build`, `preview` (la page construite). `.github/workflows/project.yml` lance lint,
+  `build`, `preview` (la page construite), `engine` (le moteur, sans quoi tout marche). `.github/workflows/project.yml` lance lint,
   types, tests et construction sur chaque pull request, puis publie la page à chaque
   fusion : https://theodubus.github.io/3D-chess/.
 - **Avant de concevoir ou d'écrire du code**, lire le cadrage,

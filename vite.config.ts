@@ -21,6 +21,6 @@ export default defineConfig({
     license: { fileName: 'licences.txt' },
   },
   test: {
-    include: ['src/**/*.test.ts'],
+    include: ['src/**/*.test.ts', 'scripts/**/*.test.ts'],
   },
 });

@@ -3,5 +3,5 @@
   "testRunner": "vitest",
   "mutate": ["src/**/*.ts", "!src/**/*.test.ts"],
   "reporters": ["json", "clear-text"],
-  "ignorePatterns": [".socle", ".claude", "memory", "dist"]
+  "ignorePatterns": [".socle", ".claude", "memory", "dist", "public/engine"]
 }

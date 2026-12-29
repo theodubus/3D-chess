@@ -1,7 +1,7 @@
 <!-- socle: couche=backlog zone=publique -->
 # T-0020 — Construire le moteur à un commit épinglé, et ne publier que s'il répond comme le binaire
 
-> statut : ouvert · origine : J-2026-12-29-BD · besoin : B-0003 · lu : backlog@4b073a78
+> statut : en cours · origine : J-2026-12-29-BD · besoin : B-0003 · lu : backlog@4b073a78
 
 Le cadrage le demande (F-0006@b551c1da) : le module se construit depuis https://github.com/theodubus/chess à
 un commit épinglé, avec ses propres commandes (`ui/dev/build-wasm.mjs`), et ne se publie que si
@@ -18,7 +18,7 @@ page construite sans eux rejoue les PGN. `.github/workflows/project.yml` n'est p
 
 ## Fait quand
 
-- [ ] une commande du projet construit les modules au commit épinglé, écrit à un seul endroit, et les compare au binaire
+- [x] une commande du projet construit les modules au commit épinglé, écrit à un seul endroit, et les compare au binaire
 - [ ] la CI les construit, ou les prend de son cache, et refuse de publier une page dont un module diffère du binaire ou manque
-- [ ] les tests, la page de développement et la construction marchent sans les modules
-- [ ] le README dit d'où vient le moteur, sous quelle licence, et comment changer de commit
+- [x] les tests, la page de développement et la construction marchent sans les modules
+- [x] le README dit d'où vient le moteur, sous quelle licence, et comment changer de commit
