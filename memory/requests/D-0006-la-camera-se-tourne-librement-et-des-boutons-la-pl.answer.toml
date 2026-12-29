@@ -1,0 +1,10 @@
+# Réponse humaine donnée dans la conversation, consignée par l'agent avec
+# le texte exact de l'humain (`citation`). Relue avec le diff.
+# Elle porte sur le texte exact de D-0006-la-camera-se-tourne-librement-et-des-boutons-la-pl.md, dont l'empreinte suit.
+reponse = "valider"
+texte = ""
+par = "Théo"
+date = "2026-12-29"
+canal = "conversation"
+citation = "Et sinon on peut pas être en free cam, avec des boutons pour placer la cam en mode loin ou près ? \n\nLa session suivante a commencé, tu peux lui transmettre"
+empreinte = "sha256:0061851b365168bc6b128e129e5abb7097791af34771370d64c7883ce42128e1"
