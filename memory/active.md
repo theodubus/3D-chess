@@ -10,6 +10,6 @@ du projet, est en cours.
 
 ## Prochaines étapes
 
-1. Finir L-0001 : la revue, puis la pull request.
-2. Publier la page (T-0003), dès que Théo a activé GitHub Pages (B-0008).
-3. Dès que Théo valide D-0004, réunir sa branche `theodubus-patch-1` à celle de l'agent.
+1. Finir L-0001 : la relecture, réunir la branche `theodubus-patch-1` (D-0004 validée), le
+   push, la pull request, sa CI.
+2. Publier la page (T-0003) : GitHub Pages est activé.
