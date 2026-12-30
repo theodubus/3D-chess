@@ -1,10 +1,11 @@
-import { Chess } from 'chess.js';
+import { Chess, type Color, type Piece } from 'chess.js';
 import { MathUtils, type Object3D, Raycaster, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
 import { loadPlayerModel, seeSkin } from '../../test/player-model';
 import { SeatedTable } from '../../test/seated-table';
 import { positionOf } from '../game/position';
 import { TableCamera } from './camera';
+import { createPieces } from './pieces';
 import { SETTINGS } from './settings';
 
 const { scene, play, white, black, pieces } = new SeatedTable(await loadPlayerModel(), positionOf(new Chess()));
@@ -65,6 +66,26 @@ describe.each([['Près', SETTINGS.near], ['Loin', SETTINGS.far]] as const)('la v
       }
       // Le haut d'un pion peut en mordre un coin.
       expect(hidden / looked).toBeLessThan(0.1);
+    });
+
+    it('laisse lire les deux cadrans quand quinze pièces de chaque camp sont sorties', () => {
+      const taken = (color: Color): Piece[] =>
+        (['q', 'r', 'r', 'b', 'b', 'n', 'n', 'p', 'p', 'p', 'p', 'p', 'p', 'p', 'p'] as const).map((type) => ({ color, type }));
+      const crowded = createPieces(new Map(), { w: taken('w'), b: taken('b') }).aside;
+      crowded.position.copy(pieces.aside.position);
+      crowded.updateMatrixWorld(true);
+      expect(crowded.children).toHaveLength(30);
+      const caster = new Raycaster();
+      for (const dial of dials) {
+        for (const x of [-0.04, 0, 0.04]) {
+          for (const y of [-0.015, 0.015]) {
+            const toward = dial.localToWorld(new Vector3(x, y, 0.001)).sub(camera.position);
+            caster.set(camera.position, toward.clone().normalize());
+            caster.far = toward.length();
+            expect(caster.intersectObject(crowded, true)).toEqual([]);
+          }
+        }
+      }
     });
   });
 });

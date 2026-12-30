@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { STEP_SECONDS } from '../game/steps';
 import {
   type Carry,
+  EVERY,
   type Exit,
   type Extent,
   HAND,
@@ -209,6 +210,31 @@ describe('une pièce qui ne va pas tout droit', () => {
     expect(planCarry(from, to, post(0), 0, HAND, way).lift).toBeCloseTo(0.008, 9);
     expect(planCarry(from, to, post(0.2), 0, HAND, way)).toMatchObject({ way, lift: expect.closeTo(0.108, 9) as number });
     expect(planCarry(from, to, post(0)).lift).toBeCloseTo(0.108, 9);
+  });
+});
+
+describe('une pièce qu’une autre pousse', () => {
+  const pushed: Carry = { ...carry, lift: 0.06, pushed: [0, 0.1, 0.5, 1] };
+
+  it('va d’une image à la suivante comme on le lui dit, sans quitter l’échiquier', () => {
+    const steps = carrySteps(pushed);
+    expect(steps).toBe(3 * EVERY);
+    const shareAt = (step: number) => {
+      const { position, scale } = carryPose(pushed, step / steps);
+      expect(position.y).toBeCloseTo(0.02, 12);
+      expect(scale).toBe(1);
+      return position.distanceTo(carry.from) / carry.from.distanceTo(carry.to);
+    };
+    [0, 0.1, 0.5, 1].forEach((share, image) => {
+      expect(shareAt(image * EVERY)).toBeCloseTo(share, 9);
+    });
+    // Entre deux images, tout droit de l'une à l'autre.
+    expect(shareAt(1.5 * EVERY)).toBeCloseTo(0.3, 9);
+  });
+
+  it('attend sur sa case avant de partir, et reste au bout ensuite', () => {
+    expect(carryPose(pushed, -0.4).position).toEqual(carry.from);
+    expect(carryPose(pushed, 1).position).toEqual(carry.to);
   });
 });
 

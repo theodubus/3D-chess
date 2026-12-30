@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { type Object3D, Vector3 } from 'three';
+import { MathUtils, type Object3D, Vector3 } from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { isSkinned } from '../src/scene/skeleton';
 
@@ -16,6 +16,18 @@ export function boneAt(body: Object3D, name: string): Vector3 {
   const bone = body.getObjectByName(`DEF-${name}`);
   if (!bone) throw new Error(`os absent : ${name}`);
   return bone.getWorldPosition(new Vector3());
+}
+
+/** L'angle entre cet avant-bras et sa main, en degrés, là où three.js les place : 0 pour un poignet droit. */
+export function wristAt(body: Object3D, side: 'right' | 'left'): number {
+  // Dans ce modèle, un os va le long de son axe y.
+  const [fore, hand] = ['forearm', 'hand'].map((name) => {
+    const bone = body.getObjectByName(`DEF-${name}${side === 'right' ? 'R' : 'L'}`);
+    if (!bone) throw new Error(`os absent : ${name}`);
+    bone.updateWorldMatrix(true, false);
+    return new Vector3().setFromMatrixColumn(bone.matrixWorld, 1);
+  });
+  return MathUtils.radToDeg(fore?.angleTo(hand ?? fore) ?? NaN);
 }
 
 /** Montre chaque point de la peau, là où three.js le dessine, avec l'os qui le mène le plus. */

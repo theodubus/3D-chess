@@ -1,5 +1,5 @@
 import type { Color, Piece, PieceSymbol, Square } from 'chess.js';
-import { type BufferGeometry, Group, Mesh, MeshStandardMaterial, Path, Vector2, Vector3 } from 'three';
+import { type BufferGeometry, Group, MathUtils, Mesh, MeshStandardMaterial, Path, Vector2, Vector3 } from 'three';
 import { type Aside, type Row, emptyAside, freePlace, takeBack } from '../game/aside';
 import type { Gesture } from '../game/gestures';
 import type { Position } from '../game/position';
@@ -17,6 +17,7 @@ import {
 } from './carry';
 import { createPieceGeometry } from './piece-shapes';
 import { type Profile, depthIn, profileOf } from './profile';
+import { type Sidestep, type Way, seekPush, waysFrom } from './push';
 import { type Search, finish } from './search';
 import type { Hand } from './settings';
 import { TABLE } from './table';
@@ -28,17 +29,10 @@ const FINGER = 0.018;
 const BULGE = 1.25;
 // Plus loin de son axe qu'aucune pièce ne s'étend.
 const WIDEST = 0.028;
-// À une main, la pièce prise ne bouge que si l'autre en est à cette distance, en mètres, où les doigts
-// l'atteignent, et vite.
-const NEAR = 0.08;
-const QUICK = 0.08;
-// Jusqu'où elle s'écarte, en plus de la place des deux pièces, et de quel côté, en radians depuis les
-// derniers doigts.
-const ROOMS = [2 * GAP, 0.018, 0.03];
-const TURNS = [0, 0.35, -0.35, 0.7, -0.7, 1.05, -1.05, 1.4, -1.4, 1.8, -1.8, 2.4, -2.4, 2.8, -2.8, Math.PI];
-// De combien en combien de pas on regarde si les deux se touchent.
-const EVERY = 4;
-// Elle arrive aussi moins vite que sur une case vide : les doigts ont deux pièces à placer.
+// Un plus grand bond d'une image à la suivante, en mètres, et la pièce prise n'a plus l'air poussée : l'autre lui
+// arrive par-dessus.
+const SUDDEN = 0.009;
+// Une pièce qui en pousse une autre arrive moins vite que sur une case vide : les doigts ont deux pièces à placer.
 const CAREFUL = 0.55;
 
 const NAMES: Record<PieceSymbol, string> = {
@@ -54,9 +48,13 @@ const NAMES: Record<PieceSymbol, string> = {
 // dos, ne se reconnaît pas, et la caméra le voit ainsi de profil.
 const FACING: Record<Color, number> = { w: Math.PI / 7, b: (8 * Math.PI) / 7 };
 
-// Où se posent les pièces sorties de l'échiquier : en files le long de son bord,
-// serrées sans se toucher.
-const ASIDE = { fromBoard: 0.035, fromMiddle: 0.03, spacing: 0.048, perFile: 6 };
+// Où se posent les pièces sorties de l'échiquier : en files le long de son bord, serrées sans se toucher.
+// Les blanches laissent le milieu à la pendule, et la place d'une main entre elle et la première.
+const ASIDE = { fromBoard: 0.035, spacing: 0.048 };
+const FILES: Record<Color, { fromMiddle: number; perFile: number }> = {
+  w: { fromMiddle: 0.09, perFile: 5 },
+  b: { fromMiddle: 0.03, perFile: 6 },
+};
 
 /** Une chose posée sur la table, au-dessus de laquelle les pièces passent. */
 export interface Obstacle {
@@ -84,13 +82,6 @@ export class PieceMesh extends Mesh<BufferGeometry, MeshStandardMaterial> {
 /** La forme d'un type de pièce, et sa place : toutes celles de ce type les partagent. */
 interface Form extends Extent {
   geometry: BufferGeometry;
-}
-
-/** Comment s'écarte une pièce prise : son trajet, le pas où elle part, et ce qu'elle touche encore, en mètres. */
-export interface Sidestep {
-  carry: Carry;
-  delay: number;
-  left: number;
 }
 
 /** De combien une pièce prise, posée là à ce pas, entre dans la main qui porte l'autre. */
@@ -134,8 +125,8 @@ export class PieceSet extends Group {
   private standing = new Map<Square, PieceMesh>();
   /** Les pièces en l'air ; d'une prise, celle qui prend, puis l'autre. */
   private carrying: Carrying[] = [];
-  /** Comment peut s'écarter la pièce que prend une seule main, au mieux d'abord. */
-  private escapes: Carry[] = [];
+  /** Vers où peut glisser la pièce que pousse une seule main, au mieux d'abord. */
+  private ways: Way[] = [];
   /** Le second geste d'une prise, déjà mené avec le premier, tant qu'on ne l'a pas commencé. */
   private ahead: Gesture | undefined;
 
@@ -190,9 +181,7 @@ export class PieceSet extends Group {
           this.ahead = following;
           return;
         }
-        const mesh = pick(this.standing, gesture.square);
-        const { to, land } = this.wayOut(mesh);
-        this.carry(mesh, this.planTo(to, mesh), land);
+        this.carryAside(pick(this.standing, gesture.square));
         return;
       }
       case 'move': {
@@ -244,7 +233,13 @@ export class PieceSet extends Group {
   momentOf(mesh: PieceMesh, after: number): Moment {
     const led = this.carrying.find((carrying) => carrying.mesh === mesh);
     if (!led) return { after, at: mesh.position.clone(), last: true };
-    return { after, at: carryPose(led.carry, Math.min(1, after / led.steps)).position, last: after >= led.steps };
+    return { after, at: carryPose(led.carry, this.shareOf(mesh, after)).position, last: after >= led.steps };
+  }
+
+  /** Quelle part de son trajet a faite cette pièce, maintenant ou tant de pas après son départ ; posée, tout. */
+  shareOf(mesh: PieceMesh, after?: number): number {
+    const led = this.carrying.find((carrying) => carrying.mesh === mesh);
+    return led ? MathUtils.clamp((after ?? led.step) / led.steps, 0, 1) : 1;
   }
 
   /** Tant d'instants du trajet de cette pièce en l'air, du départ à l'arrivée. */
@@ -317,8 +312,8 @@ export class PieceSet extends Group {
   }
 
   /**
-   * Une prise d'une seule main : elle mène la pièce qui prend, écarte l'autre du bout des doigts, et
-   * repart avec elle vers la table.
+   * Une prise d'une seule main : elle mène la pièce qui prend, qui pousse l'autre, puis repart avec celle-ci vers la
+   * table. Si l'autre ne peut pas se pousser, elle l'emporte d'abord, et revient jouer.
    */
   private captureByHand(square: Square, from: Square, to: Square): void {
     const taker = pick(this.standing, from);
@@ -329,9 +324,7 @@ export class PieceSet extends Group {
       moving -= 1;
       if (moving > 0) return;
       // En passant, la pièce prise ne gênait pas : elle attendait sur sa case.
-      const last = taken ?? pick(this.standing, square);
-      const out = this.wayOut(last);
-      this.carry(last, this.planTo(out.to, last), out.land);
+      this.carryAside(taken ?? pick(this.standing, square));
     };
     const hand = { ...this.hand, travel: CAREFUL * this.hand.travel };
     this.carry(taker, { ...this.planTo(squareCenter(to), taker), hand }, () => {
@@ -339,9 +332,26 @@ export class PieceSet extends Group {
       settle();
     });
     if (!taken) return;
-    this.escapes = this.escapesFor(taken, taker, square);
-    this.carry(taken, this.escapes[0] as Carry, settle);
-    this.stepAside(this.sidestep());
+    this.ways = this.waysFor(taken, taker);
+    this.carry(taken, { from: taken.position.clone(), to: taken.position.clone(), lift: 0, scaleFrom: 1 }, settle);
+    const plan = this.sidestep();
+    if (plan.left === 0 && plan.leap < SUDDEN) {
+      this.stepAside(plan);
+      return;
+    }
+    // L'autre lui tombe dessus, ou des voisines la serrent.
+    this.carrying = [];
+    this.standing.set(from, taker);
+    this.carryAside(taken, () => this.carryTo(to, pick(this.standing, from)));
+  }
+
+  /** Emporte cette pièce hors de l'échiquier ; `then`, ce qui commence alors. */
+  private carryAside(mesh: PieceMesh, then: () => void = () => undefined): void {
+    const { to, land } = this.wayOut(mesh);
+    this.carry(mesh, this.planTo(to, mesh), () => {
+      land();
+      then();
+    });
   }
 
   /** Vrai si une même main mène deux pièces, dont l'une doit s'écarter. */
@@ -350,7 +360,7 @@ export class PieceSet extends Group {
   }
 
   /**
-   * Comment la pièce prise s'écarte de celle qui arrive, tout contre et au plus bas, au dernier moment.
+   * Comment la pièce prise s'écarte de celle qui arrive : elle glisse devant elle, tout contre et au dernier moment.
    * `touched` dit de combien elle entre dans la main qui porte l'autre, à ce pas, si elle est là : elle
    * s'en écarte aussi, et sinon le plan dit ce qu'il en reste.
    */
@@ -362,42 +372,13 @@ export class PieceSet extends Group {
   *seekSidestep(touched: Pushing = () => 0): Search<Sidestep> {
     const [taker, taken] = this.carrying;
     if (!taker || !taken) throw new Error('aucune prise en cours');
-    const reach = this.formOf(taken.mesh.piece.type).radius + this.formOf(taker.mesh.piece.type).radius;
-    const home = taken.carry.from;
-    const steps = Array.from({ length: Math.floor(taker.steps / EVERY) }, (_, index) => EVERY * index).concat(taker.steps);
-    const arriving = new Map(steps.map((step) => [step, carryPose(taker.carry, step / taker.steps).position]));
-    /** De combien elle toucherait l'autre pièce ou la main, posée là à ce pas. */
-    const through = (step: number, at: Vector3) => {
-      const other = arriving.get(step) ?? taker.carry.to;
-      const beside = reach + GAP - Math.hypot(other.x - at.x, other.z - at.z);
-      const above = other.y - at.y - this.formOf(taken.mesh.piece.type).height;
-      return Math.max(0, Math.min(beside, GAP - above), touched(step, taken.mesh, at));
-    };
-    const near = steps.filter((step) => (arriving.get(step) ?? home).distanceTo(taker.carry.to) < NEAR);
-    // Au plus tard, elle part juste avant que l'autre l'atteigne.
-    const departures: number[] = [];
-    for (const step of near) {
-      yield;
-      if (through(step, home) > 0) break;
-      departures.unshift(step);
-    }
-    if (departures.length === near.length) departures.shift();
-    let best: Sidestep = { carry: taken.carry, delay: near[0] ?? 0, left: Infinity };
-    for (const carry of this.escapes) {
-      const length = carrySteps(carry);
-      for (const delay of departures) {
-        let left = 0;
-        for (const step of near) {
-          if (step <= delay) continue;
-          yield;
-          left += through(step, carryPose(carry, Math.min(1, (step - delay) / length)).position);
-          if (left >= best.left) break;
-        }
-        if (left < best.left) best = { carry, delay, left };
-        if (left === 0) return best;
-      }
-    }
-    return best;
+    return yield* seekPush(
+      taken.carry.from,
+      this.formOf(taken.mesh.piece.type),
+      { ...this.formOf(taker.mesh.piece.type), carry: taker.carry, steps: taker.steps },
+      this.ways,
+      (step, at) => touched(step, taken.mesh, at),
+    );
   }
 
   /** Suit ce plan : la pièce prise s'écartera ainsi. */
@@ -406,35 +387,17 @@ export class PieceSet extends Group {
     if (taken) Object.assign(taken, { carry, step: -delay, steps: carrySteps(carry) });
   }
 
-  /**
-   * Les façons dont la pièce prise peut s'écarter pendant que la main pose l'autre, de la meilleure à la
-   * moins bonne : tout contre, du côté des derniers doigts, au plus bas, et pas là d'où l'autre arrive.
-   */
-  private escapesFor(taken: PieceMesh, taker: PieceMesh, square: Square): Carry[] {
-    const at = squareCenter(square);
-    const top = this.topUnder(taken.piece);
-    const reach = this.formOf(taken.piece.type).radius + this.formOf(taker.piece.type).radius;
-    const coming = taker.position.clone().sub(at).setY(0).normalize();
-    // Les derniers doigts sont à la droite de qui prend.
-    const right = taker.piece.color === 'w' ? 1 : -1;
-    const above = this.hand.clearance / 1000;
-    const hand = { ...this.hand, handling: QUICK };
-    const escapes = ROOMS.flatMap((room) =>
-      TURNS.map((turn) => {
-        const side = new Vector3(right * Math.cos(turn), 0, right * Math.sin(turn));
-        const to = at.clone().addScaledVector(side, reach + room);
-        to.y = top(to) + above;
-        // Le trajet est court : quelques endroits disent s'il doit passer par-dessus une voisine.
-        const lift = Math.max(0, ...[0.25, 0.5, 0.75].map((share) => {
-          const between = at.clone().lerp(to, share);
-          return top(between) + above - between.y;
-        }));
-        // Un centimètre plus haut vaut mieux que barrer la route de l'autre.
-        const cost = to.y + lift + room + 0.03 * Math.max(0, side.dot(coming)) + 0.005 * Math.abs(turn);
-        return { carry: { from: at, to, lift, scaleFrom: 1, hand }, cost };
-      }),
-    );
-    return escapes.sort((one, other) => one.cost - other.cost).map(({ carry }) => carry);
+  /** Vers où la pièce prise peut glisser quand l'autre la pousse, du mieux au moins bien. */
+  private waysFor(taken: PieceMesh, taker: PieceMesh): Way[] {
+    const { position: home, piece } = taken;
+    const top = this.topUnder(piece);
+    const { radius } = this.formOf(piece.type);
+    const push = home.clone().sub(taker.position).setY(0).normalize();
+    const ahead = new Vector3(0, 0, taker.piece.color === 'w' ? -1 : 1);
+    return waysFrom(home.clone(), push, ahead, (at) => {
+      const within = Math.max(Math.abs(at.x), Math.abs(at.z)) + radius <= BOARD_SIDE / 2;
+      return within && top(at) <= at.y;
+    });
   }
 
   /** La pièce qui prend part aussitôt, et l'autre lui laisse la place à temps. */
@@ -598,9 +561,9 @@ function pose({ mesh, carry, step, steps }: Carrying): void {
 export function asidePlace(color: Color, place: number): Vector3 {
   // Les blancs, qui prennent les noires, ont les z positifs, et les x positifs à leur droite.
   const side = color === 'b' ? 1 : -1;
-  const file = Math.floor(place / ASIDE.perFile);
-  const x = BOARD_SIDE / 2 + ASIDE.fromBoard + file * ASIDE.spacing;
-  const z = ASIDE.fromMiddle + (place % ASIDE.perFile) * ASIDE.spacing;
+  const { fromMiddle, perFile } = FILES[color];
+  const x = BOARD_SIDE / 2 + ASIDE.fromBoard + Math.floor(place / perFile) * ASIDE.spacing;
+  const z = fromMiddle + (place % perFile) * ASIDE.spacing;
   return new Vector3(side * x, 0, side * z);
 }
 

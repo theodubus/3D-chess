@@ -1,5 +1,7 @@
 import type { Color } from 'chess.js';
 import {
+  BoxGeometry,
+  type BufferGeometry,
   ExtrudeGeometry,
   Group,
   MathUtils,
@@ -12,23 +14,32 @@ import {
   Vector2,
   type Vector3,
 } from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { formatTime } from '../../vendor/shallowred/src/GameClock';
 import type { Obstacle } from './pieces';
 
 /**
- * La pendule, en mètres, dans le repère de l'échiquier : une tente à deux pans, posée à la
- * gauche des blancs. L'autre moitié de ce côté est aux pièces prises, et l'autre côté les
- * aurait devant elle, vue de chez les blancs.
+ * La pendule, en mètres, dans le repère de l'échiquier : une tente à deux pans, posée à la gauche des
+ * blancs, au milieu de ce côté : aucun des deux joueurs n'en est plus près. Les pièces prises se rangent
+ * à côté d'elle.
  */
 export const CLOCK = {
   x: -0.309,
-  z: 0.064,
+  z: 0,
   width: 0.098,
   depth: 0.106,
-  height: 0.088,
-  /** La profondeur de son arête, en haut. */
-  ridge: 0.018,
+  /** Jusqu'en haut de la bascule que frappera une main. */
+  height: 0.1,
+  /** La profondeur qu'auraient ses pans, prolongés jusque-là. */
+  ridge: 0.012,
 } as const;
+
+/** La hauteur où s'arrêtent ses pans, et où commence la bascule. */
+const ROOF = 0.088;
+/** La barre qu'on frappe, un bout devant chaque joueur : sa hauteur au milieu, et de combien elle penche, en radians. */
+const ROCKER = { length: 0.092, thickness: 0.005, depth: 0.01, at: 0.0945, tilt: 0.065 };
+/** L'étrier qui la porte, au milieu du toit. */
+const YOKE = { width: 0.01, depth: 0.012 };
 
 const DIAL = { width: 0.092, height: 0.043, apart: 0.0455 };
 /** La hauteur d'un chiffre ; le reste d'un chiffre se compte en parts de cette hauteur. */
@@ -107,16 +118,22 @@ class Dial extends Group {
   }
 }
 
+/** De combien la pendule est profonde à cette hauteur : ses pans se rejoignent vers le haut. */
+function depthOf(height: number): number {
+  return MathUtils.lerp(CLOCK.depth, CLOCK.ridge, Math.min(1, height / CLOCK.height));
+}
+
 /** Une pendule à deux temps, lisible de chez les blancs comme de chez les noirs, jusqu'à 99:59. */
 export class TableClock extends Group implements Obstacle {
   private readonly dials: Record<Color, Dial>[] = [];
+  private readonly rocker = createRocker();
 
   constructor() {
     super();
     this.name = 'clock';
     this.position.set(CLOCK.x, 0, CLOCK.z);
-    this.add(createBody());
-    const run = (CLOCK.depth - CLOCK.ridge) / 2;
+    this.add(createBody(), this.rocker);
+    const run = (CLOCK.depth - depthOf(ROOF)) / 2;
     for (const [near, far, turn] of [
       ['w', 'b', 0],
       ['b', 'w', Math.PI],
@@ -124,8 +141,8 @@ export class TableClock extends Group implements Obstacle {
       const side = new Group();
       side.rotation.y = turn;
       const face = new Group();
-      face.position.set(0, CLOCK.height / 2, CLOCK.depth / 2 - run / 2 + 0.0004);
-      face.rotation.x = -Math.atan(run / CLOCK.height);
+      face.position.set(0, ROOF / 2, CLOCK.depth / 2 - run / 2 + 0.0004);
+      face.rotation.x = -Math.atan(run / ROOF);
       // Le temps de chacun est du côté où il est assis.
       const dials = { [near]: new Dial(near), [far]: new Dial(far) } as Record<Color, Dial>;
       dials[near].position.y = -DIAL.apart / 2;
@@ -140,9 +157,12 @@ export class TableClock extends Group implements Obstacle {
 
   /**
    * Montre le temps qui reste à chacun, en millisecondes, et lequel des deux tourne ; vrai si
-   * l'image en est changée.
+   * l'image en est changée. La bascule est en bas du côté de qui vient de jouer, et y reste tant
+   * que rien ne tourne.
    */
   show(remaining: Record<Color, number>, running: Color | null): boolean {
+    // Tournée vers l'échiquier, elle a ses x positifs du côté des noirs.
+    if (running) this.rocker.rotation.z = running === 'w' ? -ROCKER.tilt : ROCKER.tilt;
     const changes = this.dials.flatMap(({ w, b }) => [
       w.show(formatTime(remaining.w), running === 'w'),
       b.show(formatTime(remaining.b), running === 'b'),
@@ -161,9 +181,7 @@ export class TableClock extends Group implements Obstacle {
     const { y } = at;
     if (!this.visible || y < 0) return 0;
     const { x, z } = this.seen(at);
-    // Ses pans se rejoignent vers le haut.
-    const half = MathUtils.lerp(CLOCK.depth, CLOCK.ridge, Math.min(1, y / CLOCK.height)) / 2;
-    return Math.max(0, margin + Math.min(CLOCK.width / 2 - Math.abs(x), half - Math.abs(z), CLOCK.height - y));
+    return Math.max(0, margin + Math.min(CLOCK.width / 2 - Math.abs(x), depthOf(y) / 2 - Math.abs(z), CLOCK.height - y));
   }
 
   /** Un point de la table, vu de dessus et de la pendule, qui est tournée vers qui la lit. */
@@ -175,21 +193,33 @@ export class TableClock extends Group implements Obstacle {
 }
 
 function createBody(): Mesh {
-  const [foot, ridge] = [CLOCK.depth / 2, CLOCK.ridge / 2];
+  const [foot, roof] = [CLOCK.depth / 2, depthOf(ROOF) / 2];
   const profile = new Shape([
     new Vector2(-foot, 0),
     new Vector2(foot, 0),
-    new Vector2(ridge, CLOCK.height),
-    new Vector2(-ridge, CLOCK.height),
+    new Vector2(roof, ROOF),
+    new Vector2(-roof, ROOF),
   ]);
-  const geometry = new ExtrudeGeometry(profile, { depth: CLOCK.width, bevelEnabled: false });
-  geometry.translate(0, 0, -CLOCK.width / 2);
-  geometry.rotateY(Math.PI / 2);
-  const body = new Mesh(geometry, new MeshStandardMaterial({ color: 0x3b2a20, roughness: 0.5 }));
-  body.name = 'clock-body';
-  body.castShadow = true;
-  body.receiveShadow = true;
-  return body;
+  const tent = new ExtrudeGeometry(profile, { depth: CLOCK.width, bevelEnabled: false });
+  tent.translate(0, 0, -CLOCK.width / 2);
+  tent.rotateY(Math.PI / 2);
+  const yoke = new BoxGeometry(YOKE.width, CLOCK.height - ROOF, YOKE.depth).toNonIndexed();
+  yoke.translate(0, (CLOCK.height + ROOF) / 2, 0);
+  return createPart('clock-body', mergeGeometries([tent, yoke]), 0x3b2a20);
+}
+
+function createRocker(): Mesh {
+  const rocker = createPart('clock-rocker', new BoxGeometry(ROCKER.length, ROCKER.thickness, ROCKER.depth), 0xc79a52);
+  rocker.position.y = ROCKER.at;
+  return rocker;
+}
+
+function createPart(name: string, geometry: BufferGeometry, color: number): Mesh {
+  const part = new Mesh(geometry, new MeshStandardMaterial({ color, roughness: 0.5 }));
+  part.name = name;
+  part.castShadow = true;
+  part.receiveShadow = true;
+  return part;
 }
 
 /** Un temps écrit, `4:59`, centré sur l'origine. */

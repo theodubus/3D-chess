@@ -9,13 +9,15 @@ import {
   EASY,
   type Grasp,
   HOLDS,
+  between,
   handAt,
-  seekGrasp,
   touch,
   turned,
 } from './grasp';
+import { type Hold, type Place as Along, seekHold, steady, turnedBy } from './hold';
 import { Habits, MIDDLE, type Place } from './habits';
-import type { PieceMesh, PieceSet, Pushing, Sidestep } from './pieces';
+import type { PieceMesh, PieceSet, Pushing } from './pieces';
+import type { Sidestep } from './push';
 import { TABLE } from './table';
 import type { Search } from './search';
 import { type Touched, type Trip, checkTrip, handOf, seekTrip, stepsOf } from './trip';
@@ -73,6 +75,9 @@ const DOWN = 0.75;
 const MARGIN = 0.003;
 /** De combien ses doigts serrent la pièce qu'ils prennent, tiennent ou lâchent, en mètres. */
 const PINCHED = 0.002;
+// De combien une pièce avance au plus, en mètres, entre deux endroits où l'on regarde comment la main la tient : moins que
+// la tête d'une pièce.
+const STRIDE = 0.012;
 // Plus loin d'elle, en mètres, ils ne la serrent plus : ils l'évitent comme les autres.
 const NEAR = 0.015;
 
@@ -180,19 +185,19 @@ export class Seat {
    * est celle qu'elle vient de poser. Si l'autre main quitte le menton, celle-ci attend qu'elle soit
    * presque à la table.
    */
-  *seek(side: Side, mesh: PieceMesh, left?: PieceMesh): Search<Grasp> {
-    const grasp = yield* this.graspFor(side, mesh);
+  *seek(side: Side, mesh: PieceMesh, left?: PieceMesh): Search<Hold> {
+    const hold = yield* this.holdFor(side, mesh);
     const other = this.trips[otherSide(side)];
     const least = other?.from.chin ? DOWN * (other.steps - other.step) : 0;
-    yield* this.goTo(side, this.handOn(side, mesh, mesh.position, grasp), left ? [mesh, left] : [mesh], least);
+    yield* this.goTo(side, this.handOn(side, mesh, mesh.position, hold.take), left ? [mesh, left] : [mesh], least);
     // L'autre, qui part au même instant, ne savait pas encore que le dos se pencherait ainsi.
     if (yield* this.review(otherSide(side))) yield* this.review(side);
-    return grasp;
+    return hold;
   }
 
   /** Tient la pièce ainsi, là où elle est. */
-  hold(side: Side, mesh: PieceMesh, grasp: Grasp): void {
-    this.put(side, this.handOn(side, mesh, mesh.position, grasp));
+  hold(side: Side, mesh: PieceMesh, hold: Hold): void {
+    this.put(side, this.holdOn(side, mesh, mesh.position, hold, this.pieces.shareOf(mesh)));
   }
 
   /** Ramène la main au repos ; `left` est la pièce qu'elle vient de poser. */
@@ -322,50 +327,66 @@ export class Seat {
     return (at) => close.reduce((depth, solid) => Math.max(depth, solid(at)), solids(at));
   }
 
-  /** La prise qui passe le mieux de bout en bout du trajet de cette pièce. */
-  private *graspFor(side: Side, mesh: PieceMesh): Search<Grasp> {
-    const { pieces } = this;
+  /** La même main à cette part du trajet : elle passe d'une prise à l'autre pendant que la pièce est en l'air. */
+  private holdOn(side: Side, mesh: PieceMesh, at: Vector3, hold: Hold, share: number, open = 0): HandPosture {
+    const turned = turnedBy(hold, share);
+    if (turned === 0) return this.handOn(side, mesh, at, hold.take, open);
+    const last = this.handOn(side, mesh, at, hold.put, open);
+    return turned === 1 ? last : between(this.handOn(side, mesh, at, hold.take, open), last, turned);
+  }
+
+  /** Comment la main tient le mieux cette pièce, de bout en bout de son trajet. */
+  private *holdFor(side: Side, mesh: PieceMesh): Search<Hold> {
+    const { pieces, body } = this;
     const around = this.watch(side);
     const solids = pieces.solids(MARGIN, pieces.inAir);
     const reaching = stepsOf(this.posture[side], this.handOn(side, mesh, mesh.position, EASY), 0.05);
-    // Les deux bouts d'abord, les doigts ouverts, puis le milieu : c'est là, entre d'autres pièces ou
-    // près d'un roi qui roque, qu'une prise se refuse le plus.
-    const places = [0, 12, 6, 1, 2, 3, 4, 5, 7, 8, 9, 10, 11];
-    const moments = pieces.momentsOf(mesh, 13);
-    const route = places.flatMap((place) => moments[place] ?? []);
-    const hands = route.map(({ at }, index) => (grasp: Grasp) => this.handOn(side, mesh, at, grasp, index < 2 ? 1 : 0));
-    const scenes = route.map(({ after, at }) => {
+    const sparse = pieces.momentsOf(mesh, 13);
+    const longest = Math.max(...sparse.map(({ at }, index) => at.distanceTo(sparse[index - 1]?.at ?? at)));
+    const finer = Math.max(1, Math.ceil(longest / STRIDE));
+    const moments = pieces.momentsOf(mesh, 12 * finer + 1);
+    const places = moments.map(({ after, at }, place): Along => {
+      const share = place / (moments.length - 1);
+      const hand = (hold: Hold) => this.holdOn(side, mesh, at, hold, share, share % 1 === 0 ? 1 : 0);
       const held = pieces.solid(mesh, at, -PINCHED);
-      return around(reaching + after, (point) => Math.max(solids(point), held(point)));
+      // Où seront alors les autres ne se calcule qu'à l'essai : tous d'un coup, ils arrêteraient l'image.
+      const scene = () => around(reaching + after, (point) => Math.max(solids(point), held(point)));
+      return {
+        share,
+        main: place % finer === 0,
+        strains: (grasp, elbows) => body.strainsFor({ ...scene().posture, [side]: hand(steady(grasp)) }, side, elbows),
+        attempt: (hold, enough) => {
+          const { posture, depth, others } = scene();
+          const sum = touch(body, { ...posture, [side]: hand(hold) }, side, depth, enough, others);
+          return { sum, strain: body.strainOf(side) };
+        },
+      };
     });
+    if (!pieces.pushing) return yield* seekHold(places);
 
     // Une prise : l'autre pièce s'écarte de cette main, et cela dépend de comment elle tient.
-    const plans = new Map<Grasp, Sidestep>();
-    const skinFor = (grasp: Grasp) => this.skinAlong(side, mesh, grasp);
-    const planFor = function* (grasp: Grasp): Search<Sidestep> {
-      const plan = plans.get(grasp) ?? (yield* pieces.seekSidestep(skinFor(grasp)));
-      plans.set(grasp, plan);
+    const plans = new Map<Hold, Sidestep>();
+    const skinFor = (hold: Hold) => this.skinAlong(side, mesh, hold);
+    const planFor = function* (hold: Hold): Search<Sidestep> {
+      const plan = plans.get(hold) ?? (yield* pieces.seekSidestep(skinFor(hold)));
+      plans.set(hold, plan);
       return plan;
     };
-    const leftBy = function* (grasp: Grasp): Search<number> {
-      return (yield* planFor(grasp)).left;
-    };
-    const chosen = yield* seekGrasp(this.body, this.posture, side, hands, solids, {
-      around: (place) => scenes[place] ?? around(0, solids),
-      last: pieces.pushing ? leftBy : undefined,
+    const chosen = yield* seekHold(places, function* (hold) {
+      return (yield* planFor(hold)).left;
     });
-    if (pieces.pushing) pieces.stepAside(yield* planFor(chosen));
+    pieces.stepAside(yield* planFor(chosen));
     return chosen;
   }
 
   /** De combien la main qui mène cette pièce ainsi entre dans une autre, à chaque pas du trajet. */
-  private skinAlong(side: Side, mesh: PieceMesh, grasp: Grasp): Pushing {
+  private skinAlong(side: Side, mesh: PieceMesh, hold: Hold): Pushing {
     const known = new Map<number, Vector3[]>();
     const skinAt = (step: number) => {
       const before = known.get(step);
       if (before) return before;
       const { at, last } = this.pieces.momentOf(mesh, step);
-      const hand = this.handOn(side, mesh, at, grasp, last ? 1 : 0);
+      const hand = this.holdOn(side, mesh, at, hold, this.pieces.shareOf(mesh, step), last ? 1 : 0);
       this.body.attempt(leaning({ ...this.posture, [side]: hand }));
       const skin: Vector3[] = [];
       this.body.feel(side, (point) => {

@@ -1,7 +1,7 @@
 <!-- socle: couche=backlog zone=publique -->
 # B-0022 — Un correctif de passation ne se retire plus une fois que le journal cite un fichier qu'il contient
 
-> statut : ouvert · origine : J-2026-12-30-I · pour : socle · lu : backlog@e4491bd0
+> statut : fait · origine : J-2026-12-30-I · pour : socle · lu : backlog@e4491bd0 · ref : ce commit
 
 Une passation portait un correctif, `essais.patch`, dont les fichiers n'ont jamais été commités pour eux-mêmes. Le journal, qui raconte la
 séance, cite l'un d'eux entre accents graves, « `saut.test.ts` rejoue le défaut », par son chemin entier. Le contrôle l'accepte tant que le
@@ -22,4 +22,4 @@ Vu avec le socle 0.7.0.
 
 ## Satisfait quand
 
-- [ ] l'humain a envoyé l'issue
+- [x] l'humain a envoyé l'issue

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { loadPlayerModel } from '../../test/player-model';
-import { playThrough, standing } from '../../test/seated-game';
+import { playThrough, playsNaturally, standing } from '../../test/seated-game';
 import { SeatedTable } from '../../test/seated-table';
 import { EXAMPLES } from '../game/examples';
 import { positionAfter, readPgn } from '../game/pgn';
@@ -21,7 +21,7 @@ describe.skipIf('STRYKER_MUTATOR_WORKER' in process.env).each(EXAMPLES.slice(0, 
     const playback = new Playback(play, game);
     // D'une traite, comme le bouton « Lecture » ; la partie finie, les mains rentrent encore.
     playback.play();
-    const { plies, led, heads } = await playThrough(
+    const played = await playThrough(
       table,
       playback,
       () => playback.moving || play.busy,
@@ -31,6 +31,7 @@ describe.skipIf('STRYKER_MUTATOR_WORKER' in process.env).each(EXAMPLES.slice(0, 
         if (plies > 0) expect(standing(expected)).toEqual(before ? standing(pieces) : []);
       },
     );
+    const { plies, led, heads } = played;
     const { things, self: themselves, trunk, arms: other, rival } = table.worst;
 
     expect(plies).toBe(game.plies.length);
@@ -46,5 +47,9 @@ describe.skipIf('STRYKER_MUTATOR_WORKER' in process.env).each(EXAMPLES.slice(0, 
     expect(other).toMatchObject({ depth: 0 });
     expect(rival).toMatchObject({ depth: 0 });
     expect(heads).toBeGreaterThan(0.45);
+    playsNaturally(played);
+    // Chaque prise de ces deux parties se pousse.
+    expect(played.pushes.length).toBeGreaterThan(8);
+    expect(played.takenFirst).toEqual([]);
   }, 60_000);
 });

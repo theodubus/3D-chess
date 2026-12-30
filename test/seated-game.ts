@@ -1,9 +1,11 @@
-import type { Vector3 } from 'three';
+import { MathUtils, Vector3 } from 'three';
 import { expect } from 'vitest';
 import { type Game, type Ply, positionAfter } from '../src/game/pgn';
 import { STEP_SECONDS } from '../src/game/steps';
 import { PieceMesh, type PieceSet, createPieces } from '../src/scene/pieces';
-import { boneAt } from './player-model';
+import { BOARD } from '../src/scene/board';
+import { TABLE } from '../src/scene/table';
+import { boneAt, wristAt } from './player-model';
 import { KINDS, type SeatedTable } from './seated-table';
 
 // Soixante mesures par seconde tant qu'une main va quelque part, dix quand les joueurs ne font que respirer.
@@ -19,6 +21,13 @@ const TOLERATED = { things: 0.003, self: 0.003, trunk: 0.003, arms: 0, rival: 0 
  * jusqu'à trente-quatre millimètres ; le coude suit aussi l'épaule, un peu plus. Au-delà, il saute.
  */
 const FASTEST_ELBOW = 0.045;
+
+/**
+ * Jusqu'où se casse un poignet qui tient une pièce, en degrés : autant que le demandent, au plus, les gestes de tous les
+ * jours, cinquante-quatre degrés en flexion et soixante en extension (Ryu et al., 1991). Mesuré : 53 au pire, et 36 au
+ * plus dans neuf coups sur dix ; avant T-0033, 120 et 75.
+ */
+export const MOST_BENT = 60;
 
 /** Où est chaque pièce sur l'échiquier. */
 export function standing(pieces: PieceSet): string[] {
@@ -42,6 +51,103 @@ interface Played {
   heads: number;
   /** Le plus grand bond d'un coude entre deux images, en mètres, et à quel moment. */
   elbows: { jump: number; at: string };
+  /** L'angle du poignet qui tient une pièce, au pire de chaque demi-coup, en degrés. */
+  wrists: Map<string, number>;
+  /** Les pièces prises qu'on a poussées, et les demi-coups où la main a emporté l'autre d'abord. */
+  pushes: Push[];
+  takenFirst: string[];
+}
+
+/** Ce qu'a fait une pièce prise que l'autre pousse. */
+interface Push {
+  at: string;
+  /** De combien elle a quitté l'échiquier, au pire, en mètres. */
+  lifted: number;
+  /** De combien elle s'écarte du sens du coup, en degrés. */
+  astray: number;
+  /** L'écart, quand elle part, avec la pièce ou la main qui vient la pousser, en mètres. */
+  ahead: number;
+}
+
+/** Suit les prises, pas à pas. */
+class Captures {
+  readonly pushes: Push[] = [];
+  readonly takenFirst: string[] = [];
+  private push: (Push & { home: Vector3; from: Vector3 }) | undefined;
+  private capture: { at: string; pushed: boolean } | undefined;
+
+  constructor(private readonly table: SeatedTable) {}
+
+  /** Un demi-coup commence. */
+  begin(ply: Ply, at: string): void {
+    this.end();
+    const [first, second] = ply.gestures;
+    // En passant, la pièce prise n'est pas sur la case d'arrivée : personne ne la pousse.
+    const taking = first?.kind === 'remove' && second?.kind === 'move' && first.square === second.to;
+    if (taking) this.capture = { at, pushed: false };
+  }
+
+  /** Le demi-coup est joué. */
+  end(): void {
+    if (this.capture && !this.capture.pushed) this.takenFirst.push(this.capture.at);
+    this.capture = undefined;
+  }
+
+  look(): void {
+    const { pieces, play } = this.table;
+    const [taker, taken] = pieces.inAir;
+    // Un coup préparé d'avance a déjà ses pièces en l'air ; seul compte celui que la main mène.
+    if (!pieces.pushing || !this.capture || !taker || !taken || play.leading?.holding !== taker) {
+      if (this.push) this.pushes.push(this.push);
+      this.push = undefined;
+      return;
+    }
+    this.capture.pushed = true;
+    this.push ??= {
+      at: this.capture.at,
+      home: taken.position.clone(),
+      from: taker.position.clone(),
+      lifted: 0,
+      astray: 0,
+      ahead: NaN,
+    };
+    const { push } = this;
+    const gone = taken.position.clone().sub(push.home);
+    push.lifted = Math.max(push.lifted, Math.abs(taken.position.y - BOARD.thickness));
+    if (gone.lengthSq() === 0) return;
+    const way = push.home.clone().sub(push.from).setY(0);
+    push.astray = MathUtils.radToDeg(way.angleTo(gone.setY(0)));
+    if (Number.isNaN(push.ahead)) push.ahead = this.between(taker, taken);
+  }
+
+  /** L'écart entre la pièce poussée et ce qui la pousse : l'autre pièce, ou la main qui la tient ; en mètres. */
+  private between(taker: PieceMesh, taken: PieceMesh): number {
+    const { leading } = this.table.play;
+    const apart = Math.hypot(taker.position.x - taken.position.x, taker.position.z - taken.position.z);
+    const beside = apart - radiusOf(taker) - radiusOf(taken);
+    if (!leading) return beside;
+    this.table.play.pose();
+    const turn = leading.color === 'w' ? 1 : -1;
+    const seen = new Vector3();
+    const reaches = (margin: number) => {
+      const solid = this.table.pieces.solid(taken, taken.position, margin);
+      let touched = false;
+      this.table[leading.color === 'w' ? 'white' : 'black'].feel(leading.side, ({ x, y, z }) => {
+        touched ||= solid(seen.set(turn * x, y - TABLE.height, turn * z)) > 0;
+        return touched;
+      });
+      return touched;
+    };
+    const margins = Array.from({ length: 40 }, (_, index) => index / 1000);
+    return Math.min(beside, margins.find(reaches) ?? Infinity);
+  }
+}
+
+function radiusOf({ geometry }: PieceMesh): number {
+  const { array } = geometry.getAttribute('position');
+  let radius = 0;
+  for (let at = 0; at < array.length; at += 3) radius = Math.max(radius, Math.hypot(array[at] ?? 0, array[at + 2] ?? 0));
+  return radius;
 }
 
 /**
@@ -60,6 +166,8 @@ export async function playThrough(
   let before: Ply | undefined;
   const elbows = { jump: 0, at: '' };
   let bent: { step: number; at: Vector3[] } | undefined;
+  const captures = new Captures(table);
+  const wrists = new Map<string, number>();
   for (let step = 0; ; step += 1) {
     const more = goOn();
     if (!(typeof more === 'boolean' ? more : await more)) break;
@@ -70,10 +178,12 @@ export async function playThrough(
       landed(plies, before);
       plies += 1;
       before = ply;
+      captures.begin(ply, nameOf(ply));
     }
+    captures.look();
     if (play.leading?.holding) led += 1;
     if (step % (play.busy ? EVERY.busy : EVERY.quiet) > 0) continue;
-    const at = ply ? `${String(ply.number)}${ply.color} ${ply.san}` : 'départ';
+    const at = ply ? nameOf(ply) : 'départ';
     table.measure(at);
     heads = Math.min(heads, boneAt(table.white, 'head').distanceTo(boneAt(table.black, 'head')));
     const now = [table.white, table.black].flatMap((body) => ['forearmL', 'forearmR'].map((bone) => boneAt(body, bone)));
@@ -82,8 +192,29 @@ export async function playThrough(
     const jump = Math.max(...now.map((elbow, index) => elbow.distanceTo(last[index] ?? elbow)));
     if (jump > elbows.jump) Object.assign(elbows, { jump, at });
     bent = { step, at: now };
+    if (!play.leading?.holding) continue;
+    const { color, side } = play.leading;
+    wrists.set(at, Math.max(wrists.get(at) ?? 0, wristAt(color === 'w' ? table.white : table.black, side)));
   }
-  return { plies, led, heads, elbows };
+  captures.end();
+  const { pushes, takenFirst } = captures;
+  return { plies, led, heads, elbows, wrists, pushes, takenFirst };
+}
+
+function nameOf({ number, color, san }: Ply): string {
+  return `${String(number)}${color} ${san}`;
+}
+
+/** Vérifie qu'aucun poignet ne se casse, et que chaque pièce poussée glisse devant ce qui la pousse. */
+export function playsNaturally({ plies, wrists, pushes }: Played): void {
+  expect(wrists.size).toBe(plies);
+  for (const [at, angle] of wrists) expect(angle, `poignet : ${at}`).toBeLessThan(MOST_BENT);
+  for (const { at, lifted, astray, ahead } of pushes) {
+    expect(lifted, `quitte l'échiquier : ${at}`).toBeLessThan(1e-9);
+    expect(astray, `s'écarte du coup : ${at}`).toBeLessThan(60);
+    // Elle part une image avant le contact, le temps de prendre sa vitesse.
+    expect(ahead, `part sans être touchée : ${at}`).toBeLessThan(0.012);
+  }
 }
 
 /** La même chose, et vérifie que rien ne se traverse, qu'aucun coude ne saute, et qu'à chaque demi-coup l'échiquier est celui de chess.js. */
@@ -103,5 +234,6 @@ export async function playsCleanly(
     expect(depth, `${kind} : ${at}`).toBeLessThanOrEqual(TOLERATED[kind]);
   }
   expect(played.elbows.jump, `un coude saute : ${played.elbows.at}`).toBeLessThan(FASTEST_ELBOW);
+  playsNaturally(played);
   return played;
 }

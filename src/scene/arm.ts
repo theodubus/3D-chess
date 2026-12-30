@@ -231,6 +231,13 @@ export class Arm {
     return at.add(along.applyAxisAngle(axis, forward));
   }
 
+  /** De combien le poignet se casse dans la dernière posture, en radians : l'angle de la main avec l'avant-bras. */
+  get strain(): number {
+    const [fore, hand] = [this.frames.get(this.fore), this.frames.get(this.hand)];
+    if (!fore || !hand) return 0;
+    return along.copy(Y).applyQuaternion(fore.turn).angleTo(axis.copy(Y).applyQuaternion(hand.turn));
+  }
+
   /** Plie le bras, le coude levé d'autant, ou d'un peu plus s'il passerait à travers la table. */
   private bend(shoulder: Vector3, wrist: Vector3, { elbow, behind }: HandPosture): Limb {
     const lifted = (angle: number) => {
