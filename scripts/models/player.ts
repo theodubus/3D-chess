@@ -1,10 +1,11 @@
 // Refait `src/scene/assets/player.glb` depuis le modèle de Quaternius : `node scripts/models/player.ts
 // AnimationLibrary_Godot_Standard.glb`. Garde la maille, le squelette et une pose assise, à la
-// taille voulue ; jette les animations et les textures. D'où vient la source : `ASSETS.md`.
+// taille voulue, et élargit les pouces ; jette les animations et les textures. D'où vient la source : `ASSETS.md`.
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { argv } from 'node:process';
 import { fileURLToPath } from 'node:url';
+import { MathUtils, Matrix4, Vector3 } from 'three';
 
 const SOURCE = '1b7bf67866360665426bb99e4c71bd619f19b408453c24e30f0c3071601eee5c';
 const ANIMATION = 'Sitting_Idle_Loop';
@@ -42,7 +43,7 @@ interface Model {
   scene: number;
   scenes: unknown[];
   nodes: Node[];
-  skins: { inverseBindMatrices: number }[];
+  skins: { inverseBindMatrices: number; joints: number[] }[];
   materials: unknown[];
   meshes: {
     name: string;
@@ -148,6 +149,67 @@ interface Vertex {
   weight: number[];
 }
 
+/** Une mesure le long d'un os : à tant de millimètres de son départ, tant de fois celle du modèle. */
+type Profile = readonly (readonly [at: number, times: number])[];
+// Les pouces du modèle ont la largeur du majeur, et se prennent pour un doigt de plus ; un vrai pouce est plus large d'un quart
+// environ que l'index à sa dernière articulation. Leurs deux phalanges grossissent donc, sans s'allonger, et seulement des
+// côtés que rien n'approche : `back`, vers le dos de la main, et `nail`, vers l'ongle, qui s'aplatit au bout. Vers la paume et
+// vers la pulpe, une main qui prend une pièce frôle ses voisines : un millimètre de plus lui faisait casser le poignet.
+const THUMB: Record<string, Record<'back' | 'nail', Profile>> = {
+  'thumb.02': {
+    back: [[0, 1.3], [45, 1.5]],
+    nail: [[0, 1.3], [20, 1.4], [45, 1.5]],
+  },
+  'thumb.03': {
+    back: [[0, 1.5], [14, 1.44], [26, 1.42], [33, 1.2], [40, 1]],
+    nail: [[0, 1.5], [15, 1.35], [28, 1.1], [40, 0.8]],
+  },
+};
+
+/** Ce que vaut ce profil à cet endroit de l'os ; au-delà de ses bouts, il ne change plus. */
+function timesAt(profile: Profile, at: number): number {
+  const next = profile.findIndex(([end]) => at <= end);
+  const [to, from] = [profile.at(next), profile[next - 1]];
+  if (!to) return 1;
+  return from ? MathUtils.mapLinear(at, from[0], to[0], from[1], to[1]) : to[1];
+}
+
+const [skin] = model.skins;
+const { inverseBindMatrices, joints: jointNodes } = found(skin, 'squelette');
+/** Pour chaque os d'un pouce, son profil et le passage du corps à lui ; rien pour les autres. */
+const thumbs = rowsOf(inverseBindMatrices).map((row, joint) => {
+  const { name } = found(model.nodes[jointNodes[joint] ?? NaN], 'os');
+  const profile = THUMB[name.replace(/^DEF-|\.[LR]$/g, '')];
+  const inward = new Matrix4().fromArray(row);
+  // D'une main à l'autre, le côté du dos de la main change de bout sur l'axe des x.
+  return profile && { profile, inward, outward: inward.clone().invert(), back: name.endsWith('R') ? -1 : 1 };
+});
+if (thumbs.filter(Boolean).length !== 4) throw new Error('les deux phalanges des deux pouces ne sont pas dans le squelette');
+
+/** Ce point de la peau et sa normale, une fois le pouce élargi ; chaque os les déplace à la mesure de son poids. */
+function widened(position: number[], normal: number[], joint: number[], weight: number[]): { at: number[]; normal: number[] } {
+  const [at, facing] = [new Vector3().fromArray(position), new Vector3().fromArray(normal)];
+  const [moved, turned] = [at.clone(), facing.clone()];
+  joint.forEach((index, slot) => {
+    const { [slot]: share = 0 } = weight;
+    const { [index]: thumb } = thumbs;
+    if (!thumb || share === 0) return;
+    const { profile, inward, outward, back } = thumb;
+    // Un os suit son y et plie autour de son x : la pulpe est du côté de ses z positifs, l'ongle de l'autre.
+    const seen = at.clone().applyMatrix4(inward);
+    const along = 1000 * SCALE * seen.y;
+    const times = new Vector3(
+      back * seen.x > 0 ? timesAt(profile.back, along) : 1,
+      1,
+      seen.z < 0 ? timesAt(profile.nail, along) : 1,
+    );
+    moved.addScaledVector(seen.multiply(times).applyMatrix4(outward).sub(at), share);
+    // Une surface qu'on élargit se redresse d'autant : sa normale se divise.
+    turned.addScaledVector(facing.clone().transformDirection(inward).divide(times).transformDirection(outward).sub(facing), share);
+  });
+  return { at: moved.toArray(), normal: turned.normalize().toArray() };
+}
+
 const VERTEX = { target: 34962 };
 const meshes = model.meshes.map(({ name, primitives }) => ({
   name,
@@ -159,11 +221,14 @@ const meshes = model.meshes.map(({ name, primitives }) => ({
     const known = new Map<string, number>();
     const kept: Vertex[] = [];
     const place = rows('POSITION').map((position, index) => {
-      const weight = weightBytes(found(weights[index], 'poids'));
+      const shares = found(weights[index], 'poids');
+      const weight = weightBytes(shares);
+      const joint = found(joints[index], 'os');
+      const { at, normal } = widened(position, found(normals[index], 'normale'), joint, shares);
       const vertex: Vertex = {
-        at: position.map((value) => Math.round(SCALE * value * 16384) / 16384),
-        normal: found(normals[index], 'normale').map((value) => Math.round(value * 127)),
-        joint: found(joints[index], 'os').map((value, column) => (weight[column] ? value : 0)),
+        at: at.map((value) => Math.round(SCALE * value * 16384) / 16384),
+        normal: normal.map((value) => Math.round(value * 127)),
+        joint: joint.map((value, column) => (weight[column] ? value : 0)),
         weight,
       };
       const key = JSON.stringify(vertex);
