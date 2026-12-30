@@ -1,3 +1,4 @@
+import type { Color } from 'chess.js';
 import type { Aside } from './aside';
 import type { Gesture } from './gestures';
 import { type Game, type Ply, asideAfter, positionAfter } from './pgn';
@@ -6,8 +7,11 @@ import { STEP_SECONDS, StepClock } from './steps';
 
 /** Qui montre la partie, un geste à la fois : la scène, ou un faux dans les tests. */
 export interface Stage {
-  /** Montre d'un coup cette position, et les pièces qui sont sorties de l'échiquier. */
-  show(position: Position, aside: Aside): void;
+  /**
+   * Montre d'un coup cette position, et les pièces qui sont sorties de l'échiquier. `turn` dit à qui de
+   * jouer ; `follows`, que la partie y continue, sans saut : ceux qui la jouent restent où ils sont.
+   */
+  show(position: Position, aside: Aside, turn: Color, follows?: boolean): void;
   /** Commence un geste ; `following`, du même coup, dit à la scène celui qui viendra ensuite. */
   begin(gesture: Gesture, following?: Gesture): void;
   /** Avance d'un pas ; vrai au pas qui finit le geste. */
@@ -37,7 +41,7 @@ export class Playback {
     private readonly stage: Stage,
     private game: Game,
   ) {
-    stage.show(game.start, asideAfter(game, 0));
+    this.show();
   }
 
   /** Vrai tant qu'il reste des pas à faire : sinon, l'image ne change plus. */
@@ -69,6 +73,13 @@ export class Playback {
     this.goTo(0);
   }
 
+  /** Prend la suite d'une partie qu'on vient de voir jouer jusqu'au bout : rien ne saute, sinon à la demande. */
+  adopt(game: Game): void {
+    this.game = game;
+    this.begun = game.plies.length;
+    this.settle(true);
+  }
+
   /** Joue jusqu'au bout ; depuis la fin, reprend au début. */
   play(): void {
     if (this.atEnd && this.gestures.length === 0) this.goTo(0);
@@ -86,7 +97,7 @@ export class Playback {
    */
   next(): void {
     const frozen = this.gestures.length > 0 && !this.moving;
-    if (!frozen) this.goTo(this.begun);
+    if (!frozen) this.settle(true);
     if (frozen || !this.atEnd) this.mode = 'stepping';
   }
 
@@ -98,16 +109,27 @@ export class Playback {
   /** Montre la partie après ce nombre de demi-coups, et s'arrête. */
   goTo(plies: number): void {
     this.begun = plies;
-    this.gestures = [];
-    this.rest = 0;
-    this.mode = 'paused';
-    this.stage.show(positionAfter(this.game, plies), asideAfter(this.game, plies));
+    this.settle();
   }
 
   /** Fait passer ce temps réel, en secondes. */
   advance(seconds: number): void {
     const steps = this.clock.take(seconds * this.speed);
     for (let step = 0; step < steps && this.moving; step += 1) this.step();
+  }
+
+  /** Montre la partie après les demi-coups commencés, celui en cours fini d'un coup, et s'arrête. */
+  private settle(follows = false): void {
+    this.gestures = [];
+    this.rest = 0;
+    this.mode = 'paused';
+    this.show(follows);
+  }
+
+  private show(follows = false): void {
+    const { game, begun } = this;
+    const next = game.plies[begun]?.color ?? (this.ply?.color === 'w' ? 'b' : 'w');
+    this.stage.show(positionAfter(game, begun), asideAfter(game, begun), next, follows);
   }
 
   private step(): void {

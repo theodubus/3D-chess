@@ -6,11 +6,14 @@ import html from '../../index.html?raw';
 import { loadPlayerModel } from '../../test/player-model';
 import type { ClockBudget } from '../../vendor/shallowred/src/GameClock';
 import type { Player, StartPlayer } from '../engine/player';
+import { Playback } from '../game/playback';
 import { positionOf } from '../game/position';
 import specialMoves from '../game/special-moves.pgn?raw';
+import { STEP_SECONDS } from '../game/steps';
 import { BOARD, squareCenter } from '../scene/board';
 import { TableCamera } from '../scene/camera';
 import { PieceMesh } from '../scene/pieces';
+import { SeatedPlay } from '../scene/seated-play';
 import { SETTINGS as PUBLISHED, type Settings } from '../scene/settings';
 import SETTINGS from '../scene/settings.test.json';
 import { elementOf } from './element';
@@ -564,9 +567,9 @@ describe('les joueurs', () => {
   const scene = () => renderer.render.mock.lastCall?.[0];
   const headOf = (seat: string) =>
     scene()?.getObjectByName(seat)?.getObjectByName('DEF-head')?.getWorldPosition(new Vector3()) ?? new Vector3(NaN);
-  /** Où est la main droite de ce joueur, dans la dernière image. */
-  const handOf = (seat: string) =>
-    scene()?.getObjectByName(seat)?.getObjectByName('DEF-handR')?.getWorldPosition(new Vector3()) ?? new Vector3(NaN);
+  /** Où est une main de ce joueur, la droite sinon, dans la dernière image. */
+  const handOf = (seat: string, side = 'R') =>
+    scene()?.getObjectByName(seat)?.getObjectByName(`DEF-hand${side}`)?.getWorldPosition(new Vector3()) ?? new Vector3(NaN);
   const sitDown = async (findPlayer?: () => Promise<StartPlayer | undefined>) => {
     const model = await loadPlayerModel();
     open(SETTINGS, findPlayer, () => Promise.resolve(model));
@@ -621,6 +624,68 @@ describe('les joueurs', () => {
     // Quatre fois plus vite, le coup est joué et la main est déjà rentrée.
     expect(seen()).toEqual(expected(2));
     expect(handOf('black-seat').distanceTo(new Vector3(-rest.x, rest.y, -rest.z))).toBeLessThan(0.02);
+  });
+
+  /** Le plus grand saut d'une main entre deux images, tant que `act` dure. */
+  const jumpDuring = async (act: () => Promise<void>) => {
+    const hands = () => ['white-seat', 'black-seat'].flatMap((seat) => ['L', 'R'].map((side) => handOf(seat, side)));
+    let [before, furthest] = [hands(), 0];
+    renderer.render.mockImplementation(() => {
+      const now = hands();
+      furthest = Math.max(furthest, ...now.map((at, index) => at.distanceTo(before[index] ?? at)));
+      before = now;
+    });
+    await act();
+    return furthest;
+  };
+
+  it('ne sautent pas quand on demande le coup suivant, même au milieu d’un autre', async () => {
+    await sitDown();
+    // Le temps que les mains gauches aient quitté leur place du départ.
+    await pass(9);
+    const jump = await jumpDuring(async () => {
+      click('#next');
+      await pass(5);
+      click('#next');
+      await pass(0.9);
+      click('#next');
+      await pass(2);
+    });
+
+    expect(seen()).toEqual(expected(3));
+    // Une main va à un mètre et demi par seconde au plus : deux ou trois centimètres par image.
+    expect(jump).toBeGreaterThan(0.005);
+    expect(jump).toBeLessThan(0.05);
+  });
+
+  it('ne sautent pas non plus quand une partie en direct finit et passe à la lecture', async () => {
+    const player = new FakePlayer(['f2f3', 'e7e5', 'g2g4', 'd8h4']);
+    await sitDown(() => Promise.resolve(() => Promise.resolve(player)));
+    click('#live-open');
+    click('#live-start');
+    await pass(0.5);
+    const jump = await jumpDuring(async () => {
+      await pass(12);
+    });
+
+    expect(player.dispose).toHaveBeenCalled();
+    expect(jump).toBeGreaterThan(0.005);
+    expect(jump).toBeLessThan(0.05);
+  });
+
+  it('avancent pas à pas avec la partie, chacun son tour : ce qu’on voit ne dépend pas de la cadence des images', async () => {
+    await sitDown();
+    const advance = vi.spyOn(Playback.prototype, 'advance');
+    const live = vi.spyOn(SeatedPlay.prototype, 'live');
+    click('#next');
+    await pass(1);
+    const steps = [...advance.mock.calls, ...live.mock.calls].map(([seconds]) => seconds);
+    const [played, lived] = [advance, live].map(({ mock }) => mock.invocationCallOrder);
+    vi.restoreAllMocks();
+
+    expect(played?.length).toBeCloseTo(1 / STEP_SECONDS, -1);
+    expect(new Set(steps)).toEqual(new Set([STEP_SECONDS]));
+    expect(lived).toEqual(played?.map((order) => order + 1));
   });
 
   it('jouent aussi la partie en direct', async () => {

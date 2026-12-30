@@ -1,7 +1,9 @@
 import { Group, MathUtils, MeshStandardMaterial, type Object3D, Quaternion, type SkinnedMesh, Vector3 } from 'three';
-import { Arm, type HandPosture, PULP, type Side } from './arm';
+import { Arm, type Cover, type HandPosture, PULP, type Side, depthUnder } from './arm';
+import { MIDDLE } from './habits';
 import { bendLimb, facing } from './limb';
 import { type Frame, addFingertips, around, boundTurns, frameOf, isSkinned, readSkin, turnBone } from './skeleton';
+import { Trunk } from './trunk';
 
 /** Ce que fait le corps entier à un instant : la même posture donne toujours la même image. */
 export interface Posture {
@@ -40,6 +42,8 @@ const BREATH = { back: 2.2, up: 0.06 };
 export const CHIN = new Vector3(0, 1.0, 0.31);
 // Le menton, vu de l'os de la tête.
 const JAW = new Vector3(0, -0.005, 0.078);
+// Un menton posé sur une main ne tourne presque plus : le regard ne fait que cette part de son chemin.
+const PROPPED = 0.25;
 // Un bras qui va chercher ne se tend pas tout à fait : passé cette part, le dos se penche.
 const COMFORT = 0.94;
 
@@ -73,6 +77,11 @@ export class Body extends Group {
   private readonly above: Frame;
   private readonly unturned: Quaternion;
   private readonly legs: Leg[];
+  private readonly trunk: Trunk;
+  /** Où sont les os du dos et de la tête dans la dernière posture. */
+  private readonly frames = new Map<Object3D, Frame>();
+  /** La dernière posture de chaque main, et où elle met le poignet : ses doigts y sont déjà fermés. */
+  private readonly closed: Partial<Record<Side, { posture: HandPosture; wrist: Vector3 }>> = {};
   /** Le cou au repos, vu du joueur, puis vu de la poitrine. */
   private readonly neckRest: Quaternion;
   private readonly neckLocal: Quaternion;
@@ -93,6 +102,7 @@ export class Body extends Group {
       bound = boundTurns(part);
     });
     const skin = readSkin(model);
+    this.trunk = new Trunk(model);
     for (const tip of addFingertips(skin, PULP)) bones.set(tip.name, tip);
     const bone = (name: string) => {
       const found = bones.get(`DEF-${name}`);
@@ -127,29 +137,25 @@ export class Body extends Group {
     });
   }
 
-  /**
-   * Amène un seul bras où cette posture le met, le reste du corps oublié : assez pour savoir ce
-   * qu'il touche, bien plus vite. `pose` remet tout en place.
-   */
-  tryArm(side: Side, posture: Posture): void {
-    const wrist = this.wristFor(side, posture[side]);
-    const yaw = clampSoft(this.yawFor({ [side]: wrist }));
-    const lean = this.leanFor({ [side]: wrist }, yaw, posture.lean);
-    this.arms[side].reach(this.bendBack(lean, yaw), shrugFor(lean), wrist, posture[side]);
-  }
-
   /** Prend cette posture : le dos se penche juste assez pour chaque main, et les bras font le reste. */
   pose(posture: Posture): void {
-    const wrists = {
-      right: this.wristFor('right', posture.right),
-      left: this.wristFor('left', posture.left),
-    };
+    this.attempt(posture);
+    for (const leg of this.legs) this.bendLeg(leg);
+  }
+
+  /**
+   * Prend cette posture sans ses jambes : assez pour savoir ce que touchent ses mains, et plus vite.
+   * `pose` remet tout en place.
+   */
+  attempt(posture: Posture): void {
+    const wrists = this.wristsFor(posture);
     const yaw = clampSoft(this.yawFor(wrists));
     const lean = this.leanFor(wrists, yaw, posture.lean);
     // Une inspiration redresse le dos d'un rien, et hausse les épaules.
     const chest = this.bendBack(lean, yaw, BREATH.back * posture.breath);
-    for (const leg of this.legs) this.bendLeg(leg);
-    const moved = this.turnHead(chest, posture.gaze).sub(CHIN);
+    const propped = Math.max(posture.right.chin, posture.left.chin);
+    const gaze = posture.gaze.clone().lerp(MIDDLE, propped * (1 - PROPPED));
+    const moved = this.turnHead(chest, gaze).sub(CHIN);
     for (const side of ['right', 'left'] as const) {
       const wrist = wrists[side].addScaledVector(moved, posture[side].chin);
       this.arms[side].reach(chest, shrugFor(lean), wrist, posture[side], BREATH.up * posture.breath);
@@ -158,36 +164,56 @@ export class Body extends Group {
 
   /** De combien le dos se penche dans cette posture, en degrés. */
   leanOf(posture: Posture): number {
-    const wrists = {
-      right: this.wristFor('right', posture.right),
-      left: this.wristFor('left', posture.left),
-    };
+    const wrists = this.wristsFor(posture);
     return this.leanFor(wrists, clampSoft(this.yawFor(wrists)), posture.lean);
   }
 
   /**
    * Montre des points de la peau de cet avant-bras et de sa main, dans la dernière posture, tant que
-   * `seen` ne rend pas vrai ; rien d'un os entier plus haut que `ceiling`.
+   * `seen` ne rend pas vrai. `near` dit, d'une boule qui en contient une part, s'il faut la regarder.
    */
-  feel(side: Side, seen: (at: Vector3) => unknown, ceiling?: number): void {
-    this.arms[side].feel(seen, ceiling);
+  feel(side: Side, seen: (at: Vector3) => unknown, near?: (center: Vector3, radius: number) => boolean): void {
+    this.arms[side].feel(seen, near);
+  }
+
+  /** La place que prennent cet avant-bras et sa main dans la dernière posture ; la suivante ne la change pas. */
+  coverOf(side: Side): Cover {
+    return this.arms[side].cover;
   }
 
   /** De combien un point est enfoncé dans cet avant-bras et sa main, dans la dernière posture. */
   depthAt(side: Side, at: Vector3): number {
-    return this.arms[side].depthAt(at);
+    return depthUnder(this.arms[side].cover, at);
   }
 
-  /** Où va le poignet pour que les doigts pincent le point demandé ; les doigts s'y ferment. */
-  private wristFor(side: Side, posture: HandPosture): Vector3 {
-    const pinch = this.arms[side].close(posture).applyQuaternion(posture.turn);
-    return posture.grip.clone().sub(pinch);
+  /** De combien un point est enfoncé dans le tronc ou la tête, dans la dernière posture. */
+  trunkDepthAt(at: Vector3): number {
+    return this.trunk.depthAt(at, this.frames);
+  }
+
+  /** Vrai si cette boule touche peut-être le tronc ou la tête, dans la dernière posture. */
+  trunkNear(center: Vector3, radius: number): boolean {
+    return this.trunk.near(center, radius, this.frames);
+  }
+
+  /** Où vont les poignets pour que les doigts pincent les points demandés ; les doigts s'y ferment. */
+  private wristsFor(posture: Posture): Record<Side, Vector3> {
+    const wristFor = (side: Side) => {
+      const last = this.closed[side];
+      // Chercher un chemin ne bouge qu'une main : l'autre n'a pas à se refermer à chaque essai.
+      if (last?.posture === posture[side]) return last.wrist.clone();
+      const pinch = this.arms[side].close(posture[side]).applyQuaternion(posture[side].turn);
+      const wrist = posture[side].grip.clone().sub(pinch);
+      this.closed[side] = { posture: posture[side], wrist };
+      return wrist.clone();
+    };
+    return { right: wristFor('right'), left: wristFor('left') };
   }
 
   /** De combien le dos tourne, en radians : vers la gauche quand la main droite y va. */
-  private yawFor({ right, left }: Partial<Record<Side, Vector3>>): number {
+  private yawFor({ right, left }: Record<Side, Vector3>): number {
     const toward = (x: number, z: number) => Math.max(0, Math.atan2(0.02 - x, HIPS.z + 0.05 - z));
-    return 0.75 * ((right ? toward(right.x, right.z) : 0) - (left ? toward(-left.x, left.z) : 0));
+    return 0.75 * (toward(right.x, right.z) - toward(-left.x, left.z));
   }
 
   /** Assied le bassin, ou le soulève de cette part, et rend où il est. */
@@ -196,6 +222,7 @@ export class Body extends Group {
     const turn = around(X, -MathUtils.degToRad(RISE.tilt * rise)).multiply(this.seated.turn);
     this.hips.position.copy(at).sub(this.above.at).applyQuaternion(this.unturned);
     this.hips.quaternion.copy(this.unturned).multiply(turn);
+    this.frames.set(this.hips, { at, turn });
     return { at, turn };
   }
 
@@ -209,19 +236,19 @@ export class Body extends Group {
         around(X, -MathUtils.degToRad(share * (lean - back))),
       );
       frame = turnBone(bone, frame, bent.multiply(rest));
+      this.frames.set(bone, frame);
     });
     return frame;
   }
 
   /** Le dos se penche juste assez pour que chaque bras y arrive sans se tendre. */
-  private leanFor(wrists: Partial<Record<Side, Vector3>>, yaw: number, easy: number): number {
+  private leanFor(wrists: Record<Side, Vector3>, yaw: number, easy: number): number {
     /** De combien l'épaule la plus loin de ce qu'elle cherche est trop loin, en mètres. */
     const missing = (lean: number) => {
       const chest = this.bendBack(lean, yaw);
       const distances = (['right', 'left'] as const).map((side) => {
         const { [side]: arm } = this.arms;
         const { [side]: wrist } = wrists;
-        if (!wrist) return -Infinity;
         const { shoulder } = arm.shrug(chest, wrist, shrugFor(lean));
         return shoulder.distanceTo(wrist) - COMFORT * (arm.lengths[0] + arm.lengths[1]);
       });
@@ -243,6 +270,7 @@ export class Body extends Group {
     // La tête fait les trois quarts du chemin ; les yeux feraient le reste.
     const look = gaze.clone().sub(at).normalize().lerp(ahead, 0.25);
     const head = turnBone(this.head, neck, facing(look).multiply(around(Y, Math.PI)));
+    this.frames.set(this.neck, neck).set(this.head, head);
     return JAW.clone().applyQuaternion(head.turn).add(head.at);
   }
 

@@ -883,6 +883,51 @@ describe('une main qui mène les pièces', () => {
     });
   });
 
+  it('écarte la pièce prise de la main aussi, où qu’elle soit, et dit ce qu’il en reste sinon', () => {
+    const start = () => {
+      const pieces = fenPieces(taking);
+      expect(pieces.pushing).toBe(false);
+      pieces.begin(...gestures, true);
+      expect(pieces.pushing).toBe(true);
+      return pieces;
+    };
+    const home = squareCenter('d5');
+    // Une main imaginaire occupe tout un côté de la case, dès que la pièce qui prend arrive.
+    const blocking = (side: 1 | -1) => (_: number, __: PieceMesh, at: Vector3) => Math.max(0, side * (at.x - home.x) - 0.01);
+    for (const side of [1, -1] as const) {
+      const pieces = start();
+      const plan = pieces.sidestep(blocking(side));
+      expect(plan.left).toBe(0);
+      expect(side * (plan.carry.to.x - home.x)).toBeLessThan(0.0101);
+      expect(plan.carry.to.distanceTo(home)).toBeGreaterThan(0.03);
+      pieces.stepAside(plan);
+      const taken = pieces.inAir[1];
+      for (let step = 0; step < plan.delay; step += 1) pieces.step();
+      expect(taken?.position).toEqual(home);
+      for (let step = 0; step < 60; step += 1) pieces.step();
+      expect(taken?.position.distanceTo(plan.carry.to)).toBeLessThan(0.001);
+    }
+    // Une main partout : rien ne va, et le plan le dit.
+    expect(start().sidestep(() => 0.001).left).toBeGreaterThan(0);
+    expect(() => fenPieces(taking).sidestep()).toThrow('aucune prise en cours');
+  });
+
+  it('fait partir la pièce prise avant que la main ne l’atteigne', () => {
+    const pieces = fenPieces(taking);
+    pieces.begin(...gestures, true);
+    const [taker] = pieces.inAir;
+    if (!taker) throw new Error('rien en l’air');
+    const home = squareCenter('d5');
+    const latest = pieces.sidestep().delay;
+    // Des doigts qui devancent de trois centimètres la pièce qu'ils portent.
+    const reaching = (step: number, _: PieceMesh, at: Vector3) =>
+      Math.max(0, 0.05 - pieces.momentOf(taker, step).at.distanceTo(at));
+    const { delay, left } = pieces.sidestep(reaching);
+    expect(left).toBe(0);
+    expect(delay).toBeLessThan(latest);
+    expect(pieces.momentOf(taker, delay).at.distanceTo(home)).toBeGreaterThanOrEqual(0.05);
+  });
+
   it('mène la tour qui roque plus loin de son roi, la place d’un doigt', () => {
     const closest = (byHand: boolean) => {
       const pieces = fenPieces('4k3/8/8/8/8/8/8/4K2R w K - 0 1');
@@ -926,11 +971,55 @@ describe('une main qui mène les pièces', () => {
     expect(route[2]?.z).toBeCloseTo((squareCenter('d5').z + squareCenter('d1').z) / 2, 9);
   });
 
+  it('dit où sera une pièce en l’air dans tant de pas, jusqu’à ce qu’elle soit arrivée', () => {
+    const pieces = fenPieces(taking);
+    const queen = meshesOf(pieces).find(({ name }) => name === 'black-queen');
+    if (!queen) throw new Error('pièce absente');
+    expect(pieces.momentOf(queen, 10)).toEqual({ after: 10, at: squareCenter('d5'), last: true });
+    pieces.begin({ kind: 'move', from: 'd5', to: 'd1' });
+    const moments = pieces.momentsOf(queen, 3);
+    expect(moments.map(({ last }) => last)).toEqual([false, false, true]);
+    expect(moments[0]?.at).toEqual(squareCenter('d5'));
+    expect(moments[2]?.at).toEqual(squareCenter('d1'));
+    expect(pieces.momentOf(queen, 1e6)).toMatchObject({ at: squareCenter('d1'), last: true });
+
+    const { after = 0, at } = moments[1] ?? {};
+    for (let step = 0; step < after; step += 1) pieces.step();
+    expect(queen.position.distanceTo(at ?? new Vector3())).toBeLessThan(0.003);
+  });
+
+  it('sent une pièce qu’on lui montre ailleurs, plus fine d’une marge négative, et rien de celle qui n’est pas encore là', () => {
+    const pieces = fenPieces(taking);
+    const queen = meshesOf(pieces).find(({ name }) => name === 'black-queen');
+    if (!queen) throw new Error('pièce absente');
+    const there = new Vector3(0.3, 0.1, 0.1);
+    const inside = new Vector3(0.3, 0.14, 0.1);
+    const depth = pieces.solid(queen, there, 0)(inside);
+    expect(depth).toBeGreaterThan(0.004);
+    expect(pieces.solid(queen, there, -0.002)(inside)).toBeCloseTo(depth - 0.002, 9);
+    expect(pieces.solid(queen, queen.position, 0)(inside)).toBe(0);
+    queen.scale.setScalar(0.5);
+    expect(pieces.solid(queen, there, 0)(new Vector3(0.3, 0.12, 0.1))).toBeCloseTo(depth / 2, 3);
+    queen.scale.setScalar(0);
+    expect(pieces.solid(queen, there, 0)(inside)).toBe(0);
+  });
+
+  it('sent aussi les pièces en l’air, là où elles sont à cet instant', () => {
+    const pieces = fenPieces(taking);
+    pieces.begin({ kind: 'move', from: 'd5', to: 'd1' });
+    for (let step = 0; step < 60; step += 1) pieces.step();
+    const [queen] = pieces.inAir;
+    if (!queen) throw new Error('rien en l’air');
+    const middle = queen.position.clone().add(new Vector3(0, 0.03, 0));
+    expect(pieces.solids()(middle)).toBeGreaterThan(0.002);
+    expect(pieces.solids(0, [queen])(middle)).toBe(0);
+  });
+
   it('sent ce qu’elle toucherait : la table, l’échiquier, la pendule et les pièces, là où elles sont', () => {
     const game = readPgn(EXAMPLES[2]?.pgn ?? '');
     const pieces = createPieces(positionAfter(game, 20), asideAfter(game, 20));
     const depth = (x: number, y: number, z: number, margin?: number, but?: PieceMesh[]) =>
-      pieces.solids(but, margin)(new Vector3(x, y, z));
+      pieces.solids(margin, but)(new Vector3(x, y, z));
 
     expect(depth(0.4, -0.004, 0.1)).toBeCloseTo(0.004, 9);
     expect(depth(0.549, -0.004, 0.1)).toBeCloseTo(0.001, 9);

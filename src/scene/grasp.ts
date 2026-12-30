@@ -53,38 +53,66 @@ export function handAt(side: Side, grip: Vector3, { dive, yaw, elbow }: Grasp, h
   return { grip, turn: turned(0.6 * toward + sign * yaw, dive), flat: 0, fist: 0, open, held, elbow, chin: 0 };
 }
 
-/** Jusqu'où un point est enfoncé dans ce qu'un bras ne doit pas traverser, en mètres. */
+/** Jusqu'où un point est enfoncé dans ce qui est sur la table, en mètres. */
 export type Depth = (at: Vector3) => number;
 
-// Plus haut que la plus haute pièce posée sur l'échiquier : rien n'y arrête un bras.
+/** Ce qu'une main ne traverse pas non plus : si une boule y touche peut-être, et de combien un point y est. */
+export interface Barrier {
+  near(center: Vector3, radius: number): boolean;
+  depth: Depth;
+}
+
+// Plus haut que la plus haute pièce posée sur l'échiquier : rien n'y arrête une main.
 const CEILING = TABLE.height + 0.13;
 
 /**
- * Ce que le bras traverse dans cette posture : la somme des enfoncements de sa peau. Passé `enough`,
- * le reste ne se compte plus.
+ * Ce que le bras traverse dans cette posture : la somme des enfoncements de sa peau dans ce qui est sur la
+ * table, et dans `others`. Passé `enough`, le reste ne se compte plus.
  */
-export function touch(body: Body, posture: Posture, side: Side, depth: Depth, enough = Infinity): number {
-  body.tryArm(side, posture);
+export function touch(
+  body: Body,
+  posture: Posture,
+  side: Side,
+  depth: Depth,
+  enough = Infinity,
+  others: readonly Barrier[] = [],
+): number {
+  body.attempt(posture);
+  const barriers = [{ near: ({ y }: Vector3, radius: number) => y - radius < CEILING, depth }, ...others];
   let sum = 0;
+  let close = barriers;
   body.feel(
     side,
     (at) => {
-      sum += depth(at);
+      sum += close.reduce((deepest, barrier) => Math.max(deepest, barrier.depth(at)), 0);
       return sum > enough;
     },
-    CEILING,
+    (center, radius) => {
+      // La plus grande part de la peau est loin de tout : elle ne se regarde pas.
+      close = barriers.filter((barrier) => barrier.near(center, radius));
+      return close.length > 0;
+    },
   );
   return sum;
 }
 
-// Le nombre d'endroits où chaque prise s'essaie d'abord, puis de prises à essayer partout si aucune
-// ne passe : les essayer toutes, partout, arrêterait l'image.
-const FIRST = 3;
-const BEST = 20;
+/**
+ * Ce que traverse une main qui prend ainsi, à un endroit du trajet de sa pièce. Passé `enough`, le reste ne
+ * se compte plus.
+ */
+export type Trial = (grasp: Grasp, enough: number) => number;
+
+/** Ce qui entoure la main à un endroit du trajet de sa pièce : le reste du corps, la table, et les autres. */
+export interface Around {
+  posture: Posture;
+  depth: Depth;
+  others: readonly Barrier[];
+}
 
 /**
- * La prise la plus naturelle qui ne traverse rien à aucun de ces endroits, ou celle qui traverse
- * le moins. Les premiers endroits sont ceux où elle se refuse le plus.
+ * La prise la plus naturelle qui ne traverse rien à aucun de ces endroits, ou celle qui traverse le moins. Les
+ * premiers endroits sont ceux où elle se refuse le plus. `around` dit ce qui entoure la main à chacun, si cela
+ * change en chemin ; `last`, ce qu'il reste à essayer d'une prise qui passe partout.
  */
 export function chooseGrasp(
   body: Body,
@@ -92,22 +120,43 @@ export function chooseGrasp(
   side: Side,
   hands: readonly ((grasp: Grasp) => HandPosture)[],
   depth: Depth,
+  { around, last }: { around?: (place: number) => Around; last?: Trial | undefined } = {},
 ): Grasp {
+  const trials = hands.map((hand, place): Trial => {
+    const scene = around?.(place) ?? { posture, depth, others: [] };
+    return (grasp, enough) =>
+      touch(body, { ...scene.posture, [side]: hand(grasp) }, side, scene.depth, enough, scene.others);
+  });
+  return pickGrasp(last ? [...trials, last] : trials);
+}
+
+// Le nombre d'endroits où chaque prise s'essaie d'abord, puis de prises à essayer partout si aucune
+// ne passe : les essayer toutes, partout, arrêterait l'image.
+const FIRST = 3;
+const BEST = 20;
+// Après autant de prises qui passent aux premiers endroits et se refusent ailleurs, on garde la moins mauvaise.
+const REFUSED = 12;
+
+/** La prise la plus naturelle qui passe tous ces essais, ou celle qui y traverse le moins. */
+export function pickGrasp(trials: readonly Trial[]): Grasp {
   /** Ce que cette prise traverse à ces endroits ; passé `enough`, elle ne vaut plus rien. */
-  const through = (grasp: Grasp, places: typeof hands, enough: number, already = 0) => {
+  const through = (grasp: Grasp, places: readonly Trial[], enough: number, already = 0) => {
     let sum = already;
-    for (const hand of places) {
+    for (const trial of places) {
       if (sum > enough) break;
-      sum += touch(body, { ...posture, [side]: hand(grasp) }, side, depth, enough - sum);
+      sum += trial(grasp, enough - sum);
     }
     return sum;
   };
-  const [first, others] = [hands.slice(0, FIRST), hands.slice(FIRST)];
+  const [first, others] = [trials.slice(0, FIRST), trials.slice(FIRST)];
   // Les meilleures jusqu'ici, de la première à la dernière : une prise pire que toutes s'arrête là.
   const best: { grasp: Grasp; sum: number }[] = [];
+  let refused = 0;
   for (const grasp of GRASPS) {
     const sum = through(grasp, first, best[BEST - 1]?.sum ?? Infinity);
     if (sum === 0 && through(grasp, others, 0) === 0) return grasp;
+    if (sum === 0) refused += 1;
+    if (refused > REFUSED) break;
     const rank = best.findIndex((other) => other.sum > sum);
     if (rank >= 0) best.splice(rank, 0, { grasp, sum });
     else best.push({ grasp, sum });

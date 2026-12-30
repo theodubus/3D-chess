@@ -5,8 +5,10 @@ import { describe, expect, it } from 'vitest';
 import { loadPlayerModel } from '../../test/player-model';
 import { emptyAside } from '../game/aside';
 import { type Gesture, gesturesOf } from '../game/gestures';
+import { readPgn } from '../game/pgn';
+import { Playback } from '../game/playback';
 import { positionOf } from '../game/position';
-import { STEP_SECONDS } from '../game/steps';
+import { STEP_SECONDS, StepClock } from '../game/steps';
 import { squareCenter } from './board';
 import { Body } from './body';
 import { PieceMesh, type PieceSet, createPieces } from './pieces';
@@ -322,6 +324,80 @@ describe('SeatedPlay', () => {
     const first = story(one);
     expect(story(sit())).toEqual(first);
     expect(story(one)).toEqual(first);
+  });
+
+  it('donne la même image au même instant, que les images se suivent vite ou lentement', () => {
+    const story = (images: number) => {
+      const { play, pieces } = sit();
+      const [steps, playback] = [new StepClock(), new Playback(play, readPgn('1. e4 d5 2. exd5 Qxd5 3. Nc3 *'))];
+      playback.play();
+      return Array.from({ length: 24 }, () => {
+        for (let image = 0; image < images / 2; image += 1) {
+          steps.each(1.000001 / images, (seconds) => {
+            playback.advance(seconds);
+            play.live(seconds);
+          });
+        }
+        const seen = (['w', 'b'] as const).map((color) => {
+          const { right, left, gaze } = play.postureOf(color) ?? {};
+          return [right?.grip, left?.grip, gaze].map((at) => at?.toArray());
+        });
+        return [seen, pieces.inAir.map(({ position }) => position.toArray())];
+      });
+    };
+
+    const slow = story(24);
+    expect(story(60)).toEqual(slow);
+    expect(story(240)).toEqual(slow);
+  });
+
+  it('laisse chacun où il est quand la partie continue, et fait rentrer la main qu’un coup fini d’un coup laisse en l’air', () => {
+    const { play, pieces, chess } = sit();
+    wait(play, 12);
+    const before = [play.postureOf('w'), play.postureOf('b')];
+    play.show(positionOf(chess), emptyAside(), 'w', true);
+    expect([play.postureOf('w'), play.postureOf('b')]).toEqual(before);
+
+    const { from, to } = chess.move('e4');
+    play.begin({ kind: 'move', from, to });
+    while (!play.leading?.holding) {
+      play.step();
+      play.live(STEP_SECONDS);
+    }
+    for (let step = 0; step < 40; step += 1) play.step();
+    const hand = gripOfHand(play, 'w', 'right');
+    play.show(positionOf(chess), emptyAside(), 'b', true);
+    expect(play.leading).toBeUndefined();
+    expect(gripOfHand(play, 'w', 'right')).toEqual(hand);
+    expect(on(pieces, 'e4').name).toBe('white-pawn');
+    wait(play, 1.5);
+    expect(play.postureOf('w')?.right).toBe(REST.right);
+  });
+
+  it('sait à qui de jouer dans la position qu’on montre : c’est lui qui se met à réfléchir', () => {
+    // Celui qui réfléchit bouge la main gauche en une ou deux secondes ; qui attend, pas avant cinq.
+    const first = (turn: Color) => {
+      const { play, chess } = sit();
+      play.show(positionOf(chess), emptyAside(), turn);
+      wait(play, 3);
+      return (['w', 'b'] as const).filter((color) => play.postureOf(color)?.left !== REST.left);
+    };
+    expect(first('w')).toEqual(['w']);
+    expect(first('b')).toEqual(['b']);
+  });
+
+  it('reprend son souffle au début quand on montre une position', () => {
+    const { play, chess, bodies } = sit();
+    const height = () => {
+      play.pose();
+      return bodies.w?.getObjectByName('DEF-head')?.getWorldPosition(new Vector3()).y;
+    };
+    play.show(positionOf(chess), emptyAside());
+    const start = height();
+    play.live(1.3);
+    expect(height()).not.toBeCloseTo(start ?? NaN, 4);
+    play.show(positionOf(chess), emptyAside());
+    expect(height()).toBe(start);
   });
 
   it('se remet au repos quand on montre une autre position, même au milieu d’un geste', () => {

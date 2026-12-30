@@ -210,7 +210,7 @@ describe('Body', () => {
     const before = state();
     body.pose(posture({ right: onSquare('right', 0, 7) }));
     expect(state()).not.toEqual(before);
-    body.tryArm('left', posture({ left: onSquare('left', 5, 5) }));
+    body.attempt(posture({ left: onSquare('left', 5, 5) }));
     body.pose(posture());
     expect(state()).toEqual(before);
   });
@@ -236,11 +236,28 @@ describe('Body', () => {
     };
     check();
     body.pose(posture());
-    body.tryArm('right', posture({ right: hand }));
+    body.attempt(posture({ right: hand }));
     check();
+    // Un os que sa boule dit loin de tout ne se regarde pas ; les autres tiennent dans la leur.
     let low = 0;
-    body.feel('right', ({ y }) => { low = Math.max(low, y); }, 0);
+    body.feel('right', ({ y }) => { low = Math.max(low, y); }, () => false);
     expect(low).toBe(0);
+    let [felt, outside] = [0, 0];
+    let ball = { center: new Vector3(), radius: 0 };
+    body.feel(
+      'right',
+      (at) => {
+        felt += 1;
+        outside = Math.max(outside, at.distanceTo(ball.center) - ball.radius);
+      },
+      (center, radius) => {
+        ball = { center: center.clone(), radius };
+        return radius > 0.03;
+      },
+    );
+    expect(felt).toBeGreaterThan(100);
+    expect(felt).toBeLessThan(400);
+    expect(outside).toBeLessThan(1e-9);
   });
 
   it('dit de combien un point entre dans son avant-bras ou dans sa main', () => {

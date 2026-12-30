@@ -191,10 +191,8 @@ export function planExit(
   topAt: (at: Vector3) => number,
   taken: Extent,
   taker: Extent & { carry: Carry },
-  /** Quand une seule main mène les deux : à quelle distance de la case elle peut saisir l'autre. */
-  grasp?: { near: number; hand: Hand },
 ): Exit {
-  const hand = grasp?.hand ?? taker.carry.hand;
+  const { hand } = taker.carry;
   const arriving = carryPath(taker.carry);
   /** Vrai si les deux pièces sont plus proches que `GAP`, de côté comme en hauteur. */
   const touch = (at: Vector3, takenAt: Vector3) =>
@@ -219,9 +217,7 @@ export function planExit(
   /** Le pas où une pièce a visiblement quitté sa place, compté de son départ. */
   const moved = (carry: Carry) =>
     carryPath(carry).findIndex((at) => Math.floor(at.distanceTo(carry.from) / LEAD));
-  const takerMoved = grasp
-    ? arriving.findIndex((at) => at.distanceTo(taker.carry.to) < grasp.near)
-    : moved(taker.carry);
+  const takerMoved = moved(taker.carry);
   /** Les montées à essayer pour ce trajet, de la plus douce qu'il permet à `steepest`. */
   const risesOf = ({ rise }: Plan, steepest: number) =>
     SHARES.filter((share) => share <= rise && share >= Math.min(steepest, rise));

@@ -1,7 +1,7 @@
 import { BoxGeometry, CylinderGeometry } from 'three';
 import { describe, expect, it } from 'vitest';
 import { createPieceGeometry } from './piece-shapes';
-import { depthIn, profileOf } from './profile';
+import { depthAround, depthIn, profileOf } from './profile';
 
 /** Un cône droit posé à y = 0 : 2 centimètres de rayon en bas, 1 en haut, 6 de haut. */
 const cone = profileOf(new CylinderGeometry(0.01, 0.02, 0.06, 64).translate(0, 0.03, 0));
@@ -47,5 +47,25 @@ describe('depthIn', () => {
     expect(depthIn(cone, 0.018, 0.03, 0, 0.005)).toBeCloseTo(0.002, 3);
     expect(depthIn(cone, 0, 0.063, 0, 0.005)).toBeCloseTo(0.002, 6);
     expect(depthIn(cone, 0, -0.001, 0, 0.005)).toBe(0);
+  });
+});
+
+describe('depthAround', () => {
+  it('mesure de côté seulement, jusqu’en haut de la forme, qu’une autre continue', () => {
+    expect(depthAround(cone, 0.012, 0.03, 0)).toBeCloseTo(0.003, 3);
+    expect(depthAround(cone, 0, 0.058, 0)).toBeGreaterThan(0.009);
+    expect(depthAround(cone, 0.03, 0.03, 0)).toBe(0);
+    expect(depthAround(cone, 0, 0.0601, 0)).toBe(0);
+    expect(depthAround(cone, 0, -0.001, 0)).toBe(0);
+  });
+
+  it('se contente d’un contour plus grossier, si on le lui donne', () => {
+    const coarse = profileOf(new CylinderGeometry(0.01, 0.02, 0.06, 64).translate(0, 0.03, 0), { slice: 0.02, sectors: 8 });
+    expect(coarse.radii).toHaveLength(3);
+    expect(coarse.radii[0]).toHaveLength(8);
+    // Une tranche garde son plus grand rayon : le contour grossier est un peu plus large.
+    const depth = depthAround(coarse, 0.012, 0.03, 0);
+    expect(depth).toBeGreaterThan(depthAround(cone, 0.012, 0.03, 0));
+    expect(depth).toBeLessThan(0.0051);
   });
 });

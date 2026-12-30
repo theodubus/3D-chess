@@ -1,4 +1,4 @@
-import { MathUtils, Matrix4, type Object3D, Quaternion, Vector3 } from 'three';
+import { MathUtils, Matrix4, type Object3D, Quaternion, Sphere, Vector3 } from 'three';
 import { type Limb, bendLimb } from './limb';
 import { type Frame, around, frameOf, hingeOf, laid, placed, swing, turnBone } from './skeleton';
 import { TABLE } from './table';
@@ -34,6 +34,29 @@ interface Volume {
   thickness: number;
 }
 
+/** La place que prennent l'avant-bras et la main à un instant. */
+export interface Cover {
+  volumes: readonly Volume[];
+  /** Une boule qui les contient : plus loin, un point n'y est pas. */
+  center: Vector3;
+  radius: number;
+}
+
+/** De combien un point y est enfoncé, si on les grossit de `margin`, en mètres. */
+export function depthUnder({ volumes, center, radius }: Cover, { x, y, z }: Vector3, margin = 0): number {
+  const far = radius + margin;
+  if (Math.abs(x - center.x) > far || Math.abs(z - center.z) > far) return 0;
+  let depth = 0;
+  for (const { from, along, length, thickness } of volumes) {
+    // Sans vecteurs : une main qui cherche son chemin passe ici des milliers de fois.
+    const [dx, dy, dz] = [x - from.x, y - from.y, z - from.z];
+    const share = MathUtils.clamp((dx * along.x + dy * along.y + dz * along.z) / length ** 2, 0, 1);
+    const away = Math.hypot(dx - share * along.x, dy - share * along.y, dz - share * along.z);
+    depth = Math.max(depth, thickness + margin - away);
+  }
+  return depth;
+}
+
 function volume(from: Vector3, to: Vector3, thickness: number): Volume {
   const along = to.clone().sub(from);
   return { from, along, length: along.length(), thickness };
@@ -59,8 +82,6 @@ const FINGERS: readonly { name: string; tucked: Triple; laid: Triple; pinch?: Pa
   { name: 'f_pinky', tucked: [0.036, -0.046, -0.088], laid: [0.04, -0.038, -0.154], hook: 0.5 },
   { name: 'thumb', tucked: [-0.03, -0.056, -0.075], laid: [-0.066, -0.036, -0.092], pinch: [-0.006, -1], hook: 0.15 },
 ];
-// Plus loin de son os qu'aucun point de la peau du bras.
-const THICK = 0.075;
 // L'épaisseur du coude, en mètres : de combien il reste au-dessus de la table.
 const ELBOW = 0.06;
 /** La moitié de l'épaisseur de la pulpe des doigts, en mètres. */
@@ -74,10 +95,8 @@ type Finger = readonly [Object3D, Object3D, Object3D, Object3D];
 /** Un bras du squelette et sa main ; `sign` vaut 1 à droite, -1 à gauche. */
 export class Arm {
   readonly lengths: readonly [number, number];
-  /** La place que prennent l'avant-bras, puis la main : d'un point à un autre, et leur épaisseur. */
-  private volumes: Volume[] = [];
-  /** Une boule qui les contient : plus loin, un point n'y est pas. */
-  private readonly ball = { center: new Vector3(), radius: 0 };
+  /** La place que prennent l'avant-bras et la main dans la dernière posture. */
+  cover: Cover = { volumes: [], center: new Vector3(), radius: 0 };
   private readonly sign: 1 | -1;
   private readonly collar: Object3D;
   private readonly collarRest: Quaternion;
@@ -85,8 +104,8 @@ export class Arm {
   private readonly fore: Object3D;
   private readonly hand: Object3D;
   private readonly fingers: Finger[];
-  /** La peau de l'avant-bras et de la main : pour chaque os, quelques points, vus de lui. */
-  private readonly skin: { bone: Object3D; points: Vector3[]; reach: number }[];
+  /** La peau de l'avant-bras et de la main : pour chaque os, quelques points et la boule qui les contient, vus de lui. */
+  private readonly skin: { bone: Object3D; points: Vector3[]; ball: Sphere }[];
   /** Où sont les os de la main, vus d'elle, depuis la dernière fois que ses doigts ont bougé. */
   private readonly palm = new Map<Object3D, Frame>();
   /** Où sont les os du bras dans la dernière posture. */
@@ -122,46 +141,32 @@ export class Arm {
         new Vector3(-this.sign, 0, 0),
       ),
     );
-    const bones = [this.fore, this.hand, ...this.fingers.flatMap(([one, two, three]) => [one, two, three])];
+    // Les doigts d'abord : ce sont eux qui touchent, et qui cherche un chemin s'arrête au premier point.
+    const bones = [...this.fingers.flatMap(([one, two, three]) => [three, two, one]), this.hand, this.fore];
     this.skin = bones.map((part) => {
       const points = skin.get(part) ?? [];
-      return { bone: part, points, reach: Math.max(0, ...points.map(({ y }) => y)) };
+      return { bone: part, points, ball: new Sphere().setFromPoints(points) };
     });
   }
 
-  /** Montre des points de la peau de l'avant-bras et de la main, vus du joueur, tant que `seen` ne rend pas vrai. */
-  feel(seen: (at: Vector3) => unknown, ceiling = Infinity): void {
+  /**
+   * Montre des points de la peau de l'avant-bras et de la main, vus du joueur, tant que `seen` ne rend pas
+   * vrai. `near` dit, d'une boule qui contient la peau d'un os, s'il faut la regarder.
+   */
+  feel(seen: (at: Vector3) => unknown, near: (center: Vector3, radius: number) => boolean = () => true): void {
     const hand = this.frames.get(this.hand);
     if (!hand) return;
     // Les doigts se connaissent dans la main posée à plat : ce qui la tourne les tourne.
     const turn = hand.turn.clone().multiply(this.grasp.clone().invert());
     const at = new Vector3();
-    for (const { bone, points, reach } of this.skin) {
+    for (const { bone, points, ball } of this.skin) {
       const inPalm = this.palm.get(bone);
       const frame = this.frames.get(bone) ?? (inPalm && placed(inPalm, { at: hand.at, turn }));
-      if (!frame) continue;
-      // La hauteur du plus haut et du plus bas bout de l'os dit s'il peut toucher quelque chose.
-      const along = Y.clone().applyQuaternion(frame.turn).y;
-      if (frame.at.y + Math.min(0, reach * along) - THICK > ceiling) continue;
+      if (!frame || !near(at.copy(ball.center).applyQuaternion(frame.turn).add(frame.at), ball.radius)) continue;
       for (const point of points) {
         if (seen(at.copy(point).applyQuaternion(frame.turn).add(frame.at)) === true) return;
       }
     }
-  }
-
-  /** De combien un point est enfoncé dans cet avant-bras ou dans sa main, en mètres. */
-  depthAt({ x, y, z }: Vector3): number {
-    const { center, radius } = this.ball;
-    if (Math.abs(x - center.x) > radius || Math.abs(z - center.z) > radius) return 0;
-    let depth = 0;
-    for (const { from, along, length, thickness } of this.volumes) {
-      // Sans vecteurs : une main qui cherche son chemin passe ici des milliers de fois.
-      const [dx, dy, dz] = [x - from.x, y - from.y, z - from.z];
-      const share = MathUtils.clamp((dx * along.x + dy * along.y + dz * along.z) / length ** 2, 0, 1);
-      const away = Math.hypot(dx - share * along.x, dy - share * along.y, dz - share * along.z);
-      depth = Math.max(depth, thickness - away);
-    }
-    return depth;
   }
 
   /** Ferme les doigts, et rend le point qu'ils pincent, vu d'une main à la paume en bas. */
@@ -244,9 +249,11 @@ export class Arm {
     const end = turnBone(this.hand, fore, hand);
     this.frames.set(this.fore, fore).set(this.hand, end);
     const tips = new Vector3(0, -0.02, -0.17).applyQuaternion(turn).add(end.at);
-    this.volumes = [volume(fore.at, end.at, 0.055), volume(end.at, tips, 0.04)];
-    this.ball.center.copy(end.at);
-    this.ball.radius = Math.max(fore.at.distanceTo(end.at), tips.distanceTo(end.at)) + 0.055;
+    this.cover = {
+      volumes: [volume(fore.at, end.at, 0.055), volume(end.at, tips, 0.04)],
+      center: end.at,
+      radius: Math.max(fore.at.distanceTo(end.at), tips.distanceTo(end.at)) + 0.055,
+    };
   }
 }
 

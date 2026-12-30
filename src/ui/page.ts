@@ -3,6 +3,7 @@ import type { Player, StartPlayer } from '../engine/player';
 import { LiveGame } from '../game/live';
 import { readPgn } from '../game/pgn';
 import { Playback } from '../game/playback';
+import { StepClock } from '../game/steps';
 import { TableCamera } from '../scene/camera';
 import { HAND } from '../scene/carry';
 import { TableClock } from '../scene/clock';
@@ -89,8 +90,7 @@ export function startPage(
     if (end && !moving) {
       live = undefined;
       void player.dispose();
-      playback.load(game);
-      playback.goTo(game.plies.length);
+      playback.adopt(game);
       say(describeEnd(end));
       if (document.activeElement === stop) play.focus();
     }
@@ -104,13 +104,16 @@ export function startPage(
   let stale: boolean | undefined;
   let last: number | undefined;
   let drawn = 0;
+  const steps = new StepClock();
   const draw = (now: number) => {
     const seconds = Math.min(now - (last ?? now), LONGEST_FRAME) / 1000;
     const playing = live?.leader ?? playback;
     if (playing.moving || camera.turning || stage.busy) stale = true;
     if (stage.alive && now - drawn >= BREATHING_FRAME) stale = true;
-    playing.advance(seconds);
-    stage.live(seconds);
+    steps.each(seconds, (step) => {
+      playing.advance(step);
+      stage.live(step);
+    });
     camera.turn(seconds);
     if (live && followLive(live)) stale = true;
     if (stale) {

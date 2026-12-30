@@ -192,3 +192,5 @@ spec_paths = ["memory/decisions/**"]
 "src/scene/seat.ts" = { pending = true }
 "src/scene/seated-play.ts" = { pending = true }
 "src/scene/skeleton.ts" = { pending = true }
+"src/scene/trip.ts" = { pending = true }
+"src/scene/trunk.ts" = { pending = true }

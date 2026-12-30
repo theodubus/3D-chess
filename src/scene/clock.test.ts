@@ -1,6 +1,7 @@
 import type { Color } from 'chess.js';
 import {
   Box3,
+  MathUtils,
   type Mesh,
   type MeshBasicMaterial,
   type Object3D,
@@ -285,6 +286,35 @@ describe('topUnder', () => {
       expect(queen.position.y).toBeGreaterThanOrEqual(top);
     }
     expect(crossed).toBeGreaterThan(0);
+  });
+});
+
+describe('la pendule dans la scène', () => {
+  const clock = new TableClock();
+  createScene(createPieces(new Map()), undefined, clock).updateMatrixWorld();
+
+  it('se tient là où elle dit être : un point y est enfoncé si le bois l’entoure', () => {
+    const wood = new Box3().setFromObject(mesh(clock, 'clock-body'));
+    const size = wood.getSize(new Vector3());
+    // Tournée d'un quart de tour, elle est plus profonde vers l'échiquier que large le long de lui.
+    expect(size.x).toBeCloseTo(CLOCK.depth, 6);
+    expect(size.z).toBeCloseTo(CLOCK.width, 6);
+    for (const [x, z] of [[0.05, 0.03], [-0.05, -0.03]] as const) {
+      expect(clock.depthAt(new Vector3(CLOCK.x + x, 0.001, CLOCK.z + z), 0)).toBeGreaterThan(0);
+      expect(clock.depthAt(new Vector3(CLOCK.x + z * 1.7, 0.001, CLOCK.z + x), 0)).toBe(0);
+      expect(clock.topUnder(new Vector3(CLOCK.x + x, 0, CLOCK.z), 0.001)).toBe(CLOCK.height);
+      expect(clock.topUnder(new Vector3(CLOCK.x, 0, CLOCK.z + x), 0.0005)).toBe(0);
+    }
+  });
+
+  it('montre un pan vers l’échiquier, que chaque joueur voit de sa place', () => {
+    const dial = dialsOf(clock, 'w')[0] as Object3D;
+    const at = dial.getWorldPosition(new Vector3());
+    const normal = new Vector3(0, 0, 1).transformDirection(dial.matrixWorld);
+    expect(normal.x).toBeGreaterThan(0.8);
+    for (const head of [new Vector3(0, 1.1, 0.42), new Vector3(0, 1.1, -0.42)]) {
+      expect(normal.angleTo(head.sub(at))).toBeLessThan(MathUtils.degToRad(65));
+    }
   });
 });
 

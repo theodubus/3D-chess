@@ -52,6 +52,9 @@ export function createScene(
   table.add(board, pieces.aside);
   if (clock) {
     clock.position.y = TABLE.height;
+    // Un pan vers l'échiquier, comme en tournoi : elle se lit de côté, d'où regarde la page, et de biais de
+    // la place de chacun.
+    clock.rotation.y = Math.PI / 2;
     table.add(clock);
     pieces.obstacle = clock;
   }

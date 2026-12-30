@@ -71,7 +71,7 @@ export class LiveGame {
     this.start = chess.fen();
     this.game = { start: positionOf(chess), plies: [] };
     this.clock = new GameClock(settings.control, () => this.time);
-    stage.show(this.game.start, emptyAside());
+    stage.show(this.game.start, emptyAside(), chess.turn());
     this.clock.start(chess.turn());
     this.think();
   }

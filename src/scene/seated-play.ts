@@ -80,10 +80,17 @@ export class SeatedPlay implements Stage {
     return this.seats[color]?.posture;
   }
 
-  show(position: Position, aside: Aside): void {
+  show(position: Position, aside: Aside, turn: Color = 'w', follows = false): void {
+    const { lead } = this;
     this.pieces.show(position, aside);
     this.lead = undefined;
-    this.toMove = 'w';
+    this.toMove = turn;
+    if (follows) {
+      // La main qui portait une pièce l'a déjà posée : elle rentre.
+      if (lead) this.leave(lead);
+      return;
+    }
+    this.breathing = 0;
     for (const seat of Object.values(this.seats)) seat.settle();
   }
 
@@ -148,18 +155,16 @@ export class SeatedPlay implements Stage {
     const [mesh] = this.pieces.inAir;
     if (!mesh) return;
     // Les autres mains d'abord : celle-ci cherche son chemin là où elles ne seront plus.
-    seat.rival?.makeWay(mesh);
+    seat.rival?.makeWay(seat, side, mesh);
     seat.makeRoom(side, mesh);
     const grasp = seat.seek(side, mesh, left);
     this.lead = { seat, side, mesh, grasp, held: false };
   }
 
   /** Le coup est joué : toutes les mains rentrent, pendant que l'autre joueur commence peut-être. */
-  private leave({ seat, mesh }: Lead): void {
-    for (const side of ['right', 'left'] as const) {
-      seat.goHome(side, mesh);
-      seat.rival?.goHome(side);
-    }
+  private leave({ seat, side, mesh }: Lead): void {
+    seat.leave(side, mesh);
+    for (const one of ['right', 'left'] as const) seat.rival?.goHome(one);
     this.lead = undefined;
   }
 
@@ -183,6 +188,8 @@ export class SeatedPlay implements Stage {
     let at = seat.see(seat.habits.gaze);
     if (lead) at = lead.seat.see(lead.seat.posture[lead.side].grip);
     else if (moving) at = gripOf(moving, moving.position);
+    // La main qui va au menton, ou en vient, suit la tête : celle-ci attend pour se tourner.
+    if (seat.moving && seat.posture.left.chin > 0) return;
     const share = 1 - Math.exp(-STEP_SECONDS / (quiet ? GLANCE.idle : GLANCE.moving));
     seat.posture.gaze.lerp(seat.see(at), share);
   }

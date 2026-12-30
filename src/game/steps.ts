@@ -15,4 +15,12 @@ export class StepClock {
     this.rest -= steps * STEP_SECONDS;
     return steps;
   }
+
+  /**
+   * Fait passer ce temps pas à pas. Ce qui avance ensemble s'y suit toujours dans le même ordre, que les
+   * images se suivent vite ou lentement : le même instant est alors le même partout.
+   */
+  each(seconds: number, pass: (seconds: number) => void): void {
+    for (let steps = this.take(seconds); steps > 0; steps -= 1) pass(STEP_SECONDS);
+  }
 }
