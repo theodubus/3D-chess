@@ -7,7 +7,7 @@ import { BOARD, BOARD_SIDE } from './board';
 import { Body, MOST_LEAN, type Posture } from './body';
 import { createChair } from './chair';
 import { EASY, handAt } from './grasp';
-import { CHIN_REST, REST, SIDE_REST, SUPPORT } from './seat';
+import { CHIN_REST, REST, RETREAT, SIDE_REST, SUPPORT } from './seat';
 import { TABLE } from './table';
 
 const SIDES = ['right', 'left'] as const;
@@ -176,6 +176,38 @@ describe('Body', () => {
       const chair = createChair().children[0];
       if (index === 0) expect(Math.abs(seat - (chair?.position.y ?? 0) - 0.0175)).toBeLessThan(0.006);
     });
+  });
+
+  it('pose ses mains sur le bas de la paume et le bout des doigts, sans que le creux touche', () => {
+    const body = seated();
+    for (const [place, hands] of Object.entries({ REST, SUPPORT, SIDE_REST: { ...REST, left: SIDE_REST }, RETREAT })) {
+      body.pose(posture(hands));
+      for (const side of SIDES) {
+        const wrist = boneAt(body, `hand${MARK[side]}`);
+        const ahead = new Vector3(0, 0, -1).applyQuaternion(hands[side].turn).setY(0).normalize();
+        /** À quelle hauteur au-dessus de la table descend chaque part de la main, en millimètres. */
+        const low = new Map<string, number>();
+        seeSkin(body, (at, bone) => {
+          const part = /^(hand|thumb|f_[a-z]+)(\d*)([LR])$/.exec(bone);
+          if (part?.[3] !== MARK[side]) return;
+          const along = at.clone().sub(wrist).dot(ahead);
+          // La paume commence au poignet, et finit neuf centimètres plus loin, où commencent les doigts.
+          const palm = along < 0.052 ? 'bas de la paume' : along < 0.09 ? 'creux' : 'jointures';
+          const name = part[1] === 'hand' || bone.startsWith('thumb01') ? palm : `${part[1] ?? ''}${part[2] ?? ''}`;
+          low.set(name, Math.min(low.get(name) ?? Infinity, 1000 * (at.y - TABLE.height)));
+        });
+
+        const touching = ['bas de la paume', 'thumb03', 'f_index03', 'f_middle03', 'f_ring03', 'f_pinky03'];
+        for (const [name, height] of low) {
+          const where = `${place}, ${side}, ${name}`;
+          // Rien n'entre dans la table, au dixième de millimètre près.
+          expect(height, where).toBeGreaterThan(-0.1);
+          if (touching.includes(name)) expect(height, where).toBeLessThan(2);
+        }
+        expect(low.size).toBe(17);
+        expect(low.get('creux'), `${place}, ${side}`).toBeGreaterThan(8);
+      }
+    }
   });
 
   it('respire : la tête et les épaules montent de quelques millimètres, les mains ne bougent pas', () => {

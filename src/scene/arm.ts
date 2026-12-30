@@ -69,22 +69,23 @@ function volume(from: Vector3, to: Vector3, thickness: number): Volume {
 type Pair = readonly [number, number];
 type Triple = readonly [number, number, number];
 
-// Le point que pincent les doigts, vu du poignet d'une main droite ; posée à plat, un point
+// Le point que pincent les doigts, vu du poignet d'une main droite ; posée à plat ou fermée, un point
 // entre le pouce et l'index, sous la main.
 const PINCH = {
   grab: new Vector3(-0.028, -0.082, -0.132),
-  flat: new Vector3(-0.03, -0.042, -0.12),
+  flat: new Vector3(-0.03, -0.0257, -0.12),
+  fist: new Vector3(-0.03, -0.042, -0.12),
 } as const;
 // Où va le bout de chaque doigt : replié sous la paume, `tucked`, ou posé quand la main est à plat,
 // `laid`, vus du poignet ; et quand la main pince, à côté du point pincé, et devant ou derrière la
 // pièce, `pinch`. Les deux derniers ne pincent pas : ils restent repliés. `hook` est le pli de la
 // dernière phalange.
 const FINGERS: readonly { name: string; tucked: Triple; laid: Triple; pinch?: Pair; hook: number }[] = [
-  { name: 'f_index', tucked: [-0.03, -0.05, -0.1], laid: [-0.036, -0.04, -0.186], pinch: [-0.004, 1], hook: 0.3 },
-  { name: 'f_middle', tucked: [-0.006, -0.052, -0.102], laid: [-0.008, -0.04, -0.192], pinch: [0.016, 1], hook: 0.3 },
-  { name: 'f_ring', tucked: [0.016, -0.05, -0.098], laid: [0.017, -0.04, -0.18], hook: 0.5 },
-  { name: 'f_pinky', tucked: [0.036, -0.046, -0.088], laid: [0.04, -0.038, -0.154], hook: 0.5 },
-  { name: 'thumb', tucked: [-0.03, -0.056, -0.075], laid: [-0.066, -0.036, -0.092], pinch: [-0.006, -1], hook: 0.15 },
+  { name: 'f_index', tucked: [-0.03, -0.05, -0.1], laid: [-0.036, -0.026, -0.186], pinch: [-0.004, 1], hook: 0.3 },
+  { name: 'f_middle', tucked: [-0.006, -0.052, -0.102], laid: [-0.008, -0.0225, -0.192], pinch: [0.016, 1], hook: 0.3 },
+  { name: 'f_ring', tucked: [0.016, -0.05, -0.098], laid: [0.017, -0.0275, -0.18], hook: 0.5 },
+  { name: 'f_pinky', tucked: [0.036, -0.046, -0.088], laid: [0.04, -0.0305, -0.154], hook: 0.5 },
+  { name: 'thumb', tucked: [-0.03, -0.056, -0.075], laid: [-0.066, -0.0315, -0.092], pinch: [-0.006, -1], hook: 0.15 },
 ];
 // L'épaisseur du coude, en mètres : de combien il reste au-dessus de la table.
 const ELBOW = 0.06;
@@ -204,7 +205,7 @@ export class Arm {
       curl(bones, palm, target, hook, pole, this.palm);
     });
     // Le milieu entre le bout du pouce et celui de l'index.
-    const at = pinch.clone().add(new Vector3(-0.005, 0.004 * open, 0)).lerp(PINCH.flat, Math.max(flat, fist));
+    const at = pinch.clone().add(new Vector3(-0.005, 0.004 * open, 0)).lerp(PINCH.fist, fist).lerp(PINCH.flat, flat * (1 - fist));
     at.x *= this.sign;
     return at;
   }
