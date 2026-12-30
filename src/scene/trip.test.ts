@@ -25,6 +25,13 @@ describe('stepsOf', () => {
     expect(seconds(0)).toBeCloseTo(0.28 + 0.8 * 0.5, 2);
     expect(seconds(0.1) - seconds(0)).toBeCloseTo(0.08, 2);
   });
+
+  it('compte aussi le temps de pencher le dos, et de le redresser', () => {
+    const seconds = (from: number, to: number) => stepsOf({ ...FROM, lean: from }, TO, 0, to) * STEP_SECONDS;
+    expect(seconds(10, 40) - seconds(10, 10)).toBeCloseTo(0.15, 2);
+    expect(seconds(40, 10)).toBe(seconds(10, 40));
+    expect(stepsOf(FROM, { ...TO, lean: 30 }, 0)).toBe(stepsOf(FROM, TO, 0, 30));
+  });
 });
 
 describe('un trajet vers le menton', () => {
@@ -82,6 +89,18 @@ describe('handOf', () => {
     expect(grip.x).toBeCloseTo(0.15 - 0.02, 9);
     expect(open).toBe(0.5);
     expect(handOf({ ...trip, across: -0.02, open: 0.5 }).grip).toEqual(FROM.grip);
+  });
+
+  it('penche le dos pendant tout le trajet, du départ à l’arrivée', () => {
+    const leaning = { ...trip, from: { ...FROM, lean: 12 }, lean: 40 };
+    const leans = [0, 50, 100, 150, 199].map((step) => handOf(leaning, step).lean);
+    expect(leans[0]).toBe(12);
+    expect(leans[2]).toBeCloseTo(26, 9);
+    expect(leans).toEqual([...leans].sort((one, other) => one - other));
+    expect(leans[4]).toBeCloseTo(40, 2);
+    // Arrivée, la main reprend exactement sa posture, qui ne demande plus rien au dos.
+    expect(handOf(leaning, 200)).toBe(TO);
+    expect(handOf({ ...trip, from: { ...FROM, lean: 12 } }, 100).lean).toBeCloseTo(6, 9);
   });
 
   it('ouvre les doigts en partant, et les ferme en arrivant', () => {
@@ -228,6 +247,13 @@ describe('planTrip', () => {
     expect(-trip.step * STEP_SECONDS).toBeGreaterThan(0);
     expect(-trip.step * STEP_SECONDS).toBeLessThan(0.3);
     expect(planTrip(FROM, TO, crossing).step).toBe(0);
+  });
+
+  it('penche le dos d’autant qu’on le demande, et y met le temps', () => {
+    const [still, leant] = [planTrip(FROM, TO, free), planTrip(FROM, TO, free, { lean: 30 })];
+    expect(still.lean).toBe(TO.lean);
+    expect(leant.lean).toBe(30);
+    expect((leant.steps - still.steps) * STEP_SECONDS).toBeCloseTo(0.15, 2);
   });
 
   it('ne part jamais avant le pas demandé', () => {

@@ -14,6 +14,8 @@ export interface Trip {
   across?: number;
   /** De combien ses doigts s'écartent en route : 1, sinon. */
   open?: number;
+  /** De combien le dos se penche au bout, en degrés : de `from.lean` à là, il part et arrive avec la main. */
+  lean?: number;
   /** Le pas où elle en est ; négatif tant qu'elle attend de partir. */
   step: number;
   steps: number;
@@ -26,8 +28,8 @@ export interface Trip {
 export type Touched = (hand: HandPosture, after: number, enough: number) => number;
 
 // Le temps d'aller chercher une pièce et de revenir : un départ, puis tant par mètre. Et celui, en plus, de porter la main
-// au menton ou de l'en ôter : le coude passe alors de derrière à devant.
-const PACE = { least: 0.28, perMetre: 0.8, chin: 0.3 };
+// au menton ou de l'en ôter : le coude passe alors de derrière à devant ; et de pencher le dos, tant par degré.
+const PACE = { least: 0.28, perMetre: 0.8, chin: 0.3, perDegree: 0.005 };
 // Entre quelles parts du trajet la main quitte la ligne droite, puis la rejoint. Près du menton, elle y est déjà : plus haut,
 // elle entrerait dans la tête.
 type Span = readonly [from: number, to: number];
@@ -84,10 +86,10 @@ function waysBy(asideCost: number): readonly Way[] {
 }
 const WAYS = { free: waysBy(ASIDE_COST.free), straight: waysBy(ASIDE_COST.straight) };
 
-/** En combien de pas une main va d'une posture à l'autre, avec ce détour. */
-export function stepsOf(from: HandPosture, to: HandPosture, detour: number): number {
-  const chin = PACE.chin * Math.abs(to.chin - from.chin);
-  return Math.ceil((PACE.least + PACE.perMetre * (from.grip.distanceTo(to.grip) + detour) + chin) / STEP_SECONDS);
+/** En combien de pas une main va d'une posture à l'autre, avec ce détour, et le dos penché au bout de `lean` degrés. */
+export function stepsOf(from: HandPosture, to: HandPosture, detour: number, lean = to.lean): number {
+  const body = PACE.chin * Math.abs(to.chin - from.chin) + PACE.perDegree * Math.abs(lean - from.lean);
+  return Math.ceil((PACE.least + PACE.perMetre * (from.grip.distanceTo(to.grip) + detour) + body) / STEP_SECONDS);
 }
 
 /** De combien la main s'écarte de la ligne droite à cette part du trajet, de 0 à 1. */
@@ -102,7 +104,7 @@ function advance(share: number): number {
 }
 
 /** Où en sera la main dans tant de pas : elle monte d'abord, avance, puis descend. */
-export function handOf({ from, to, high, aside, across = 0, open = 1, step, steps }: Trip, after = 0): HandPosture {
+export function handOf({ from, to, high, aside, across = 0, open = 1, lean = to.lean, step, steps }: Trip, after = 0): HandPosture {
   const share = Math.max(0, (step + after) / steps);
   if (share >= 1) return to;
   const hand = between(from, to, advance(share));
@@ -113,6 +115,7 @@ export function handOf({ from, to, high, aside, across = 0, open = 1, step, step
   // Les doigts s'écartent en partant, et se ferment à la fin.
   const opened = MathUtils.lerp(from.open, open, MathUtils.smoothstep(share, 0, 0.12));
   hand.open = MathUtils.lerp(opened, to.open, MathUtils.smoothstep(share, 0.8, 1));
+  hand.lean = MathUtils.lerp(from.lean, lean, advance(share));
   return hand;
 }
 
@@ -177,13 +180,15 @@ export function checkTrip(trip: Trip, touched: Touched): Search<boolean> {
 
 /**
  * Ce qu'on demande à un trajet : d'attendre au moins `least` pas ; de passer d'ordinaire `ahead` mètres plus en
- * avant que la ligne droite, et `above` plus haut ; `waits`, qu'attendre un peu peut aider, d'autres mains bougent ; `straight`, de monter
- * plutôt que de s'écarter : une main qui revient sur ses pas se voit plus qu'une main qui passe haut.
+ * avant que la ligne droite, et `above` plus haut ; que le dos finisse penché de `lean` degrés ; `waits`, qu'attendre un peu
+ * peut aider, d'autres mains bougent ; `straight`, de monter plutôt que de s'écarter : une main qui revient sur ses pas se
+ * voit plus qu'une main qui passe haut.
  */
 interface Wish {
   least?: number;
   ahead?: number;
   above?: number;
+  lean?: number;
   waits?: boolean;
   straight?: boolean;
 }
@@ -201,13 +206,13 @@ export function* seekTrip(
   from: HandPosture,
   to: HandPosture,
   touched: Touched,
-  { least = 0, ahead = 0, above = 0, waits = false, straight = false }: Wish = {},
+  { least = 0, ahead = 0, above = 0, lean = to.lean, waits = false, straight = false }: Wish = {},
 ): Search<Trip> {
   const { shares, at, clear } = watch(from, to, touched);
   const launch = ({ high: higher, aside: more, across, open, wait }: Omit<Way, 'cost'>): Trip => {
     const [high, aside] = [above + higher, more - ahead];
-    const steps = stepsOf(from, to, high + Math.hypot(across, aside));
-    return { from, to, high, aside, across, open, step: 0 - Math.round(least + wait / STEP_SECONDS), steps };
+    const steps = stepsOf(from, to, high + Math.hypot(across, aside), lean);
+    return { from, to, high, aside, across, open, lean, step: 0 - Math.round(least + wait / STEP_SECONDS), steps };
   };
   let best = { trip: launch({ high: 0, aside: 0, across: 0, open: 1, wait: 0 }), sum: Infinity };
   const ways = WAYS[straight ? 'straight' : 'free'];

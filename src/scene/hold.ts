@@ -10,6 +10,8 @@ export interface Hold {
   take: Grasp;
   put: Grasp;
   turning: Turning;
+  /** De combien le dos se penche au départ et à l'arrivée, en degrés, une fois la tenue choisie. */
+  leans?: readonly [from: number, to: number];
 }
 
 /** Ce que donne une tenue à un endroit : ce que la main traverse, en mètres, et l'angle du poignet, en radians. */

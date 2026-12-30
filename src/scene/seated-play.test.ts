@@ -158,6 +158,51 @@ describe('SeatedPlay', () => {
     expect(Math.max(...between.map(({ lean }) => lean))).toBeLessThan(Math.max(from, to) + 0.5);
   });
 
+  it('penche le dos avec la main, de son départ à son arrivée, au lieu de le jeter en avant au milieu', () => {
+    // 17. Rd8# de l'Opéra. Avant T-0042, le dos attendait que la tour soit à mi-chemin, et la tête partait à 117 cm/s.
+    const { play, bodies } = sit('4k3/8/8/8/8/8/8/3RK3 w - - 0 1');
+    const seen: { holding: boolean; lean: number; head: number }[] = [];
+    const look = () => {
+      play.pose();
+      const posture = play.postureOf('w');
+      const head = bodies.w?.getObjectByName('DEF-head')?.getWorldPosition(new Vector3()).z ?? NaN;
+      if (posture) seen.push({ holding: play.leading?.holding !== undefined, lean: bodies.w?.leanOf(posture) ?? NaN, head });
+    };
+    perform(play, [{ kind: 'move', from: 'd1', to: 'd8' }], look);
+    const landed = seen.length;
+    for (let step = 0; step < 1 / STEP_SECONDS; step += 1) {
+      play.live(STEP_SECONDS);
+      look();
+    }
+
+    const carried = seen.slice(0, landed).filter(({ holding }) => holding).map(({ lean }) => lean);
+    const [first = NaN, middle = NaN, last = NaN] = [carried[0], carried[Math.round(carried.length / 2)], carried.at(-1)];
+    expect(last - first).toBeGreaterThan(25);
+    expect(middle).toBeCloseTo((first + last) / 2, -1);
+    carried.forEach((lean, step) => { expect(lean - (carried[step - 1] ?? lean)).toBeGreaterThan(-0.01); });
+    // À chaque instant, sur un vingtième de seconde, à l'aller comme au retour.
+    const span = Math.round(0.05 / STEP_SECONDS);
+    const speeds = seen.slice(span).map(({ head }, step) => Math.abs(head - (seen[step]?.head ?? NaN)) / 0.05);
+    expect(Math.max(...speeds)).toBeLessThan(0.75);
+  });
+
+  it('ne se redresse pas pour prendre une pièce, s’il se penche déjà et doit la poser plus loin', () => {
+    // 8… Bh3 des coups spéciaux : le menton sur la main, il se redressait de huit degrés pour prendre le fou, puis se penchait de vingt.
+    const { play, bodies } = sit('4k3/8/8/8/8/8/8/3RK3 w - - 0 1');
+    for (let waited = 0; play.postureOf('w')?.left !== CHIN_REST; waited += 1) {
+      if (waited > 60) throw new Error('la main ne va jamais au menton');
+      wait(play, 1);
+    }
+    const leans: number[] = [];
+    perform(play, [{ kind: 'move', from: 'd1', to: 'd7' }], () => {
+      const posture = play.postureOf('w');
+      if (posture) leans.push(bodies.w?.leanOf(posture) ?? NaN);
+    });
+    expect(leans[0]).toBeGreaterThan(17.5);
+    expect(leans.at(-1)).toBeGreaterThan(20);
+    expect(Math.min(...leans)).toBeGreaterThan(17.5);
+  });
+
   it('roque d’une seule main, le roi puis la tour', () => {
     const { chess, pieces, play } = sit('4k3/8/8/8/8/8/8/4K2R w K - 0 1');
     const [king, rook] = [on(pieces, 'e1'), on(pieces, 'h1')];

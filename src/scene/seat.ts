@@ -16,7 +16,7 @@ import {
 } from './grasp';
 import { type Hold, type Place as Along, seekHold, steady, turnedBy } from './hold';
 import { Habits, MIDDLE, type Place } from './habits';
-import type { PieceMesh, PieceSet, Pushing } from './pieces';
+import type { Moment, PieceMesh, PieceSet, Pushing } from './pieces';
 import type { Sidestep } from './push';
 import { TABLE } from './table';
 import type { Search } from './search';
@@ -204,9 +204,8 @@ export class Seat {
     const hold = yield* this.holdFor(side, mesh);
     const other = this.trips[otherSide(side)];
     const least = other?.from.chin ? DOWN * (other.steps - other.step) : 0;
-    const to = this.handOn(side, mesh, mesh.position, hold.take);
-    // D'une pièce à l'autre, la main recule un instant pour contourner la première : le dos, lui, ne se redresse pas.
-    yield* this.goTo(side, left ? this.bent(side, to) : to, left ? [mesh, left] : [mesh], least);
+    const to = this.holdOn(side, mesh, mesh.position, hold, 0);
+    yield* this.goTo(side, to, left ? [mesh, left] : [mesh], least);
     // L'autre, qui part au même instant, ne savait pas encore que le dos se pencherait ainsi.
     if (yield* this.review(otherSide(side))) yield* this.review(side);
     return hold;
@@ -297,9 +296,14 @@ export class Seat {
     this.posture = leaning({ ...this.posture, [side]: hand });
   }
 
-  /** Cette main, et le dos penché comme elle le demande : entre deux postures ainsi, il va tout droit de l'une à l'autre. */
-  private bent(side: Side, hand: HandPosture): HandPosture {
-    return { ...hand, lean: this.body.leanOf({ ...this.posture, [side]: hand }) };
+  /** Cette main maintenant, et le dos penché comme il l'est. */
+  private leaving(side: Side): HandPosture {
+    return { ...this.posture[side], lean: this.body.leanOf(this.posture) };
+  }
+
+  /** De combien le dos se penche pour cette main, l'autre posée au bord de la table. */
+  private leanFor(side: Side, hand: HandPosture): number {
+    return this.body.leanOf(leaning({ ...this.posture, ...REST, [side]: hand }));
   }
 
   /** La main sur cette pièce, son pied posé là, dans le repère de la scène. */
@@ -355,9 +359,11 @@ export class Seat {
   /** La même main à cette part du trajet : elle passe d'une prise à l'autre pendant que la pièce est en l'air. */
   private holdOn(side: Side, mesh: PieceMesh, at: Vector3, hold: Hold, share: number, open = 0): HandPosture {
     const turned = turnedBy(hold, share);
-    if (turned === 0) return this.handOn(side, mesh, at, hold.take, open);
-    const last = this.handOn(side, mesh, at, hold.put, open);
-    return turned === 1 ? last : between(this.handOn(side, mesh, at, hold.take, open), last, turned);
+    const grasped = (grasp: Grasp) => this.handOn(side, mesh, at, grasp, open);
+    let hand = grasped(turned === 1 ? hold.put : hold.take);
+    if (turned > 0 && turned < 1) hand = between(hand, grasped(hold.put), turned);
+    const [from, to] = hold.leans ?? [0, 0];
+    return { ...hand, lean: MathUtils.lerp(from, to, MathUtils.smootherstep(share, 0, 1)) };
   }
 
   /** Comment la main tient le mieux cette pièce, de bout en bout de son trajet. */
@@ -365,14 +371,16 @@ export class Seat {
     const { pieces, body } = this;
     const around = this.watch(side);
     const solids = pieces.solids(MARGIN, pieces.inAir);
-    const reaching = stepsOf(this.posture[side], this.handOn(side, mesh, mesh.position, EASY), 0.05);
+    const easy = this.handOn(side, mesh, mesh.position, EASY);
+    const reaching = stepsOf(this.leaving(side), easy, 0.05, this.leanFor(side, easy));
     const sparse = pieces.momentsOf(mesh, 13);
     const longest = Math.max(...sparse.map(({ at }, index) => at.distanceTo(sparse[index - 1]?.at ?? at)));
     const finer = Math.max(1, Math.ceil(longest / STRIDE));
     const moments = pieces.momentsOf(mesh, 12 * finer + 1);
+    const leaned = this.leaned(side, mesh, moments);
     const places = moments.map(({ after, at }, place): Along => {
       const share = place / (moments.length - 1);
-      const hand = (hold: Hold) => this.holdOn(side, mesh, at, hold, share, share % 1 === 0 ? 1 : 0);
+      const hand = (hold: Hold) => this.holdOn(side, mesh, at, leaned(hold), share, share % 1 === 0 ? 1 : 0);
       const held = pieces.solid(mesh, at, -PINCHED);
       // Où seront alors les autres ne se calcule qu'à l'essai : tous d'un coup, ils arrêteraient l'image.
       const scene = () => around(reaching + after, (point) => Math.max(solids(point), held(point)));
@@ -387,11 +395,11 @@ export class Seat {
         },
       };
     });
-    if (!pieces.pushing) return yield* seekHold(places);
+    if (!pieces.pushing) return leaned(yield* seekHold(places));
 
     // Une prise : l'autre pièce s'écarte de cette main, et cela dépend de comment elle tient.
     const plans = new Map<Hold, Sidestep>();
-    const skinFor = (hold: Hold) => this.skinAlong(side, mesh, hold);
+    const skinFor = (hold: Hold) => this.skinAlong(side, mesh, leaned(hold));
     const planFor = function* (hold: Hold): Search<Sidestep> {
       const plan = plans.get(hold) ?? (yield* pieces.seekSidestep(skinFor(hold)));
       plans.set(hold, plan);
@@ -401,7 +409,27 @@ export class Seat {
       return (yield* planFor(hold)).left;
     });
     pieces.stepAside(yield* planFor(chosen));
-    return chosen;
+    return leaned(chosen);
+  }
+
+  /**
+   * Dit d'une tenue de combien le dos se penche aux deux bouts du trajet de cette pièce : entre les deux, il avance avec elle.
+   * Déjà penché, il ne se redresse pas pour la prendre s'il doit se pencher encore pour la poser.
+   */
+  private leaned(side: Side, mesh: PieceMesh, moments: readonly Moment[]): (hold: Hold) => Hold {
+    const known = new Map<string, number>();
+    const now = this.body.leanOf(this.posture);
+    // La hauteur du coude n'y change rien : la même main sert à toutes.
+    const leanAt = (place: number, grasp: Grasp) => {
+      const key = [place, grasp.dive, grasp.yaw].join();
+      const lean = known.get(key) ?? this.leanFor(side, this.handOn(side, mesh, moments.at(place)?.at ?? mesh.position, grasp));
+      known.set(key, lean);
+      return lean;
+    };
+    return (hold) => {
+      const [from, to] = [leanAt(0, hold.take), leanAt(-1, hold.put)];
+      return { ...hold, leans: [Math.max(from, Math.min(now, to)), to] };
+    };
   }
 
   /** De combien la main qui mène cette pièce ainsi entre dans une autre, à chaque pas du trajet. */
@@ -434,10 +462,11 @@ export class Seat {
    */
   private *goTo(side: Side, to: HandPosture, pinched: readonly PieceMesh[] = [], least = 0): Search<void> {
     const waits = this.trips[otherSide(side)] !== undefined || this.rival?.moving === true;
-    const { [side]: hand } = this.posture;
-    const from = to.lean > 0 ? this.bent(side, hand) : hand;
+    // Le dos part et arrive avec la main. S'il ne faisait que la suivre, il attendrait qu'elle soit loin, puis partirait d'un coup.
+    const from = this.leaving(side);
+    const lean = Math.max(to.lean, this.leanFor(side, to));
     const way = from.chin === to.chin ? {} : TO_CHIN;
-    this.trips[side] = yield* seekTrip(from, to, this.touchedBy(side, pinched), { least, ...way, waits, straight: pinched.length > 0 });
+    this.trips[side] = yield* seekTrip(from, to, this.touchedBy(side, pinched), { least, ...way, lean, waits, straight: pinched.length > 0 });
     this.pinched[side] = pinched;
     this.launched.add(side);
   }
