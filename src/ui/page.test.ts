@@ -139,6 +139,21 @@ function paste(pgn: string) {
   click('#pgn-read');
 }
 
+/** Cache la page pendant ce temps, en secondes, et ce qui s'y passe : l'heure tourne, mais aucune image ne se demande. */
+async function leave(seconds: number, meanwhile: () => void = () => undefined) {
+  const waiting: FrameRequestCallback[] = [];
+  const frames = vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation((draw) => waiting.push(draw));
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+  document.dispatchEvent(new Event('visibilitychange'));
+  await vi.advanceTimersByTimeAsync(seconds * 500);
+  meanwhile();
+  await vi.advanceTimersByTimeAsync(seconds * 500);
+  frames.mockRestore();
+  hidden.mockRestore();
+  document.dispatchEvent(new Event('visibilitychange'));
+  for (const draw of waiting) requestAnimationFrame(draw);
+}
+
 async function openFile(file: File) {
   const input = elementOf('#pgn-file', HTMLInputElement);
   const files = vi.spyOn(input, 'files', 'get').mockReturnValue([file] as unknown as FileList);
@@ -295,6 +310,20 @@ describe('les commandes de lecture', () => {
     expect(normal / fast).toBeCloseTo(4, 0);
     expect([...speed.options].map(({ value }) => Number(value))).toEqual([0.5, 1, 2, 4]);
     expect(speed.selectedIndex).toBe(3);
+  });
+
+  it.each([
+    ['se joue', () => { click('#play'); }, 'Pause'],
+    ['est en pause', () => { click('#play'); vi.advanceTimersByTime(700); click('#play'); }, 'Lecture'],
+  ])('retrouvent la partie qui %s comme on l’a laissée', async (_, before, label) => {
+    before();
+    vi.advanceTimersByTime(500);
+    const place = [status(), playLabel()];
+    await leave(3600);
+    expect([status(), playLabel()]).toEqual(place);
+    expect(place).toEqual(['1. e4', label]);
+    vi.advanceTimersByTime(60_000);
+    expect(status() === '1. e4').toBe(label === 'Lecture');
   });
 
   it('reprennent où elles étaient au retour d’une page cachée', () => {
@@ -881,6 +910,83 @@ describe('la partie en direct', () => {
     expect(playLabel()).toBe('Pause');
     await pass(5);
     expect(status()).toBe('2… Qh4#');
+  });
+
+  it('s’arrête avec la page qu’on cache pendant une réflexion, et repart seule au retour', async () => {
+    const player = await launch(FOOLS_MATE.slice(0, 1));
+    await pass(2);
+    await leave(3600);
+    expect([playLabel(), status(), shown('#notice')]).toEqual(['Pause', '1. f3', false]);
+    await pass(1);
+    player.answer('e7e5');
+    await pass(2);
+
+    expect(status()).toBe('1… e5');
+    // Les noirs ont réfléchi deux ou trois secondes devant nous : l'heure passée ailleurs ne compte pas.
+    expect(player.budgets.at(-1)?.btime).toBeGreaterThan(57_000);
+    expect(player.budgets.at(-1)?.btime).toBeLessThan(59_000);
+    expect(player.budgets.at(-1)?.wtime).toBe(60_000);
+  });
+
+  it('joue au retour le coup trouvé pendant qu’on était parti', async () => {
+    const player = await launch(FOOLS_MATE.slice(0, 1));
+    await pass(2);
+    await leave(3600, () => {
+      player.answer('e7e5');
+    });
+    expect(status()).toBe('1… e5');
+    await pass(2);
+    expect(seen()).toEqual(expected(2, '1. f3 e5 *'));
+    expect(player.budgets.at(-1)?.btime).toBeGreaterThan(57_000);
+  });
+
+  it('s’arrête de même au milieu d’un geste, même si la pendule y tourne', async () => {
+    const budgets = async (away: number) => {
+      const player = await launch(FOOLS_MATE, { gestures: 'runs' });
+      await pass(0.2);
+      if (away > 0) await leave(away);
+      await pass(8);
+      expect(status()).toBe('2… Qh4#');
+      return player.budgets.flatMap(({ wtime, btime }) => [wtime, btime]);
+    };
+    const [stayed, left] = [await budgets(0), await budgets(3600)];
+    expect(left.length).toBe(stayed.length);
+    // À une image ou deux près.
+    left.forEach((time, index) => {
+      expect(Math.abs(time - (stayed[index] ?? NaN))).toBeLessThan(150);
+    });
+  });
+
+  it('reste en pause au retour si on l’avait mise en pause avant de partir', async () => {
+    const player = await launch(FOOLS_MATE.slice(0, 1));
+    await pass(2);
+    click('#play');
+    await leave(3600);
+    await pass(30);
+    expect([playLabel(), status()]).toEqual(['Lecture', '1. f3']);
+    click('#play');
+    player.answer('e7e5');
+    await pass(2);
+    expect(player.budgets.at(-1)?.btime).toBeGreaterThan(58_000);
+  });
+
+  it('attend qu’on revienne si le moteur arrive pendant qu’on est ailleurs', async () => {
+    const player = new FakePlayer([]);
+    let arrive: (player: Player) => void = () => undefined;
+    open(SETTINGS, () => Promise.resolve(() => new Promise<Player>((resolve) => { arrive = resolve; })));
+    await pass(0);
+    click('#live-open');
+    select('#live-control', '60000 0');
+    click('#live-start');
+    await leave(3600, () => {
+      arrive(player);
+    });
+    await pass(1);
+    expect([playLabel(), shown('#notice')]).toEqual(['Pause', false]);
+    player.answer('e2e4');
+    await pass(2);
+    expect(status()).toBe('1. e4');
+    expect(player.budgets.at(-1)?.wtime).toBeGreaterThan(58_000);
   });
 
   it('va à la vitesse des commandes, choisie avant ou pendant', async () => {
