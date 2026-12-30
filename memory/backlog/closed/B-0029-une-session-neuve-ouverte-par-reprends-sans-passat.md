@@ -1,7 +1,7 @@
 <!-- socle: couche=backlog zone=publique -->
 # B-0029 — Une session neuve ouverte par « Reprends » sans passation laisse ouverte la session d'avant, que la plateforme dit blocked, alors qu'une reprise avec passation l'archive
 
-> statut : ouvert · origine : J-2026-12-30-AJ · pour : socle · lu : backlog@bd64089a
+> statut : fait · origine : J-2026-12-30-AJ · pour : socle · lu : backlog@bd64089a · ref : ce commit
 
 Une session cloud finit son lot, fusionne sa pull request, et laisse une question à l'humain, à qui elle demande d'y répondre « dans une session neuve commençant par “reprends” ». Aucune passation n'est écrite : il ne reste rien à mener sans lui. La plateforme la classe `blocked`.
 
@@ -19,4 +19,4 @@ Vu avec le socle 0.7.0.
 
 ## Satisfait quand
 
-- [ ] l'humain a envoyé l'issue
+- [x] l'humain a envoyé l'issue
