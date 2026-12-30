@@ -11,6 +11,7 @@ import { positionOf } from '../game/position';
 import specialMoves from '../game/special-moves.pgn?raw';
 import { STEP_SECONDS } from '../game/steps';
 import { BOARD, squareCenter } from '../scene/board';
+import { Body } from '../scene/body';
 import { TableCamera } from '../scene/camera';
 import { PieceMesh } from '../scene/pieces';
 import { SeatedPlay } from '../scene/seated-play';
@@ -686,6 +687,36 @@ describe('les joueurs', () => {
     expect(played?.length).toBeCloseTo(1 / STEP_SECONDS, -1);
     expect(new Set(steps)).toEqual(new Set([STEP_SECONDS]));
     expect(lived).toEqual(played?.map((order) => order + 1));
+  });
+
+  it('cherchent leur chemin sans arrêter l’image : le geste attend, et ils respirent', async () => {
+    await sitDown();
+    const rest = handOf('white-seat');
+    const before = headOf('white-seat');
+    const attempt = vi.spyOn(Body.prototype, 'attempt');
+    const tries: number[] = [];
+    renderer.render.mockImplementation(() => {
+      tries.push(attempt.mock.calls.length);
+      attempt.mockClear();
+    });
+    // Un processeur lent : chaque fois que la page demande l'heure, trois millisecondes sont passées.
+    let late = 0;
+    const now = performance.now.bind(performance);
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now() + (late += 3));
+    click('#next');
+    await pass(0.25);
+    const [reached, breathed] = [handOf('white-seat').distanceTo(rest), headOf('white-seat').distanceTo(before)];
+    const drawn = tries.length;
+    await pass(12);
+    clock.mockRestore();
+    attempt.mockRestore();
+
+    expect(reached).toBeLessThan(0.001);
+    expect(breathed).toBeGreaterThan(0.0002);
+    // Quelques essais par image, au lieu de centaines, et la pose des deux corps.
+    expect(Math.max(...tries.slice(1))).toBeLessThan(25);
+    expect(drawn).toBeGreaterThan(12);
+    expect(seen()).toEqual(expected(1));
   });
 
   it('jouent aussi la partie en direct', async () => {

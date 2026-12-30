@@ -54,6 +54,12 @@ function wait(play: SeatedPlay, seconds: number): void {
   for (let step = 0; step < seconds / STEP_SECONDS; step += 1) play.live(STEP_SECONDS);
 }
 
+/** Vrai une fois, puis faux : un seul pas. */
+function once(): () => boolean {
+  let left = 1;
+  return () => (left -= 1) >= 0;
+}
+
 /** Où est la main de ce joueur, dans le repère de la scène. */
 function gripOfHand(play: SeatedPlay, color: Color, side: 'right' | 'left'): Vector3 {
   const { x, y, z } = play.postureOf(color)?.[side].grip ?? new Vector3(NaN);
@@ -351,6 +357,128 @@ describe('SeatedPlay', () => {
     expect(story(240)).toEqual(slow);
     // Trois fois la même partie : sur une machine occupée, les cinq secondes de vitest n'y suffisent pas.
   }, 30_000);
+
+  it('joue la même chose, que les mains cherchent leur chemin d’une traite ou un essai à la fois', () => {
+    const story = (unhurried: boolean) => {
+      const { play, pieces } = sit();
+      play.unhurried = unhurried;
+      const playback = new Playback(play, readPgn('1. e4 d5 2. exd5 *'));
+      playback.play();
+      let waited = 0;
+      const seen: unknown[] = [];
+      for (let step = 0; playback.moving || play.busy; step += 1) {
+        // Tant qu'elles cherchent, le jeu les attend, et la page dessine.
+        for (; !play.think(() => true); waited += 1) if (waited % 50 === 0) play.pose();
+        playback.advance(STEP_SECONDS);
+        play.live(STEP_SECONDS);
+        if (step % 20 > 0) continue;
+        const hands = (['w', 'b'] as const).flatMap((color) => {
+          const { right, left } = play.postureOf(color) ?? {};
+          return [right?.grip.toArray(), left?.grip.toArray()];
+        });
+        seen.push([hands, pieces.inAir.map(({ position }) => position.toArray())]);
+      }
+      return { waited, seen };
+    };
+
+    const [prompt, slow] = [story(false), story(true)];
+    expect(prompt.waited).toBe(0);
+    expect(slow.waited).toBeGreaterThan(300);
+    expect(slow.seen.length).toBeGreaterThan(50);
+    expect(slow.seen).toEqual(prompt.seen);
+  });
+
+  /** Mène cette lecture tant que `goOn` le veut, quarante essais par pas ; rend combien de fois chaque coup a fait attendre son départ. */
+  function lead({ play, pieces }: ReturnType<typeof sit>, playback: Playback, goOn: () => boolean): Record<string, number> {
+    const waits: Record<string, number> = {};
+    while (goOn()) {
+      let left = 40;
+      while (!play.think(() => (left -= 1) < 0)) {
+        left = 40;
+        // Une main qui rentre ne compte pas : seulement celle dont une pièce attend.
+        const san = playback.ply?.san ?? '';
+        if (!play.leading && pieces.inAir.length > 0) waits[san] = (waits[san] ?? 0) + 1;
+      }
+      playback.advance(STEP_SECONDS);
+      play.live(STEP_SECONDS);
+    }
+    return waits;
+  }
+
+  it('cherche le coup suivant pendant que l’autre main rentre, et le joue alors sans attendre', () => {
+    const table = sit();
+    const { play, pieces } = table;
+    play.unhurried = true;
+    const game = readPgn('1. e4 d5 2. exd5 Qxd5 *');
+    const playback = new Playback(play, game);
+    playback.play();
+    const waits = lead(table, playback, () => playback.moving || play.busy);
+
+    expect(Object.keys(waits)).toEqual(['e4']);
+    expect(waits.e4).toBeGreaterThan(1);
+    expect(on(pieces, 'd5').piece).toEqual({ color: 'b', type: 'q' });
+    expect(play.postureOf('b')?.right).toBe(REST.right);
+  });
+
+  it('cherche à nouveau si la partie s’arrête entre deux coups, et chacun vit pendant ce temps', () => {
+    const table = sit();
+    const { play, pieces } = table;
+    play.unhurried = true;
+    const playback = new Playback(play, readPgn('1. e4 e5 2. Nf3 *'));
+    const pawn = on(pieces, 'e7');
+    playback.play();
+    // Le premier coup joué, la main qui l'a joué rentre, et le suivant se prépare.
+    lead(table, playback, () => pieces.inAir[0] !== pawn);
+    expect(pieces.inAir).toEqual([pawn]);
+    playback.pause();
+    const places = new Set<number>();
+    for (let step = 0; step < 20 / STEP_SECONDS; step += 1) {
+      lead(table, playback, once());
+      places.add(play.postureOf('b')?.left.grip.x ?? NaN);
+    }
+    expect(places.size).toBeGreaterThan(50);
+    expect(pawn.position).toEqual(squareCenter('e7'));
+
+    playback.play();
+    const waits = lead(table, playback, () => playback.moving || play.busy);
+    expect(waits.e5).toBeGreaterThan(1);
+    expect(waits.Nf3).toBeUndefined();
+    expect(pawn.position.distanceTo(squareCenter('e5'))).toBeLessThan(1e-9);
+  });
+
+  it('oublie le coup préparé quand on montre une autre position', () => {
+    const table = sit();
+    const { play, pieces } = table;
+    const playback = new Playback(play, readPgn('1. e4 e5 *'));
+    playback.play();
+    lead(table, playback, () => pieces.inAir[0]?.piece.color !== 'b');
+    playback.previous();
+    expect(pieces.inAir).toEqual([]);
+    expect(on(pieces, 'e2').piece.type).toBe('p');
+    playback.play();
+    lead(table, playback, () => playback.moving || play.busy);
+    expect(on(pieces, 'e5').piece).toEqual({ color: 'b', type: 'p' });
+  });
+
+  it('finit d’un coup de chercher quand un geste commence ou qu’une position se montre avant la fin', () => {
+    const { play, chess } = sit();
+    play.unhurried = true;
+    play.begin({ kind: 'move', from: 'e2', to: 'e4' });
+    expect(play.leading).toBeUndefined();
+    expect(play.busy).toBe(true);
+    // Une main qui cherche ne retient pas le souffle.
+    play.breathe(1);
+    expect(play.think(() => true)).toBe(false);
+    play.step();
+    expect(play.leading?.side).toBe('right');
+
+    play.show(positionOf(chess), emptyAside());
+    play.begin({ kind: 'move', from: 'e2', to: 'e4' });
+    play.show(positionOf(chess), emptyAside());
+    expect(play.leading).toBeUndefined();
+    expect(play.think(() => true)).toBe(true);
+    expect(play.busy).toBe(false);
+  });
 
   it('laisse chacun où il est quand la partie continue, et fait rentrer la main qu’un coup fini d’un coup laisse en l’air', () => {
     const { play, pieces, chess } = sit();

@@ -1,4 +1,5 @@
 import { BufferGeometry, Float32BufferAttribute, type Object3D, Quaternion, Vector3 } from 'three';
+import type { Barrier } from './grasp';
 import { type Profile, depthAround, profileOf } from './profile';
 import { type Frame, isSkinned } from './skeleton';
 
@@ -36,20 +37,26 @@ export class Trunk {
 
   /** De combien ce point est enfoncé dans le tronc ou la tête, quand leurs os sont là, en mètres. */
   depthAt(at: Vector3, frames: ReadonlyMap<Object3D, Frame>): number {
-    let depth = 0;
-    for (const { bone, foot, profile } of this.parts) {
-      const { x, y, z } = seenFrom(bone, at, frames);
-      depth = Math.max(depth, depthAround(profile, x, y - foot, z));
-    }
-    return depth;
+    return Math.max(...this.barriers(frames).map(({ depth }) => depth(at)));
   }
 
   /** Vrai si cette boule touche peut-être le tronc ou la tête. */
   near(center: Vector3, radius: number, frames: ReadonlyMap<Object3D, Frame>): boolean {
-    return this.parts.some(({ bone, foot, profile, widest }) => {
-      const { x, y, z } = seenFrom(bone, center, frames);
-      return y - foot > -radius && y - foot < profile.height + radius && Math.hypot(x, z) < widest + radius;
-    });
+    return this.barriers(frames).some((part) => part.near(center, radius));
+  }
+
+  /** Chaque part à elle seule, là où ces repères mettront ses os : la plupart sont loin d'une main. */
+  barriers(frames: ReadonlyMap<Object3D, Frame>): Barrier[] {
+    return this.parts.map(({ bone, foot, profile, widest }) => ({
+      near: (center, radius) => {
+        const { x, y, z } = seenFrom(bone, center, frames);
+        return y - foot > -radius && y - foot < profile.height + radius && Math.hypot(x, z) < widest + radius;
+      },
+      depth: (at) => {
+        const { x, y, z } = seenFrom(bone, at, frames);
+        return depthAround(profile, x, y - foot, z);
+      },
+    }));
   }
 }
 

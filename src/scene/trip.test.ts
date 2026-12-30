@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { STEP_SECONDS } from '../game/steps';
 import type { HandPosture } from './arm';
 import { REST } from './seat';
-import { type Touched, type Trip, handOf, isClear, planTrip, stepsOf } from './trip';
+import { finish } from './search';
+import { type Touched, type Trip, checkTrip, handOf, isClear, planTrip, seekTrip, stepsOf } from './trip';
 
 /** Une main ouverte de tant, qui pince ce point. */
 const at = (x: number, y: number, z: number, open = 0): HandPosture => ({ ...REST.right, grip: new Vector3(x, y, z), open });
@@ -58,6 +59,41 @@ describe('handOf', () => {
     expect(handOf(trip, 199).open).toBeLessThan(0.01);
     // Elle avance en douceur : à peine partie, à peine arrivée.
     expect(handOf(trip, 20).grip.distanceTo(FROM.grip)).toBeLessThan(0.02);
+  });
+});
+
+describe('seekTrip et checkTrip', () => {
+  it('trouvent la même chose qu’une recherche d’une traite, en rendant la main avant chaque regard', () => {
+    let looked = 0;
+    const touched: Touched = (...asked) => {
+      looked += 1;
+      return wall(0.9)(...asked);
+    };
+    const search = seekTrip(FROM, TO, touched, { waits: true });
+    let most = 0;
+    let found = search.next();
+    for (; !found.done; found = search.next()) {
+      most = Math.max(most, looked);
+      looked = 0;
+    }
+    // Le premier regarde aussi les deux bouts.
+    expect(most).toBeLessThanOrEqual(3);
+    expect(found.value).toEqual(planTrip(FROM, TO, wall(0.9), { waits: true }));
+    for (const trip of [found.value, { ...found.value, high: 0 }]) {
+      expect(finish(checkTrip(trip, wall(0.9)))).toBe(isClear(trip, wall(0.9)));
+    }
+  });
+
+  it('refusent vite un trajet gêné au milieu : ils regardent de loin en loin d’abord', () => {
+    let looked = 0;
+    const touched: Touched = (...asked) => {
+      looked += 1;
+      return wall(0.9)(...asked);
+    };
+    const straight = { ...planTrip(FROM, TO, free), high: 0 };
+    expect(isClear(straight, free)).toBe(true);
+    expect(isClear(straight, touched)).toBe(false);
+    expect(looked).toBeLessThan(12);
   });
 });
 

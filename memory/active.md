@@ -5,9 +5,8 @@ Réécrit au fil du travail et borné. Ce qui en sort s'archive dans le journal.
 
 ## En cours
 
-L-0014 (T-0030) : les deux joueurs sont en ligne (J-2026-12-30-H) ; reste la fluidité sur un téléphone. L'essai de `memory/passation/recherche-etalee.patch` est
-repris par-dessus les derniers correctifs : la recherche s'étale sur plusieurs images. S'y ajoute une recherche d'avance, pendant le repos entre deux
-coups, pour que la main d'en face ne s'arrête pas en l'air. Puis la décision écrite, la relecture, la CI, et la page en ligne.
+L-0014 (T-0030) : les deux joueurs sont en ligne (J-2026-12-30-H), et la page reste fluide sur un processeur lent (ADR-0022, J-2026-12-30-I). Restent la relecture
+du lot, sa CI, où `npm run check:game` dira si une partie entière se joue par chaque voie du moteur, la fusion, et la page en ligne à rouvrir.
 
 ## Prochaines étapes
 

@@ -2,6 +2,7 @@ import { MathUtils } from 'three';
 import { STEP_SECONDS } from '../game/steps';
 import type { HandPosture } from './arm';
 import { between } from './grasp';
+import { type Search, finish } from './search';
 
 /** Une main qui va d'une posture à une autre, en tant de pas. */
 export interface Trip {
@@ -93,44 +94,72 @@ function sharesOf(length: number): number[] {
   return shares;
 }
 
+/** Les mêmes, un sur huit d'abord, puis un sur quatre, un sur deux, et le reste. */
+function sparsely(shares: readonly number[]): number[] {
+  const levels = [8, 4, 2, 1].map((every) => shares.filter((_, index) => index % every === 0));
+  return [...new Set(levels.flat())];
+}
+
 /** De quoi regarder un trajet entre ces deux postures : où, ce qu'il y touche, et s'il ne touche rien en route. */
 function watch(from: HandPosture, to: HandPosture, touched: Touched) {
-  // Ce qui arrête un trajet arrête souvent le suivant au même endroit : on y regarde d'abord.
-  const shares = sharesOf(from.grip.distanceTo(to.grip));
+  // De loin en loin d'abord, puis entre deux : ce qui arrête un trajet se voit plus tôt. Ce qui en arrête un
+  // arrête souvent le suivant au même endroit : on y regarde alors en premier.
+  const shares = sparsely(sharesOf(from.grip.distanceTo(to.grip)));
   const at = (trip: Trip, share: number, enough: number) => {
     const after = share * trip.steps - trip.step;
     return touched(handOf(trip, after), after, enough);
   };
   let ends: { start: number; end: number } | undefined;
-  const clear = (trip: Trip) => {
+  const clear = function* (trip: Trip): Search<boolean> {
     // Une main serrée entre deux pièces les frôle déjà au départ, ou à l'arrivée : le trajet n'y peut rien.
     const { start, end } = (ends ??= { start: at(trip, 0, Infinity), end: at(trip, 1, Infinity) });
-    const stop = shares.findIndex((share) => {
+    for (const [index, share] of shares.entries()) {
+      yield;
       const allowed = share < NEAR_END ? start : share > 1 - NEAR_END ? end : 0;
-      return at(trip, share, allowed) > allowed;
-    });
-    if (stop > 0) shares.unshift(...shares.splice(stop, 1));
-    return stop < 0;
+      if (at(trip, share, allowed) <= allowed) continue;
+      shares.unshift(...shares.splice(index, 1));
+      return false;
+    }
+    return true;
   };
   return { shares, at, clear };
 }
 
 /** Vrai si ce trajet, tel qu'il est lancé, ne touche rien en route. */
 export function isClear(trip: Trip, touched: Touched): boolean {
+  return finish(checkTrip(trip, touched));
+}
+
+/** La même chose, un essai à la fois. */
+export function checkTrip(trip: Trip, touched: Touched): Search<boolean> {
   return watch(trip.from, trip.to, touched).clear(trip);
 }
 
 /**
- * Le trajet le plus simple qui ne touche rien, au plus bas et au plus tôt, mais pas avant `least` pas ; sinon,
- * celui qui touche le moins. `ahead` : de combien il passe d'ordinaire plus en avant que la ligne droite, en
- * mètres. `waits` : attendre un peu peut aider, d'autres mains bougent.
+ * Ce qu'on demande à un trajet : d'attendre au moins `least` pas ; de passer d'ordinaire `ahead` mètres plus en
+ * avant que la ligne droite ; `waits`, qu'attendre un peu peut aider, d'autres mains bougent.
  */
-export function planTrip(
+interface Wish {
+  least?: number;
+  ahead?: number;
+  waits?: boolean;
+}
+
+/**
+ * Le trajet le plus simple qui ne touche rien, au plus bas et au plus tôt, mais pas avant `least` pas ; sinon,
+ * celui qui touche le moins.
+ */
+export function planTrip(from: HandPosture, to: HandPosture, touched: Touched, wish?: Wish): Trip {
+  return finish(seekTrip(from, to, touched, wish));
+}
+
+/** La même chose, un essai à la fois. */
+export function* seekTrip(
   from: HandPosture,
   to: HandPosture,
   touched: Touched,
-  { least = 0, ahead = 0, waits = false }: { least?: number; ahead?: number; waits?: boolean } = {},
-): Trip {
+  { least = 0, ahead = 0, waits = false }: Wish = {},
+): Search<Trip> {
   const { shares, at, clear } = watch(from, to, touched);
   const launch = ({ high, aside: more, wait }: Omit<Way, 'cost'>): Trip => {
     const aside = more - ahead;
@@ -141,13 +170,17 @@ export function planTrip(
   const prompt = WAYS.filter(({ wait }) => wait === 0);
   for (const way of waits ? WAYS : prompt) {
     const trip = launch(way);
-    if (clear(trip)) return trip;
+    if (yield* clear(trip)) return trip;
   }
   // Rien ne passe : le moins mauvais, sans attendre.
   for (const way of prompt) {
     const trip = launch(way);
     let sum = 0;
-    for (const share of shares) if (sum < best.sum) sum += at(trip, share, best.sum - sum);
+    for (const share of shares) {
+      if (sum >= best.sum) break;
+      yield;
+      sum += at(trip, share, best.sum - sum);
+    }
     if (sum < best.sum) best = { trip, sum };
   }
   return best.trip;

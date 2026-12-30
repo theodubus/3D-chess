@@ -17,6 +17,7 @@ import {
 } from './carry';
 import { createPieceGeometry } from './piece-shapes';
 import { type Profile, depthIn, profileOf } from './profile';
+import { type Search, finish } from './search';
 import type { Hand } from './settings';
 import { TABLE } from './table';
 
@@ -91,6 +92,9 @@ export interface Sidestep {
   delay: number;
   left: number;
 }
+
+/** De combien une pièce prise, posée là à ce pas, entre dans la main qui porte l'autre. */
+export type Pushing = (step: number, taken: PieceMesh, at: Vector3) => number;
 
 /** Un instant du trajet d'une pièce : combien de pas après son départ, où elle est, et si elle est arrivée. */
 export interface Moment {
@@ -350,7 +354,12 @@ export class PieceSet extends Group {
    * `touched` dit de combien elle entre dans la main qui porte l'autre, à ce pas, si elle est là : elle
    * s'en écarte aussi, et sinon le plan dit ce qu'il en reste.
    */
-  sidestep(touched: (step: number, taken: PieceMesh, at: Vector3) => number = () => 0): Sidestep {
+  sidestep(touched?: Pushing): Sidestep {
+    return finish(this.seekSidestep(touched));
+  }
+
+  /** La même chose, un pas à la fois. */
+  *seekSidestep(touched: Pushing = () => 0): Search<Sidestep> {
     const [taker, taken] = this.carrying;
     if (!taker || !taken) throw new Error('aucune prise en cours');
     const reach = this.formOf(taken.mesh.piece.type).radius + this.formOf(taker.mesh.piece.type).radius;
@@ -365,9 +374,14 @@ export class PieceSet extends Group {
       return Math.max(0, Math.min(beside, GAP - above), touched(step, taken.mesh, at));
     };
     const near = steps.filter((step) => (arriving.get(step) ?? home).distanceTo(taker.carry.to) < NEAR);
-    const met = near.findIndex((step) => through(step, home) > 0);
     // Au plus tard, elle part juste avant que l'autre l'atteigne.
-    const departures = near.slice(0, met < 0 ? near.length - 1 : met).reverse();
+    const departures: number[] = [];
+    for (const step of near) {
+      yield;
+      if (through(step, home) > 0) break;
+      departures.unshift(step);
+    }
+    if (departures.length === near.length) departures.shift();
     let best: Sidestep = { carry: taken.carry, delay: near[0] ?? 0, left: Infinity };
     for (const carry of this.escapes) {
       const length = carrySteps(carry);
@@ -375,6 +389,7 @@ export class PieceSet extends Group {
         let left = 0;
         for (const step of near) {
           if (step <= delay) continue;
+          yield;
           left += through(step, carryPose(carry, Math.min(1, (step - delay) / length)).position);
           if (left >= best.left) break;
         }
