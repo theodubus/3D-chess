@@ -349,7 +349,8 @@ describe('SeatedPlay', () => {
     const slow = story(24);
     expect(story(60)).toEqual(slow);
     expect(story(240)).toEqual(slow);
-  });
+    // Trois fois la même partie : sur une machine occupée, les cinq secondes de vitest n'y suffisent pas.
+  }, 30_000);
 
   it('laisse chacun où il est quand la partie continue, et fait rentrer la main qu’un coup fini d’un coup laisse en l’air', () => {
     const { play, pieces, chess } = sit();
