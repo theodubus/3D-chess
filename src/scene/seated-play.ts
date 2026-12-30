@@ -269,6 +269,8 @@ export class SeatedPlay implements Stage {
 
   /** Le coup est joué : toutes les mains rentrent, pendant que l'autre joueur commence peut-être. */
   private *leave({ seat, side, mesh }: Lead): Search<void> {
+    // C'est le bon moment pour changer l'autre main de place : elle a tout le coup d'en face pour y être.
+    seat.habits.pass(0, false);
     yield* seat.leave(side, mesh);
     if (seat.rival) for (const one of ['right', 'left'] as const) yield* seat.rival.goHome(one);
     this.lead = undefined;
@@ -289,7 +291,10 @@ export class SeatedPlay implements Stage {
     const [moving] = this.foreseen ? [] : this.pieces.inAir;
     const quiet = !lead && !moving;
     if (lead?.seat !== seat) {
-      seat.habits.pass(STEP_SECONDS, quiet && this.toMove === seat.color);
+      // Qui va jouer dans un instant ne réfléchit plus, et sa main ne part pas ailleurs : elle ferait demi-tour en chemin.
+      const soon = this.foreseen?.color === seat.color && this.foreseen.due >= 0;
+      const ready = quiet && !soon;
+      seat.habits.pass(STEP_SECONDS, ready && this.toMove === seat.color, ready && !seat.moving);
       if (quiet && !seat.moving) yield* seat.goHome('left');
     }
     let at = seat.see(seat.habits.gaze);

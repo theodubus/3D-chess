@@ -1,8 +1,9 @@
-import { Chess, type Move, type Square } from 'chess.js';
+import { Chess, type Color, type Move, type PieceSymbol, type Square } from 'chess.js';
 import { Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
 import { loadPlayerModel } from '../../test/player-model';
 import { SeatedTable } from '../../test/seated-table';
+import { emptyAside } from '../game/aside';
 import { gesturesOf } from '../game/gestures';
 import { positionOf } from '../game/position';
 import { STEP_SECONDS } from '../game/steps';
@@ -23,11 +24,12 @@ function taking(file: string): Chess {
   return chess;
 }
 
-/** Attend que la main gauche de chacun soit là où on la veut. */
-function waitFor(table: SeatedTable, own: keyof typeof PLACES, facing: keyof typeof PLACES): void {
+/** Attend que la main gauche de chacun soit là où on la veut ; où elle veut, pour qui n'est pas nommé. */
+function waitFor(table: SeatedTable, white?: keyof typeof PLACES, black?: keyof typeof PLACES): void {
   const { play } = table;
+  const there = (color: Color, place?: keyof typeof PLACES) => !place || play.postureOf(color)?.left === PLACES[place];
   let waited = 0;
-  while (play.postureOf('w')?.left !== PLACES[own] || play.postureOf('b')?.left !== PLACES[facing]) {
+  while (!there('w', white) || !there('b', black)) {
     if (waited > 600) throw new Error('les mains ne vont jamais là ensemble');
     waited += STEP_SECONDS;
     table.live();
@@ -85,6 +87,46 @@ describe.skipIf('STRYKER_MUTATOR_WORKER' in process.env)('9. Nd5, la main gauche
     const table = new SeatedTable(model, positionOf(chess));
     waitFor(table, 'côté', 'côté');
     playMeasured(table, chess.move('Nd5'));
+
+    const { things, self, trunk } = table.worst;
+    for (const { depth, at } of [things, self, trunk]) expect(depth, at).toBeLessThanOrEqual(0.003);
+  }, 30_000);
+});
+
+// La main droite attend que la gauche ait quitté le menton. Sans compter cette attente en choisissant comment tenir le fou,
+// elle croyait la gauche encore au menton, écartait les bonnes prises, et son pouce entrait de douze millimètres dans le roi.
+describe.skipIf('STRYKER_MUTATOR_WORKER' in process.env).each([
+  ['1. e4 e5 2. Nf3', 'Bc5'],
+  ['1. e4 e6 2. d4', 'Bb4+'],
+  ['1. e4 e5 2. d3 d6', 'Bg5'],
+])('après %s, %s, la main gauche au menton', (played, san) => {
+  it('ne traverse pas les pièces voisines du fou', () => {
+    const chess = new Chess();
+    chess.loadPgn(played);
+    const table = new SeatedTable(model, positionOf(chess));
+    const player = chess.turn();
+    table.play.show(positionOf(chess), emptyAside(), player);
+    waitFor(table, ...(player === 'w' ? (['menton'] as const) : ([undefined, 'menton'] as const)));
+    playMeasured(table, chess.move(san));
+
+    const { things, self, trunk } = table.worst;
+    for (const { depth, at } of [things, self, trunk]) expect(depth, at).toBeLessThanOrEqual(0.003);
+  }, 30_000);
+});
+
+// Quinze pièces sorties remplissent leurs files jusqu'à la dernière, là où la main droite s'appuie pour aller chercher la dame.
+describe.skipIf('STRYKER_MUTATOR_WORKER' in process.env).each([
+  ['b', '8/k7/8/8/8/8/4p3/7K b - - 0 1', 'e1=Q'],
+  ['w', '7k/4P3/8/8/8/8/K7/8 w - - 0 1', 'e8=Q'],
+] as const)('une promotion, toutes les pièces d’en face sorties (%s)', (player, fen, san) => {
+  it('ne pose pas la main dans les pièces prises', () => {
+    const chess = new Chess(fen);
+    const table = new SeatedTable(model, positionOf(chess));
+    const taken = player === 'w' ? 'b' : 'w';
+    const kinds = 'ppnbpprbpnpprqp'.split('') as PieceSymbol[];
+    const aside = { ...emptyAside(), [taken]: kinds.map((type) => ({ color: taken, type })), [player]: [{ color: player, type: 'q' }] };
+    table.play.show(positionOf(chess), aside, player);
+    playMeasured(table, chess.move(san));
 
     const { things, self, trunk } = table.worst;
     for (const { depth, at } of [things, self, trunk]) expect(depth, at).toBeLessThanOrEqual(0.003);

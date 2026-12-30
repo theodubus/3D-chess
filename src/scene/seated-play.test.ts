@@ -137,8 +137,8 @@ describe('SeatedPlay', () => {
     expect(pieces.aside.children).toEqual([taken]);
   });
 
-  it('garde le dos penché pendant que la main contourne la pièce posée pour reprendre l’autre', () => {
-    // 4. fxg7 des coups spéciaux, où Théo a vu le balancement (T-0035) : la main recule de deux centimètres.
+  it('garde le dos penché pendant que la main passe par-dessus la pièce posée pour reprendre l’autre', () => {
+    // 4. fxg7 des coups spéciaux, où Théo a vu le dos se balancer (T-0035), puis la main reculer (T-0039).
     const { chess, play, bodies } = sit('r1bqkbnr/ppp1p1pp/2n2P2/3p4/8/8/PPPP1PPP/RNBQKBNR w KQkq - 1 4');
     const seen: { held: string | undefined; lean: number; hand: number }[] = [];
     perform(play, gesturesOf(chess.move('fxg7')), () => {
@@ -151,11 +151,56 @@ describe('SeatedPlay', () => {
     const [from, to] = [seen[put]?.lean ?? NaN, seen[taken]?.lean ?? NaN];
     const between = seen.slice(put, taken);
     expect(between.length).toBeGreaterThan(50);
-    expect(Math.min(...between.map(({ hand }) => hand))).toBeLessThan((seen[put]?.hand ?? NaN) - 0.02);
+    expect(Math.min(...between.map(({ hand }) => hand))).toBeGreaterThan((seen[put]?.hand ?? NaN) - 0.01);
     // D'un dixième de degré près, il va tout droit de l'une à l'autre.
     expect(from).toBeGreaterThan(20);
     expect(Math.min(...between.map(({ lean }) => lean))).toBeGreaterThan(Math.min(from, to) - 0.1);
     expect(Math.max(...between.map(({ lean }) => lean))).toBeLessThan(Math.max(from, to) + 0.5);
+  });
+
+  it('penche le dos avec la main, de son départ à son arrivée, au lieu de le jeter en avant au milieu', () => {
+    // 17. Rd8# de l'Opéra. Avant T-0042, le dos attendait que la tour soit à mi-chemin, et la tête partait à 117 cm/s.
+    const { play, bodies } = sit('4k3/8/8/8/8/8/8/3RK3 w - - 0 1');
+    const seen: { holding: boolean; lean: number; head: number }[] = [];
+    const look = () => {
+      play.pose();
+      const posture = play.postureOf('w');
+      const head = bodies.w?.getObjectByName('DEF-head')?.getWorldPosition(new Vector3()).z ?? NaN;
+      if (posture) seen.push({ holding: play.leading?.holding !== undefined, lean: bodies.w?.leanOf(posture) ?? NaN, head });
+    };
+    perform(play, [{ kind: 'move', from: 'd1', to: 'd8' }], look);
+    const landed = seen.length;
+    for (let step = 0; step < 1 / STEP_SECONDS; step += 1) {
+      play.live(STEP_SECONDS);
+      look();
+    }
+
+    const carried = seen.slice(0, landed).filter(({ holding }) => holding).map(({ lean }) => lean);
+    const [first = NaN, middle = NaN, last = NaN] = [carried[0], carried[Math.round(carried.length / 2)], carried.at(-1)];
+    expect(last - first).toBeGreaterThan(25);
+    expect(middle).toBeCloseTo((first + last) / 2, -1);
+    carried.forEach((lean, step) => { expect(lean - (carried[step - 1] ?? lean)).toBeGreaterThan(-0.01); });
+    // À chaque instant, sur un vingtième de seconde, à l'aller comme au retour.
+    const span = Math.round(0.05 / STEP_SECONDS);
+    const speeds = seen.slice(span).map(({ head }, step) => Math.abs(head - (seen[step]?.head ?? NaN)) / 0.05);
+    expect(Math.max(...speeds)).toBeLessThan(0.75);
+  });
+
+  it('ne se redresse pas pour prendre une pièce, s’il se penche déjà et doit la poser plus loin', () => {
+    // 8… Bh3 des coups spéciaux : le menton sur la main, il se redressait de huit degrés pour prendre le fou, puis se penchait de vingt.
+    const { play, bodies } = sit('4k3/8/8/8/8/8/8/3RK3 w - - 0 1');
+    for (let waited = 0; play.postureOf('w')?.left !== CHIN_REST; waited += 1) {
+      if (waited > 60) throw new Error('la main ne va jamais au menton');
+      wait(play, 1);
+    }
+    const leans: number[] = [];
+    perform(play, [{ kind: 'move', from: 'd1', to: 'd7' }], () => {
+      const posture = play.postureOf('w');
+      if (posture) leans.push(bodies.w?.leanOf(posture) ?? NaN);
+    });
+    expect(leans[0]).toBeGreaterThan(17.5);
+    expect(leans.at(-1)).toBeGreaterThan(20);
+    expect(Math.min(...leans)).toBeGreaterThan(17.5);
   });
 
   it('roque d’une seule main, le roi puis la tour', () => {
@@ -322,6 +367,31 @@ describe('SeatedPlay', () => {
     wait(play, 1);
     expect(left()?.chin).toBe(0);
   });
+
+  it('porte la main au menton juste après son coup, et jamais pour en revenir en chemin', () => {
+    const { play } = sit();
+    const shuffle = Array.from({ length: 16 }, (_, move) => `${String(move + 1)}. ${move % 2 ? 'Ng1 Ng8' : 'Nf3 Nf6'}`).join(' ');
+    const playback = new Playback(play, readPgn(`${shuffle} *`));
+    playback.play();
+    const last = { w: 0, b: 0 };
+    const trips: { by: Color; after: string | undefined; most: number }[] = [];
+    while (playback.moving || play.busy) {
+      playback.advance(STEP_SECONDS);
+      play.live(STEP_SECONDS);
+      for (const by of ['w', 'b'] as const) {
+        const chin = play.postureOf(by)?.left.chin ?? NaN;
+        if (chin > 0 && last[by] === 0) trips.push({ by, after: playback.ply?.color, most: 0 });
+        const trip = trips.findLast((one) => one.by === by);
+        if (trip) trip.most = Math.max(trip.most, chin);
+        last[by] = chin;
+      }
+    }
+    expect(trips.length).toBeGreaterThan(0);
+    for (const { by, after, most } of trips) {
+      expect(after).toBe(by);
+      expect(most).toBe(1);
+    }
+  }, 20_000);
 
   it('change de place la main gauche de qui attend, et fait errer son regard', () => {
     const { play } = sit();

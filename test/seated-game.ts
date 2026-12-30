@@ -1,10 +1,12 @@
 import { MathUtils, Vector3 } from 'three';
 import { expect } from 'vitest';
+import { type Instant, MEASURES, detourOf, findingsIn, tripsOf } from '../scripts/look/motion';
 import { type Game, type Ply, positionAfter } from '../src/game/pgn';
 import { STEP_SECONDS } from '../src/game/steps';
 import { PieceMesh, type PieceSet, createPieces } from '../src/scene/pieces';
 import { BOARD, BOARD_SIDE } from '../src/scene/board';
 import { TABLE } from '../src/scene/table';
+import { instantOf } from './motion';
 import { boneAt, wristAt } from './player-model';
 import { KINDS, type SeatedTable } from './seated-table';
 
@@ -35,6 +37,13 @@ export const MOST_BENT = 60;
  */
 const SWAY = 0.025;
 
+/**
+ * De combien la main qui joue, vide, allonge son chemin vu d'en haut, et revient sur ses pas, en mètres. Autant qu'en laisse
+ * passer SWAY, pour l'un ; pour l'autre, un centimètre : moins que l'épaisseur d'un doigt, cela ne se voit pas. Mesuré :
+ * 23 et 4 millimètres au pire ; avant T-0039, 144 et 94 à 20… Nxe7, 99 et 51 à 4. fxg7, où Théo a vu le bras reculer.
+ */
+const STRAY = { more: 0.025, back: 0.01 };
+
 /** Où est chaque pièce sur l'échiquier. */
 export function standing(pieces: PieceSet): string[] {
   return pieces.children
@@ -64,6 +73,8 @@ interface Played {
   /** Les pièces prises qu'on a poussées, et les demi-coups où la main a emporté l'autre d'abord. */
   pushes: Push[];
   takenFirst: string[];
+  /** Où étaient les deux corps, à chaque mesure. */
+  instants: Instant[];
 }
 
 /** Ce qu'a fait une pièce prise que l'autre pousse. */
@@ -197,13 +208,14 @@ function radiusOf({ geometry }: PieceMesh): number {
 /**
  * Joue une partie entière comme la page, pas à pas, et mesure ce qui se traverse. `goOn` dit si elle dure encore ;
  * ce qu'il attend, on l'attend. `landed` est appelé quand un demi-coup est joué, avec leur nombre, et quand le
- * premier commence.
+ * premier commence. `crossings` à faux : seuls les mouvements se mesurent, et c'est bien plus vite.
  */
 export async function playThrough(
   table: SeatedTable,
   leader: Leader,
   goOn: () => boolean | Promise<boolean>,
   landed: (plies: number, before: Ply | undefined) => void,
+  crossings = true,
 ): Promise<Played> {
   const { play } = table;
   let [plies, led, heads] = [0, 0, Infinity];
@@ -213,6 +225,7 @@ export async function playThrough(
   const captures = new Captures(table);
   const nods = new Nods(table);
   const wrists = new Map<string, number>();
+  const instants: Instant[] = [];
   for (let step = 0; ; step += 1) {
     const more = goOn();
     if (!(typeof more === 'boolean' ? more : await more)) break;
@@ -229,7 +242,9 @@ export async function playThrough(
     if (play.leading?.holding) led += 1;
     if (step % (play.busy ? EVERY.busy : EVERY.quiet) > 0) continue;
     const at = ply ? nameOf(ply) : 'départ';
-    table.measure(at);
+    if (crossings) table.measure(at);
+    else play.pose();
+    instants.push(instantOf(table, step * STEP_SECONDS, at));
     nods.look(at);
     heads = Math.min(heads, boneAt(table.white, 'head').distanceTo(boneAt(table.black, 'head')));
     const now = [table.white, table.black].flatMap((body) => ['forearmL', 'forearmR'].map((bone) => boneAt(body, bone)));
@@ -244,19 +259,57 @@ export async function playThrough(
   }
   captures.end();
   const { pushes, takenFirst } = captures;
-  return { plies, led, heads, elbows, wrists, nods: nods.seen, pushes, takenFirst };
+  return { plies, led, heads, elbows, wrists, nods: nods.seen, pushes, takenFirst, instants };
 }
 
-function nameOf({ number, color, san }: Ply): string {
+/** Le nom d'un demi-coup dans les mesures. */
+export function nameOf({ number, color, san }: Ply): string {
   return `${String(number)}${color} ${san}`;
 }
 
+/** Vérifie que la main vide va vers sa pièce, d'une pièce à l'autre et au repos, sans détour ni recul. */
+function goesStraight(instants: readonly Instant[]): void {
+  let between = 0;
+  for (const color of ['w', 'b'] as const) {
+    for (const side of ['right', 'left'] as const) {
+      let held = false;
+      for (const { playing, instants: trip } of tripsOf(instants, color, side)) {
+        const [first, last] = [trip[0], trip.at(-1)];
+        const from = held;
+        // Le premier instant d'un trajet est celui où la main prend ou lâche une pièce.
+        held = playing && first?.playing?.holding !== undefined;
+        if (!playing || held || !first) continue;
+        if (from && last?.playing?.holding) between += 1;
+        const { more, back } = detourOf(trip.map(({ bodies }) => bodies[color][side].hand));
+        expect(more, `la main fait un détour : ${first.at}`).toBeLessThan(STRAY.more);
+        expect(back, `la main revient sur ses pas : ${first.at}`).toBeLessThan(STRAY.back);
+      }
+    }
+  }
+  // Une prise y passe d'une pièce à l'autre : sans aucune, rien ne serait mesuré.
+  expect(between).toBeGreaterThan(3);
+}
+
+/**
+ * Vérifie que rien ne passe les limites de `npm run look:motion` : aucune tête ne se balance ni ne part d'un coup, aucun bras
+ * posé ne lève le coude, aucune main ne fait de boucle avec sa pièce. Sauf l'autre main, qui revient parfois sur ses pas pour
+ * laisser passer le joueur d'en face (ADR-0029).
+ */
+function staysWithin(instants: readonly Instant[]): void {
+  for (const { measure, at, who, amount, detail } of findingsIn(instants)) {
+    if (measure === 'L’autre main fait un détour') continue;
+    expect(amount, `${measure} : ${at}, ${who}, ${detail}`).toBeLessThanOrEqual(MEASURES[measure].most);
+  }
+}
+
 /** Vérifie qu'aucun poignet ne se casse, que le dos ne se balance pas, et que chaque pièce poussée glisse devant ce qui la pousse. */
-export function playsNaturally({ plies, wrists, nods, pushes }: Played): void {
+export function playsNaturally({ plies, wrists, nods, pushes, instants }: Played): void {
   expect(wrists.size).toBe(plies);
   for (const [at, angle] of wrists) expect(angle, `poignet : ${at}`).toBeLessThan(MOST_BENT);
   expect(nods.size).toBe(plies);
   for (const [at, { gone, called }] of nods) expect(gone, `la tête se balance : ${at}`).toBeLessThanOrEqual(called);
+  goesStraight(instants);
+  staysWithin(instants);
   for (const { at, lifted, astray, ahead } of pushes) {
     expect(lifted, `quitte l'échiquier : ${at}`).toBeLessThan(1e-9);
     expect(astray, `s'écarte du coup : ${at}`).toBeLessThan(60);

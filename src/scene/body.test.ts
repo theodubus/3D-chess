@@ -1,12 +1,13 @@
 import { MathUtils, Quaternion, Vector3 } from 'three';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
 import { describe, expect, it } from 'vitest';
+import { foldsOf } from '../../test/motion';
 import { boneAt, loadPlayerModel, seeSkin, wristAt } from '../../test/player-model';
-import type { HandPosture, Side } from './arm';
+import { type HandPosture, type Side, wristOf } from './arm';
 import { BOARD, BOARD_SIDE } from './board';
 import { Body, MOST_LEAN, type Posture } from './body';
 import { createChair } from './chair';
-import { EASY, handAt } from './grasp';
+import { EASY, HOLDS, handAt } from './grasp';
 import { CHIN_REST, REST, RETREAT, SIDE_REST, SUPPORT } from './seat';
 import { TABLE } from './table';
 
@@ -48,6 +49,17 @@ describe('Body', () => {
     }
   });
 
+  it('dit où sera le poignet d’une main qui pince, à un demi-centimètre près, sans la poser', () => {
+    const body = seated();
+    for (const side of SIDES) {
+      for (const grasp of [EASY, { dive: 0.25, yaw: 1.1, elbow: 0 }, { dive: 1.2, yaw: -0.7, elbow: 0 }]) {
+        const hand = handAt(side, new Vector3(0.05, 0.8, 0.05), grasp, 0.01);
+        body.pose(posture({ [side]: hand }));
+        expect(wristOf(side, hand).distanceTo(boneAt(body, `hand${MARK[side]}`))).toBeLessThan(0.0055);
+      }
+    }
+  });
+
   it('n’étire aucun os, même quand la main ne peut pas atteindre ce qu’elle cherche', () => {
     const body = seated();
     const lengths = () =>
@@ -79,6 +91,18 @@ describe('Body', () => {
     const seat = boneAt(body, 'hips');
     body.pose(posture({ right: onSquare('right', 3, 7) }));
     expect(boneAt(body, 'hips').y).toBeGreaterThan(seat.y + 0.04);
+  });
+
+  it('baisse la tête à mesure qu’il se penche, sans jamais la remonter', () => {
+    // Avant T-0042, elle descendait de quarante millimètres, puis remontait de vingt-six quand il quittait sa chaise.
+    const body = seated();
+    let before = Infinity;
+    for (let lean = 10; lean <= MOST_LEAN; lean += 1) {
+      body.pose(posture({ lean }));
+      const { y } = boneAt(body, 'head');
+      expect(y - before, `le dos à ${String(lean)} degrés`).toBeLessThan(0.001);
+      before = y;
+    }
   });
 
   it('reste penché autant qu’une main le demande, et plus si l’autre va plus loin', () => {
@@ -149,6 +173,20 @@ describe('Body', () => {
     }
   });
 
+  it('garde le coude d’une main posée plus bas que son épaule, et son poignet droit, où que joue l’autre', () => {
+    // Avant T-0042, la main s'appuyait trop près du corps : penché au-dessus d'elle, il avait le coude jusqu'à sept
+    // centimètres plus haut que l'épaule, et le poignet cassé à soixante-sept degrés.
+    const body = seated();
+    for (const [side, other] of [['left', 'right'], ['right', 'left']] as const) {
+      for (let square = 0; square < 64; square += 1) {
+        body.pose(posture({ [other]: onSquare(other, square % 8, Math.floor(square / 8)), [side]: SUPPORT[side] }));
+        const [shoulder, elbow] = ['upper_arm', 'forearm'].map((bone) => boneAt(body, `${bone}${MARK[side]}`));
+        expect(elbow?.y, `${side}, ${String(square)}`).toBeLessThan((shoulder?.y ?? 0) - 0.02);
+        expect(wristAt(body, side), `${side}, ${String(square)}`).toBeLessThan(45);
+      }
+    }
+  });
+
   it('est assis sur la chaise, les pieds au sol, et ne traverse ni la table, ni l’échiquier', () => {
     const body = seated();
     const postures = [
@@ -207,6 +245,43 @@ describe('Body', () => {
           expect(low.get(name), `${place}, ${side}, ${name}`).toBeLessThan(2);
         }
         expect(low.get('creux'), `${place}, ${side}`).toBeGreaterThan(5);
+      }
+    }
+  });
+
+  it('pose des mains au repos : le pouce allongé à côté, les doigts à peine pliés', () => {
+    // La position de fonction de la main, au milieu de ce que plie chaque articulation (Norkin et Levangie, 1992, cités par
+    // « Biomechanics of the hand », OUHSC) : quarante-cinq degrés à la base des doigts, trente à quarante-cinq au premier pli,
+    // dix à vingt au second ; dix et cinq au pouce, écarté à moitié. Une main posée se plie au plus autant ; dix degrés de
+    // marge au pouce, dont le bout descend jusqu'au bois. Avant T-0040 : 109 et 106 au pouce, 78 au petit doigt.
+    const most = { thumb: [45, 20, 15], f_index: [45, 45, 20], f_middle: [45, 45, 20], f_ring: [45, 45, 20], f_pinky: [45, 45, 20] };
+    const body = seated();
+    for (const [place, hands] of Object.entries({ REST, SUPPORT, SIDE_REST: { ...REST, left: SIDE_REST }, RETREAT })) {
+      body.pose(posture(hands));
+      for (const side of SIDES) {
+        for (const [finger, limits] of Object.entries(most)) {
+          foldsOf(body, finger, side).forEach((fold, joint) => {
+            expect(fold, `${place}, ${side}, ${finger}, ${String(joint)}`).toBeLessThan(limits[joint] ?? 0);
+          });
+        }
+      }
+    }
+  });
+
+  it('ne plie aucun doigt plus qu’une vraie main, qu’elle tienne une pièce, s’ouvre pour la prendre ou porte le menton', () => {
+    // Cinquante degrés au premier pli du pouce et quatre-vingts au second (AAOS), cent aux doigts (AMA) ; un peu plus un
+    // instant, quand la main s'ouvre autour d'une tour.
+    const body = seated();
+    const held = Object.values(HOLDS).flatMap(({ radius }) =>
+      [0, 1].map((open) => handAt('right', new Vector3(0.05, 0.8, 0.05), EASY, radius, open)),
+    );
+    for (const right of held) {
+      body.pose(posture({ right, left: CHIN_REST, lean: 18 }));
+      for (const side of SIDES) {
+        expect(foldsOf(body, 'thumb', side)[0]).toBeLessThan(70);
+        expect(foldsOf(body, 'thumb', side)[1]).toBeLessThan(55);
+        expect(foldsOf(body, 'thumb', side)[2]).toBeLessThan(80);
+        for (const finger of ['f_index', 'f_middle', 'f_ring', 'f_pinky']) expect(foldsOf(body, finger, side)[1]).toBeLessThan(105);
       }
     }
   });

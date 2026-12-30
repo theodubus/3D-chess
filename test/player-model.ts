@@ -11,19 +11,29 @@ export async function loadPlayerModel(): Promise<Object3D> {
   return scene;
 }
 
+/** Les os déjà cherchés dans chaque corps : une partie entière en lit des centaines de milliers. */
+const found = new WeakMap<Object3D, Map<string, Object3D>>();
+
+/** L'os de ce nom ; `body.updateWorldMatrix(true, true)` le met à jour avec tous les autres. */
+export function boneOf(body: Object3D, name: string): Object3D {
+  const bones = found.get(body) ?? new Map<string, Object3D>();
+  found.set(body, bones);
+  const bone = bones.get(name) ?? body.getObjectByName(`DEF-${name}`);
+  if (!bone) throw new Error(`os absent : ${name}`);
+  bones.set(name, bone);
+  return bone;
+}
+
 /** Où three.js place cet os : la mesure ne passe pas par les calculs du corps. */
 export function boneAt(body: Object3D, name: string): Vector3 {
-  const bone = body.getObjectByName(`DEF-${name}`);
-  if (!bone) throw new Error(`os absent : ${name}`);
-  return bone.getWorldPosition(new Vector3());
+  return boneOf(body, name).getWorldPosition(new Vector3());
 }
 
 /** L'angle entre cet avant-bras et sa main, en degrés, là où three.js les place : 0 pour un poignet droit. */
 export function wristAt(body: Object3D, side: 'right' | 'left'): number {
   // Dans ce modèle, un os va le long de son axe y.
   const [fore, hand] = ['forearm', 'hand'].map((name) => {
-    const bone = body.getObjectByName(`DEF-${name}${side === 'right' ? 'R' : 'L'}`);
-    if (!bone) throw new Error(`os absent : ${name}`);
+    const bone = boneOf(body, `${name}${side === 'right' ? 'R' : 'L'}`);
     bone.updateWorldMatrix(true, false);
     return new Vector3().setFromMatrixColumn(bone.matrixWorld, 1);
   });

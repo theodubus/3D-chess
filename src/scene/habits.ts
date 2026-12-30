@@ -37,13 +37,16 @@ export class Habits {
     this.look = this.between(STAY.gaze);
   }
 
-  /** Fait passer ce temps, en secondes ; `thinking` si c'est à lui de jouer. */
-  pass(seconds: number, thinking: boolean): void {
+  /**
+   * Fait passer ce temps, en secondes ; `thinking` s'il réfléchit à son coup. Sa main ne change de place que si elle est
+   * `free` : l'envie lui en vient à son heure, et attend ce moment.
+   */
+  pass(seconds: number, thinking: boolean, free = true): void {
     if (thinking && !this.thinking) this.hand = this.between(SETTLE);
     this.thinking = thinking;
     this.hand -= seconds;
     this.look -= seconds;
-    if (this.hand <= 0) {
+    if (this.hand <= 0 && free) {
       this.place = this.nextPlace();
       this.hand = this.between(STAY[thinking ? 'thinking' : 'waiting']);
     }

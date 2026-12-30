@@ -5,5 +5,5 @@
     "erasableSyntaxOnly": true
   },
   "include": ["."],
-  "exclude": ["look/sheet-page.ts"]
+  "exclude": ["look/sheet-page.ts", "look/motion-game.ts"]
 }

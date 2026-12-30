@@ -66,6 +66,12 @@ function volume(from: Vector3, to: Vector3, thickness: number): Volume {
   return { from, along, length: along.length(), thickness };
 }
 
+/** Où est à peu près le poignet d'une main qui pince ainsi, sans fermer ses doigts. */
+export function wristOf(side: Side, { grip, turn }: HandPosture): Vector3 {
+  const { x, y, z } = PINCH.grab;
+  return new Vector3(side === 'right' ? x : -x, y, z).applyQuaternion(turn).negate().add(grip);
+}
+
 type Pair = readonly [number, number];
 type Triple = readonly [number, number, number];
 
@@ -73,7 +79,7 @@ type Triple = readonly [number, number, number];
 // entre le pouce et l'index, sous la main.
 const PINCH = {
   grab: new Vector3(-0.028, -0.082, -0.132),
-  flat: new Vector3(-0.03, -0.024, -0.12),
+  flat: new Vector3(-0.03, -0.037, -0.12),
   fist: new Vector3(-0.03, -0.042, -0.12),
 } as const;
 // Où va le bout de chaque doigt : replié sous la paume, `tucked`, ou posé quand la main est à plat,
@@ -81,12 +87,16 @@ const PINCH = {
 // pièce, `pinch`. Les deux derniers ne pincent pas : ils restent repliés. `hook` est le pli de la
 // dernière phalange.
 const FINGERS: readonly { name: string; tucked: Triple; laid: Triple; pinch?: Pair; hook: number }[] = [
-  { name: 'f_index', tucked: [-0.03, -0.05, -0.1], laid: [-0.036, -0.0248, -0.186], pinch: [-0.004, 1], hook: 0.3 },
-  { name: 'f_middle', tucked: [-0.006, -0.052, -0.102], laid: [-0.008, -0.0194, -0.192], pinch: [0.016, 1], hook: 0.3 },
-  { name: 'f_ring', tucked: [0.016, -0.05, -0.098], laid: [0.017, -0.0229, -0.18], hook: 0.5 },
-  { name: 'f_pinky', tucked: [0.036, -0.046, -0.088], laid: [0.04, -0.0247, -0.154], hook: 0.5 },
-  { name: 'thumb', tucked: [-0.03, -0.056, -0.075], laid: [-0.066, -0.0319, -0.092], pinch: [-0.006, -1], hook: 0.15 },
+  { name: 'f_index', tucked: [-0.03, -0.05, -0.1], laid: [-0.0336, -0.0423, -0.1901], pinch: [-0.004, 1], hook: 0.3 },
+  { name: 'f_middle', tucked: [-0.006, -0.052, -0.102], laid: [-0.0064, -0.0377, -0.1928], pinch: [0.016, 1], hook: 0.3 },
+  { name: 'f_ring', tucked: [0.016, -0.05, -0.098], laid: [0.02, -0.0392, -0.1857], hook: 0.5 },
+  { name: 'f_pinky', tucked: [0.036, -0.046, -0.088], laid: [0.048, -0.0388, -0.17], hook: 0.5 },
+  { name: 'thumb', tucked: [-0.054, -0.045, -0.112], laid: [-0.0709, -0.0435, -0.1346], pinch: [-0.006, -1], hook: 0.15 },
 ];
+// Le pli de la dernière phalange quand la main est posée ; celui du pouce, quand elle se ferme.
+const HOOKS = { laid: 0.3, thumbInFist: 0.9 };
+// Vers où se plient les doigts ; un pouce posé se cambre vers le haut, pour ne pas s'écraser sur la table.
+const POLES = { finger: new Vector3(0, 0.8, -1), thumb: new Vector3(-1, -0.4, 0.5), laidThumb: new Vector3(-1, 1.5, 0.5) };
 // L'épaisseur du coude, en mètres : de combien il reste au-dessus de la table.
 const ELBOW = 0.06;
 /** La moitié de l'épaisseur de la pulpe des doigts, en mètres. */
@@ -198,11 +208,13 @@ export class Arm {
         const pinching = pinch.clone().add(new Vector3(beside, 0.004 * open, 0)).addScaledVector(ahead, before * gap);
         target.lerp(pinching, 1 - fist);
       }
-      target.lerp(new Vector3(...down), flat * (1 - fist));
-      const pole = name === 'thumb' ? new Vector3(-1, -0.4, 0.5) : new Vector3(0, 0.8, -1);
+      const rest = flat * (1 - fist);
+      target.lerp(new Vector3(...down), rest);
+      const pole = name === 'thumb' ? POLES.thumb.clone().lerp(POLES.laidThumb, rest) : POLES.finger.clone();
       target.x *= this.sign;
       pole.x *= this.sign;
-      curl(bones, palm, target, hook, pole, this.palm);
+      const bent = name === 'thumb' ? MathUtils.lerp(hook, HOOKS.thumbInFist, fist) : MathUtils.lerp(hook, HOOKS.laid, rest);
+      curl(bones, palm, target, bent, pole, this.palm);
     });
     // Le milieu entre le bout du pouce et celui de l'index.
     const at = pinch.clone().add(new Vector3(-0.005, 0.004 * open, 0)).lerp(PINCH.fist, fist).lerp(PINCH.flat, flat * (1 - fist));

@@ -29,7 +29,9 @@ y joue une partie entière par chaque voie, en comparant à chaque coup la scèn
 
 Pour voir un changement sans ouvrir de navigateur, `npm run look:sheet` enregistre les images d'un demi-coup côte à
 côte, et `npm run look:page` la page entière au format d'un téléphone et d'un ordinateur, avec un Chrome déjà
-installé. Leurs options sont dans `.claude/skills/regarder-le-rendu/SKILL.md`.
+installé. `npm run look:motion` mesure, sans rien dessiner, tous les mouvements des deux joueurs dans les parties
+d'exemple, et nomme les pires demi-coups : à lancer avant de montrer une nouvelle version. Leurs options sont dans
+`.claude/skills/regarder-le-rendu/SKILL.md`.
 
 Le corps des joueurs vient d'un modèle de Quaternius, dans le domaine public : `ASSETS.md` dit d'où il vient et comment
 le refaire. S'il ne se charge pas, les pièces se déplacent seules.
