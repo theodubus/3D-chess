@@ -27,8 +27,9 @@ export const SHOULDER = new Vector3(0.16, 1.0, HIPS.z - 0.05);
 /** De combien le dos se penche au plus, en degrés. */
 export const MOST_LEAN = 55;
 // Qui va loin se soulève de sa chaise : les hanches montent et avancent d'autant, en mètres, et le
-// bassin bascule d'autant, en degrés, quand le dos se penche entre ces deux angles.
-const RISE = { by: new Vector3(0, 0.125, -0.042), tilt: 11, from: 22, to: 50 };
+// bassin bascule d'autant, en degrés, quand le dos se penche entre ces deux angles. Plus tard, ou plus vite, la tête
+// plongerait avec le dos, puis remonterait avec les hanches.
+const RISE = { by: new Vector3(0, 0.125, -0.042), tilt: 11, from: 14, to: 60 };
 // De combien les pieds reculent sous la chaise, pour ne pas toucher ceux d'en face.
 const FEET = new Vector3(0, 0, 0.07);
 // La hauteur de la cheville quand le pied est à plat.

@@ -82,6 +82,18 @@ describe('Body', () => {
     expect(boneAt(body, 'hips').y).toBeGreaterThan(seat.y + 0.04);
   });
 
+  it('baisse la tête à mesure qu’il se penche, sans jamais la remonter', () => {
+    // Avant T-0042, elle descendait de quarante millimètres, puis remontait de vingt-six quand il quittait sa chaise.
+    const body = seated();
+    let before = Infinity;
+    for (let lean = 10; lean <= MOST_LEAN; lean += 1) {
+      body.pose(posture({ lean }));
+      const { y } = boneAt(body, 'head');
+      expect(y - before, `le dos à ${String(lean)} degrés`).toBeLessThan(0.001);
+      before = y;
+    }
+  });
+
   it('reste penché autant qu’une main le demande, et plus si l’autre va plus loin', () => {
     const body = seated();
     const near = onSquare('right', 4, 1);
