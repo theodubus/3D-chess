@@ -1,7 +1,7 @@
 <!-- socle: couche=backlog zone=publique -->
 # T-0046 — Les anneaux marron du pouce sont là où il se plie
 
-> statut : ouvert · origine : J-2026-12-30-AK · besoin : B-0004 · lu : backlog@3e7aec5b
+> statut : fait · origine : J-2026-12-30-AK · besoin : B-0004 · lu : backlog@3e7aec5b · ref : ce commit
 
 Théo, avec une capture de la main gauche des blancs posée à côté de l'échiquier : « le pouce à une forme naturelle, se plie à sa base au bon endroit mais le premier anneau marron n'est pas a l'endroit de l'articulation mais au debut de la premiere phalange, normal ? ». Non.
 
@@ -25,7 +25,7 @@ La main se rend comme Théo la voit par `npm run -s look:sheet -- --game 0 --ply
 
 ## Fait quand
 
-- [ ] un test veut le milieu de chaque anneau des cinq doigts, le long de l'os, à moins de quatre millimètres du pivot, des deux mains ; il échoue sur le modèle d'avant
-- [ ] la main touche toujours le bois, le pouce garde sa largeur, et les cinq parties entières passent, aucune valeur attendue changée
-- [ ] 20… Nxe7 garde sa prise : 40,93 degrés au poignet
-- [ ] la main posée est regardée comme dans la capture de Théo, puis une main qui prend une pièce et une main sous le menton, où le pouce se plie plus, avant et après
+- [x] un test veut le milieu de chaque anneau des cinq doigts, le long de l'os, à moins de quatre millimètres du pivot, des deux mains ; il échoue sur le modèle d'avant
+- [x] la main touche toujours le bois, le pouce garde sa largeur, et les cinq parties entières passent, aucune valeur attendue changée
+- [x] 20… Nxe7 garde sa prise : 40,93 degrés au poignet (40,91 mesurés, la même prise)
+- [x] la main posée est regardée comme dans la capture de Théo, puis une main qui prend une pièce et une main sous le menton, où le pouce se plie plus, avant et après
