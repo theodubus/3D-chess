@@ -15,8 +15,6 @@ import { Seat, gripOf } from './seat';
 const GLANCE = { moving: 0.15, idle: 0.35 };
 /** Le temps d'une respiration, en secondes, et son avance chez les noirs : pas toutes deux ensemble. */
 const BREATH = { seconds: 3.8, ahead: { w: 0, b: 0.43 } } as const;
-// À quatre fois la vitesse, un coup prévu commence jusqu'à quatre pas plus tôt ou plus tard que l'instant prévu.
-const SLACK = 4;
 
 /** Ce que fait la main qui joue. */
 interface Lead {
@@ -235,11 +233,11 @@ export class SeatedPlay implements Stage {
     while (!this.later.advance(() => true)) yield;
     const { seats, due, lead } = foreseen;
     const same = seats.length === Object.keys(this.seats).length && seats.every(({ now }) => this.seats[now.color] === now && now.steady);
-    if (!lead || !same || Math.abs(due) > SLACK) {
+    if (!lead || !same || due !== 0) {
       yield* this.launch(this.plan(seat, side));
       return;
     }
-    for (const { now, then } of seats) now.adopt(then, -due);
+    for (const { now, then } of seats) now.adopt(then);
     this.lead = { ...lead, seat };
   }
 

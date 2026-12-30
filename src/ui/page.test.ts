@@ -689,6 +689,32 @@ describe('les joueurs', () => {
     expect(lived).toEqual(played?.map((order) => order + 1));
   });
 
+  it('n’arrêtent pas non plus l’image quand la partie va quatre fois plus vite, prises comprises', async () => {
+    await sitDown();
+    const speed = elementOf('#speed', HTMLSelectElement);
+    speed.value = '4';
+    speed.dispatchEvent(new Event('change'));
+    const attempt = vi.spyOn(Body.prototype, 'attempt');
+    let [most, late] = [0, 0];
+    renderer.render.mockImplementation(() => {
+      most = Math.max(most, attempt.mock.calls.length);
+      attempt.mockClear();
+    });
+    // Le même processeur lent.
+    const now = performance.now.bind(performance);
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now() + (late += 3));
+    click('#play');
+    await pass(25);
+    click('#play');
+    clock.mockRestore();
+    attempt.mockRestore();
+
+    expect(most).toBeGreaterThan(0);
+    expect(most).toBeLessThan(25);
+    expect(renderer.render.mock.calls.length).toBeGreaterThan(1000);
+    expect(elementOf('#status', HTMLOutputElement).textContent).not.toBe('Position de départ');
+  });
+
   it('cherchent leur chemin sans arrêter l’image : le geste attend, et ils respirent', async () => {
     await sitDown();
     const rest = handOf('white-seat');

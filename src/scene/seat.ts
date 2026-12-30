@@ -151,11 +151,10 @@ export class Seat {
     return this.launched.size === 0;
   }
 
-  /** Lance les mains qu'a lancées cette place prévue, commencées depuis tant de pas. */
-  adopt(then: Seat, late: number): void {
+  /** Lance les mains qu'a lancées cette place prévue, à l'instant prévu. */
+  adopt(then: Seat): void {
     for (const side of then.launched) {
-      const trip = then.trips[side];
-      if (trip) this.trips[side] = { ...trip, step: trip.step + late };
+      this.trips[side] = then.trips[side];
       this.pinched[side] = then.pinched[side];
     }
   }

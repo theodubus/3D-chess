@@ -13,6 +13,7 @@ seconde le plus souvent, sept dixièmes au pire. T-0030@a67c477b demande une pag
 
 - **La recherche rend la main après chaque essai** (`src/scene/search.ts`) : la page lui donne huit millièmes de seconde par image, ou la moitié
   de l'image si dessiner est plus long. Menée d'une traite ou par bouts, elle trouve la même chose, et un test le vérifie.
+- **La page fait passer un pas du jeu à la fois**, à toutes les vitesses, et ne passe au suivant que si aucune main ne cherche.
 - **Tant qu'une main cherche, le jeu attend et les joueurs respirent.** L'image ne s'arrête plus ; la partie, si, un instant.
 - **Le coup suivant se cherche d'avance.** La lecture l'annonce à la scène dès que le précédent est posé (`expect`). La scène prévoit où sera chaque
   main au moment de partir, et cherche sur cette copie pendant le repos, avec le temps que le reste laisse. Au départ, elle prend ce

@@ -117,11 +117,15 @@ export function startPage(
     const began = performance.now();
     const enough = Math.max(THINKING, 500 * seconds);
     const late = () => performance.now() - began > enough;
-    steps.each(seconds, (step) => {
-      if (stage.think(late)) {
-        playing.advance(step);
-        stage.live(step);
-      } else stage.breathe(step);
+    let ready = true;
+    // Un pas du jeu à la fois, quelle que soit sa vitesse : la recherche que l'un commence s'étale avant le suivant.
+    steps.each(seconds * stage.speed, (step) => {
+      const passed = step / stage.speed;
+      ready &&= stage.think(late);
+      if (ready) {
+        playing.advance(passed);
+        stage.live(passed);
+      } else stage.breathe(passed);
     });
     camera.turn(seconds);
     if (live && followLive(live)) stale = true;

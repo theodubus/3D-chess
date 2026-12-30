@@ -21,3 +21,5 @@ Commits : 1391d06..b5add9f
 ### Passe 2 — 2026-12-30
 
 Commits : 95bd881..e2e40b0
+- Bloquant : à 2 × et 4 ×, plusieurs pas du jeu passent d'un coup, et la recherche que l'un lance se finit d'un bloc ; l'image s'arrête jusqu'à une demi-seconde
+- Ouvre : rien
