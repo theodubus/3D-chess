@@ -27,6 +27,31 @@ describe('stepsOf', () => {
   });
 });
 
+describe('un trajet vers le menton', () => {
+  const chin: HandPosture = { ...at(0.1, 1, 0.3), chin: 1 };
+  /** De combien la main s'élève au-dessus de la ligne droite, à cette part d'un trajet qui monte d'un mètre. */
+  const above = (from: HandPosture, to: HandPosture, share: number) => {
+    const trip: Trip = { from, to, high: 1, aside: 0, step: 0, steps: 1000 };
+    return handOf(trip, 1000 * share).grip.y - handOf({ ...trip, high: 0 }, 1000 * share).grip.y;
+  };
+
+  it('prend trois dixièmes de seconde de plus, à l’aller comme au retour', () => {
+    const seconds = (from: HandPosture, to: HandPosture) => stepsOf(from, to, 0) * STEP_SECONDS;
+    const flat = { ...chin, chin: 0 };
+    expect(seconds(FROM, chin) - seconds(FROM, flat)).toBeCloseTo(0.3, 2);
+    expect(seconds(chin, FROM) - seconds(flat, FROM)).toBeCloseTo(0.3, 2);
+    expect(stepsOf(chin, chin, 0)).toBe(stepsOf(flat, flat, 0));
+  });
+
+  it('quitte la table avant d’avancer, et arrive sous le menton sans passer plus haut ; le retour est le même à l’envers', () => {
+    for (const share of [0.1, 0.35, 0.6, 0.8]) expect(above(FROM, chin, share)).toBeCloseTo(above(chin, FROM, 1 - share), 9);
+    expect(above(FROM, chin, 0.35)).toBeCloseTo(1, 9);
+    expect(above(FROM, chin, 0.76)).toBeCloseTo(0, 9);
+    expect(above(FROM, TO, 0.5)).toBeCloseTo(1, 9);
+    expect(above(FROM, TO, 0.76)).toBeGreaterThan(0.4);
+  });
+});
+
 describe('handOf', () => {
   const trip: Trip = { from: FROM, to: TO, high: 0.1, aside: 0.05, step: 0, steps: 200 };
 
@@ -186,6 +211,13 @@ describe('planTrip', () => {
     const { aside } = planTrip(FROM, TO, front, { ahead: 0.12 });
     expect(aside).toBeGreaterThan(-0.12);
     expect(aside).toBeLessThan(0);
+  });
+
+  it('passe aussi d’ordinaire plus haut si on le demande, et cherche de là', () => {
+    const trip = planTrip(FROM, TO, free, { ahead: 0.1, above: 0.14 });
+    expect(trip).toMatchObject({ aside: -0.1 });
+    expect(trip.high).toBeCloseTo(0.15, 9);
+    expect(trip.steps).toBe(stepsOf(FROM, TO, 0.25));
   });
 
   it('attend que la place se libère, si on le lui permet, et pas plus qu’il ne faut', () => {

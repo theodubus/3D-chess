@@ -74,10 +74,13 @@ const AXES = [['x', 'de côté'], ['y', 'en hauteur'], ['z', 'd’avant en arri�
 const SIDES = [['right', 'main droite'], ['left', 'main gauche']] as const;
 const PLAYERS = [['w', 'blancs'], ['b', 'noirs']] as const;
 
-// Jusqu'où va chaque articulation d'une main, en degrés : passé cela, le doigt a l'air cassé.
+// Jusqu'où va chaque articulation d'une main, en degrés, à la base puis aux deux plis : passé cela, le doigt a l'air cassé.
+// Cinquante et quatre-vingts aux deux plis d'un vrai pouce (AAOS), cent au premier pli des doigts (AMA) ; quinze et dix de
+// plus ici, ce que demandent un instant une main ouverte autour d'une tour, et des doigts qui se replient sous la paume. À la base,
+// quatre-vingt-dix : un doigt n'y repart jamais vers le poignet.
 const FINGERS = [
-  { name: 'pouce', most: [70, 60, 80] },
-  ...['index', 'majeur', 'annulaire', 'auriculaire'].map((name) => ({ name, most: [90, 110, 90] })),
+  { name: 'pouce', most: [90, 65, 80] },
+  ...['index', 'majeur', 'annulaire', 'auriculaire'].map((name) => ({ name, most: [90, 110, 80] })),
 ] as const;
 const JOINTS = ['à la base', 'au premier pli', 'au second pli'];
 

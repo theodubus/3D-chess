@@ -53,6 +53,18 @@ describe('Habits', () => {
     });
   });
 
+  it('garde son envie de changer de place tant que la main n’est pas libre, et la suit dès qu’elle l’est', () => {
+    const habits = new Habits(1);
+    for (let tenth = 0; tenth < 300; tenth += 1) habits.pass(0.1, false, false);
+    expect(habits.place).toBe('edge');
+    habits.pass(0, false);
+    expect(habits.place).not.toBe('edge');
+    // Une envie suivie, la suivante prend son temps.
+    const { place } = habits;
+    habits.pass(4.9, false);
+    expect(habits.place).toBe(place);
+  });
+
   it('quitte le menton pour jouer, et rien d’autre', () => {
     const habits = new Habits(1);
     for (const place of ['chin', 'edge', 'side'] as const) {

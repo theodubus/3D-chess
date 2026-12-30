@@ -30,7 +30,7 @@ const LAID = { flat: 1, fist: 0, open: 0.3, held: 0.008, behind: 0, chin: 0, lea
  * pouce descend plus bas que la paume, et la porterait seule.
  */
 function laidTurn(side: Side, yaw: number): Quaternion {
-  return turned(yaw, 0.08, side === 'right' ? -0.06 : 0.06);
+  return turned(yaw, 0, side === 'right' ? -0.06 : 0.06);
 }
 /** Où attendent les mains : les avant-bras au bord de la table, devant l'échiquier. */
 export const REST: Record<Side, HandPosture> = {
@@ -39,7 +39,7 @@ export const REST: Record<Side, HandPosture> = {
 };
 /** Où une main s'appuie quand le corps se penche au-dessus de la table, ou qu'elle gêne l'autre. */
 export const SUPPORT: Record<Side, HandPosture> = {
-  right: { ...REST.right, grip: new Vector3(0.17, 0.7532, 0.335), turn: laidTurn('right', 1), elbow: -0.3 },
+  right: { ...REST.right, grip: new Vector3(0.17, 0.7532, 0.352), turn: laidTurn('right', 1), elbow: -0.3 },
   left: { ...LAID, grip: new Vector3(-0.335, 0.7532, 0.29), turn: laidTurn('left', 0), elbow: -0.4, behind: 0.8 },
 };
 // Comment se tourne la main gauche sous le menton : les doigts vers la droite et vers le haut, penchée
@@ -65,8 +65,8 @@ const PLACES: Record<Place, HandPosture> = { edge: REST.left, side: SIDE_REST, c
  * table, et le pouce le dépasse.
  */
 export const RETREAT: Record<Side, HandPosture> = {
-  right: { ...REST.right, grip: REST.right.grip.clone().setZ(0.4) },
-  left: { ...REST.left, grip: REST.left.grip.clone().setZ(0.4) },
+  right: { ...REST.right, grip: REST.right.grip.clone().setZ(0.395) },
+  left: { ...REST.left, grip: REST.left.grip.clone().setZ(0.389) },
 };
 // De combien le dos se penche au repos, puis sur sa main, en degrés, et à partir d'où il passe au-dessus
 // de l'autre main.
@@ -76,11 +76,12 @@ const CROWDED = { own: 0.15, rival: 0.23 };
 // L'air que veut un bras autour de lui quand un autre vient jouer, en mètres.
 const AIR = 0.04;
 
-// De combien une main qui va au menton, ou en vient, passe plus en avant, en mètres : tout droit, elle frôle la
-// poitrine et passe sous l'épaule, où le coude fait un demi-tour trop vif.
-const AROUND = 0.12;
+// Par où passe une main qui va au menton, ou en vient, en mètres : plus en avant et plus haut que la ligne droite. Elle quitte
+// la table avant d'avancer, et arrive par-dessous. Tout droit, elle frôle la poitrine, et le coude, qui passe de derrière
+// à devant, fait un demi-tour quatre fois plus vif.
+const TO_CHIN = { ahead: 0.1, above: 0.14 };
 // La part du chemin du menton à la table après laquelle l'autre main peut partir.
-const DOWN = 0.75;
+const DOWN = 0.83;
 /** L'air que laisse la main autour d'elle quand elle choisit son chemin, en mètres. */
 const MARGIN = 0.003;
 /** De combien ses doigts serrent la pièce qu'ils prennent, tiennent ou lâchent, en mètres. */
@@ -172,6 +173,7 @@ export class Seat {
       this.trips[side] = then.trips[side];
       this.pinched[side] = then.pinched[side];
     }
+    this.habits.place = then.habits.place;
   }
 
   /** Vrai tant qu'une de ses mains va quelque part. */
@@ -265,7 +267,10 @@ export class Seat {
       }
     }
     for (const side of SIDES) {
-      if (crowded[side] && this.bound(side) !== RETREAT[side]) yield* this.goTo(side, RETREAT[side]);
+      if (!crowded[side] || this.bound(side) === RETREAT[side]) continue;
+      // Une fois l'autre passé, elle rentre au bord de la table : ailleurs, il lui faudrait en revenir aussitôt pour jouer.
+      if (side === 'left') this.habits.place = 'edge';
+      yield* this.goTo(side, RETREAT[side]);
     }
   }
 
@@ -428,8 +433,8 @@ export class Seat {
     const waits = this.trips[otherSide(side)] !== undefined || this.rival?.moving === true;
     const { [side]: hand } = this.posture;
     const from = to.lean > 0 ? this.bent(side, hand) : hand;
-    const ahead = from.chin === to.chin ? 0 : AROUND;
-    this.trips[side] = yield* seekTrip(from, to, this.touchedBy(side, pinched), { least, ahead, waits, straight: pinched.length > 0 });
+    const way = from.chin === to.chin ? {} : TO_CHIN;
+    this.trips[side] = yield* seekTrip(from, to, this.touchedBy(side, pinched), { least, ...way, waits, straight: pinched.length > 0 });
     this.pinched[side] = pinched;
     this.launched.add(side);
   }

@@ -1,7 +1,7 @@
 <!-- socle: couche=backlog zone=publique -->
 # T-0040 — La main posée a l'air au repos : un pouce à sa place, des doigts moins pliés
 
-> statut : ouvert · origine : J-2026-12-30-X · besoin : B-0004 · lu : backlog@26898039
+> statut : fait · origine : J-2026-12-30-X · besoin : B-0004 · lu : backlog@26898039 · ref : ce commit
 
 Théo, avec deux captures de la main gauche des noirs posée à côté de l'échiquier, à 1… d5 de la partie des coups spéciaux : « les pouces sont complètement bizarres et mal placés, c'était pas le cas avant, si ? » et « les doigts sont peut
 être un peu trop pliés, la pose de la main est pas naturelle d'une main au repos sur une table ».
@@ -26,6 +26,6 @@ Le test « pose ses mains sur le bas de la paume et le bout des doigts, sans que
 
 ## Fait quand
 
-- [ ] un test borne, à chaque place où une main se pose et des deux côtés, l'angle de la base du pouce et chaque pli des cinq doigts, par des limites tirées d'une source sur la main au repos ; il échoue sur le code d'avant
-- [ ] la main touche toujours le bois comme le veut T-0036, et les parties entières passent toujours
-- [ ] la main posée est regardée sous les deux angles des captures de Théo et de profil, avant et après, et de même la main qui tient une pièce et celle sous le menton
+- [x] un test borne, à chaque place où une main se pose et des deux côtés, l'angle de la base du pouce et chaque pli des cinq doigts, par des limites tirées d'une source sur la main au repos ; il échoue sur le code d'avant
+- [x] la main touche toujours le bois comme le veut T-0036, et les parties entières passent toujours
+- [x] la main posée est regardée sous les deux angles des captures de Théo et de profil, avant et après, et de même la main qui tient une pièce et celle sous le menton

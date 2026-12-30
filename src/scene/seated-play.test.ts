@@ -323,6 +323,31 @@ describe('SeatedPlay', () => {
     expect(left()?.chin).toBe(0);
   });
 
+  it('porte la main au menton juste après son coup, et jamais pour en revenir en chemin', () => {
+    const { play } = sit();
+    const shuffle = Array.from({ length: 16 }, (_, move) => `${String(move + 1)}. ${move % 2 ? 'Ng1 Ng8' : 'Nf3 Nf6'}`).join(' ');
+    const playback = new Playback(play, readPgn(`${shuffle} *`));
+    playback.play();
+    const last = { w: 0, b: 0 };
+    const trips: { by: Color; after: string | undefined; most: number }[] = [];
+    while (playback.moving || play.busy) {
+      playback.advance(STEP_SECONDS);
+      play.live(STEP_SECONDS);
+      for (const by of ['w', 'b'] as const) {
+        const chin = play.postureOf(by)?.left.chin ?? NaN;
+        if (chin > 0 && last[by] === 0) trips.push({ by, after: playback.ply?.color, most: 0 });
+        const trip = trips.findLast((one) => one.by === by);
+        if (trip) trip.most = Math.max(trip.most, chin);
+        last[by] = chin;
+      }
+    }
+    expect(trips.length).toBeGreaterThan(0);
+    for (const { by, after, most } of trips) {
+      expect(after).toBe(by);
+      expect(most).toBe(1);
+    }
+  }, 20_000);
+
   it('change de place la main gauche de qui attend, et fait errer son regard', () => {
     const { play } = sit();
     const places = new Set<unknown>();

@@ -186,7 +186,7 @@ describe('findingsIn', () => {
     expect(found.find(({ measure }) => measure === 'Un poignet se casse')).toMatchObject({ who: 'blancs', detail: 'main droite' });
     expect(amounts(film(1, bent))['Un poignet se casse, blancs']).toBeCloseTo(70, 6);
     const finger = found.find(({ measure }) => measure === 'Un doigt se plie trop');
-    expect(finger?.amount).toBeCloseTo(46, 6);
+    expect(finger?.amount).toBeCloseTo(41, 6);
     expect(finger?.detail).toBe('main droite, pouce au premier pli, 106° en tout');
   });
 

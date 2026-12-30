@@ -25,8 +25,17 @@ export interface Trip {
  */
 export type Touched = (hand: HandPosture, after: number, enough: number) => number;
 
-// Le temps d'aller chercher une pièce et de revenir : un départ, puis tant par mètre.
-const PACE = { least: 0.28, perMetre: 0.8 };
+// Le temps d'aller chercher une pièce et de revenir : un départ, puis tant par mètre. Et celui, en plus, de porter la main
+// au menton ou de l'en ôter : le coude passe alors de derrière à devant.
+const PACE = { least: 0.28, perMetre: 0.8, chin: 0.3 };
+// Entre quelles parts du trajet la main quitte la ligne droite, puis la rejoint. Près du menton, elle y est déjà : plus haut,
+// elle entrerait dans la tête.
+type Span = readonly [from: number, to: number];
+const AWAY: Record<'table' | 'toChin' | 'fromChin', readonly [leaves: Span, returns: Span]> = {
+  table: [[0, 0.45], [0.55, 1]],
+  toChin: [[0, 0.35], [0.35, 0.75]],
+  fromChin: [[0.25, 0.65], [0.65, 1]],
+};
 // De combien la main s'écarte de la ligne droite, en mètres : vers le haut, puis vue d'en haut, vers sa droite et vers
 // soi. Et combien de temps elle attend de partir, en secondes.
 const HIGHS = Array.from({ length: 14 }, (_, index) => 0.01 + 0.015 * index);
@@ -77,7 +86,14 @@ const WAYS = { free: waysBy(ASIDE_COST.free), straight: waysBy(ASIDE_COST.straig
 
 /** En combien de pas une main va d'une posture à l'autre, avec ce détour. */
 export function stepsOf(from: HandPosture, to: HandPosture, detour: number): number {
-  return Math.ceil((PACE.least + PACE.perMetre * (from.grip.distanceTo(to.grip) + detour)) / STEP_SECONDS);
+  const chin = PACE.chin * Math.abs(to.chin - from.chin);
+  return Math.ceil((PACE.least + PACE.perMetre * (from.grip.distanceTo(to.grip) + detour) + chin) / STEP_SECONDS);
+}
+
+/** De combien la main s'écarte de la ligne droite à cette part du trajet, de 0 à 1. */
+function awayAt(share: number, { from, to }: Pick<Trip, 'from' | 'to'>): number {
+  const [leaves, returns] = AWAY[to.chin > from.chin ? 'toChin' : to.chin < from.chin ? 'fromChin' : 'table'];
+  return MathUtils.smoothstep(share, ...leaves) * (1 - MathUtils.smoothstep(share, ...returns));
 }
 
 /** La part du chemin faite à cette part du trajet : la main part et arrive en douceur. */
@@ -90,7 +106,7 @@ export function handOf({ from, to, high, aside, across = 0, open = 1, step, step
   const share = Math.max(0, (step + after) / steps);
   if (share >= 1) return to;
   const hand = between(from, to, advance(share));
-  const away = MathUtils.smoothstep(share, 0, 0.45) * (1 - MathUtils.smoothstep(share, 0.55, 1));
+  const away = awayAt(share, { from, to });
   hand.grip.y += high * away;
   hand.grip.z += aside * away;
   hand.grip.x += across * away;
@@ -161,12 +177,13 @@ export function checkTrip(trip: Trip, touched: Touched): Search<boolean> {
 
 /**
  * Ce qu'on demande à un trajet : d'attendre au moins `least` pas ; de passer d'ordinaire `ahead` mètres plus en
- * avant que la ligne droite ; `waits`, qu'attendre un peu peut aider, d'autres mains bougent ; `straight`, de monter
+ * avant que la ligne droite, et `above` plus haut ; `waits`, qu'attendre un peu peut aider, d'autres mains bougent ; `straight`, de monter
  * plutôt que de s'écarter : une main qui revient sur ses pas se voit plus qu'une main qui passe haut.
  */
 interface Wish {
   least?: number;
   ahead?: number;
+  above?: number;
   waits?: boolean;
   straight?: boolean;
 }
@@ -184,11 +201,11 @@ export function* seekTrip(
   from: HandPosture,
   to: HandPosture,
   touched: Touched,
-  { least = 0, ahead = 0, waits = false, straight = false }: Wish = {},
+  { least = 0, ahead = 0, above = 0, waits = false, straight = false }: Wish = {},
 ): Search<Trip> {
   const { shares, at, clear } = watch(from, to, touched);
-  const launch = ({ high, aside: more, across, open, wait }: Omit<Way, 'cost'>): Trip => {
-    const aside = more - ahead;
+  const launch = ({ high: higher, aside: more, across, open, wait }: Omit<Way, 'cost'>): Trip => {
+    const [high, aside] = [above + higher, more - ahead];
     const steps = stepsOf(from, to, high + Math.hypot(across, aside));
     return { from, to, high, aside, across, open, step: 0 - Math.round(least + wait / STEP_SECONDS), steps };
   };
