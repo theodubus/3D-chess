@@ -1,7 +1,7 @@
 <!-- socle: couche=backlog zone=publique -->
 # T-0045 — L'essai en direct ne perd plus au temps au premier coup sur une machine lente
 
-> statut : ouvert · origine : J-2026-12-30-AI · besoin : B-0004 · lu : backlog@26898039
+> statut : fait · origine : J-2026-12-30-AI · besoin : B-0004 · lu : backlog@26898039 · ref : ce commit
 
 Il bloque la pull request 26 : `npm run check:game` y perd au temps après un seul demi-coup, sur commit:fa82e29. Suite de T-0043, qui dit de changer la cadence tant que l'essai ne va pas au bout.
 
@@ -19,4 +19,4 @@ Le lot n'y est pour rien : l'échec se reproduit sans lui. Sur ce cœur partagé
 ## Fait quand
 
 - [x] l'échec est reproduit ici, sur la version d'avant le lot, et ne revient pas à la nouvelle cadence dans les mêmes conditions
-- [ ] l'essai joue ses deux parties jusqu'à leur vraie fin, ici
+- [x] l'essai joue ses deux parties jusqu'à leur vraie fin, ici : 288 demi-coups en 470 secondes par le moteur à fils, 123 en 213 par le repli, deux nulles par répétition
