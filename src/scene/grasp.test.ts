@@ -2,8 +2,7 @@ import { Quaternion, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
 import { loadPlayerModel } from '../../test/player-model';
 import { Body, type Posture } from './body';
-import { EASY, type Grasp, HOLDS, type Trial, between, chooseGrasp, handAt, pickGrasp, seekGrasp, touch, turned } from './grasp';
-import { finish } from './search';
+import { EASY, HOLDS, between, handAt, touch, turned } from './grasp';
 import { createPieceGeometry } from './piece-shapes';
 import { depthIn, profileOf } from './profile';
 import { REST } from './seat';
@@ -110,117 +109,6 @@ describe('touch, avec ce qui n’est pas sur la table', () => {
     expect(asked).toBe(0);
     expect(touch(body, raised, 'right', () => 0, 0, [{ near: () => true, depth }])).toBeCloseTo(0.01, 12);
     expect(asked).toBe(1);
-  });
-});
-
-describe('chooseGrasp', () => {
-  const at = (grasp: Grasp) => handAt('right', GRIP, grasp, 0.01);
-
-  it('garde la prise la plus naturelle quand rien ne gêne', () => {
-    expect(chooseGrasp(body, posture, 'right', [at], () => 0)).toEqual(EASY);
-  });
-
-  it('en change pour ne rien toucher, d’aussi peu que possible', () => {
-    // Un mur devant la main : elle doit tourner ou plonger.
-    const wall = ({ y, z }: Vector3) => (y < 0.9 && z < GRIP.z - 0.03 ? 0.01 : 0);
-    const grasp = chooseGrasp(body, posture, 'right', [at], wall);
-
-    expect(grasp).not.toEqual(EASY);
-    expect(touch(body, { ...posture, right: at(EASY) }, 'right', wall)).toBeGreaterThan(0);
-    expect(touch(body, { ...posture, right: at(grasp) }, 'right', wall)).toBe(0);
-  });
-
-  it('tient compte de ce qui entoure la main à chaque endroit, et de ce qu’il reste à essayer ensuite', () => {
-    const wall = ({ y, z }: Vector3) => (y < 0.9 && z < GRIP.z - 0.03 ? 0.01 : 0);
-    const free = { posture, depth: () => 0, others: [] };
-    const places: number[] = [];
-    const grasp = chooseGrasp(body, posture, 'right', [at, at], () => 1, {
-      around: (place) => {
-        places.push(place);
-        return place === 1 ? { ...free, depth: wall } : free;
-      },
-    });
-    expect(places).toEqual([0, 1]);
-    expect(touch(body, { ...posture, right: at(grasp) }, 'right', wall)).toBe(0);
-    // Le dernier essai refuse ce qui passait.
-    const last: Trial = ({ yaw }) => (yaw === 0 ? 1 : 0);
-    expect(chooseGrasp(body, posture, 'right', [at], () => 0, { last }).yaw).not.toBe(0);
-  });
-
-  it('cherche aussi par petits bouts, jusque dans un dernier essai qui en demande plusieurs', () => {
-    const last = function* ({ yaw }: Grasp) {
-      yield;
-      yield;
-      return yaw === 0 ? 1 : 0;
-    };
-    const search = seekGrasp(body, posture, 'right', [at], () => 0, { last });
-    let tries = 0;
-    let found = search.next();
-    for (; !found.done; found = search.next()) tries += 1;
-    expect(tries).toBeGreaterThanOrEqual(8);
-    expect(found.value.yaw).not.toBe(0);
-    expect(finish(seekGrasp(body, posture, 'right', [at], () => 0, { last }))).toEqual(found.value);
-  });
-
-  it('prend celle qui touche le moins quand toutes touchent, à tous les endroits ensemble', () => {
-    const everywhere = ({ x }: Vector3) => 0.01 + Math.max(0, x);
-    const other = (grasp: Grasp) => handAt('right', GRIP.clone().setZ(0.1), grasp, 0.01);
-    const total = (grasp: Grasp) =>
-      [at, other].reduce((sum, hand) => sum + touch(body, { ...posture, right: hand(grasp) }, 'right', everywhere), 0);
-    const best = total(chooseGrasp(body, posture, 'right', [at, other], everywhere));
-
-    for (const dive of [0.45, 0.7, 0.95, 1.2, 1.45]) {
-      for (const yaw of [0, 0.7, -0.7]) expect(best).toBeLessThanOrEqual(total({ dive, yaw, elbow: EASY.elbow }));
-    }
-  });
-});
-
-describe('pickGrasp', () => {
-  /** Un endroit où chaque prise touche d'autant qu'elle plonge peu ; `seen` les note. */
-  const shallow = (seen: Grasp[] = []): Trial => (grasp) => {
-    seen.push(grasp);
-    return Math.max(0, 1 - grasp.dive);
-  };
-
-  it('garde la prise la plus naturelle si elle passe partout', () => {
-    expect(pickGrasp([() => 0])).toEqual(EASY);
-  });
-
-  it('en change d’aussi peu que possible pour passer partout', () => {
-    const seen: Grasp[] = [];
-    expect(pickGrasp([shallow(seen)])).toEqual({ ...EASY, dive: 1.2 });
-    expect(seen[0]).toEqual(EASY);
-    const straight: Trial = ({ yaw }) => (yaw > 0.3 ? 0 : 1);
-    expect(pickGrasp([shallow(), () => 0, () => 0, straight])).toEqual({ ...EASY, dive: 1.2, yaw: 0.35 });
-  });
-
-  it('prend la moins mauvaise quand aucune ne passe', () => {
-    const deep: Trial = ({ dive }) => 0.1 + Math.abs(dive - 1.2);
-    const wide: Trial = ({ yaw }) => 0.1 + Math.abs(yaw + 0.7);
-    expect(pickGrasp([deep, () => 0, () => 0, wide])).toMatchObject({ dive: 1.2 });
-    expect(pickGrasp([deep, wide])).toMatchObject({ dive: 1.2, yaw: -0.7 });
-  });
-
-  it('dit à chaque endroit au-delà de quoi la prise ne vaut plus rien, et cesse alors d’en compter', () => {
-    const asked: number[] = [];
-    pickGrasp([
-      () => 0.4,
-      (_, enough) => {
-        asked.push(enough);
-        return 0.2;
-      },
-    ]);
-    expect(Math.min(...asked)).toBeCloseTo(0.2, 9);
-  });
-
-  it('n’essaie pas sans fin une prise qui passe aux premiers endroits et se refuse ailleurs', () => {
-    let tried = 0;
-    const refused: Trial = ({ elbow }) => {
-      tried += 1;
-      return 1 + Math.abs(elbow);
-    };
-    expect(pickGrasp([() => 0, () => 0, () => 0, refused]).elbow).toBe(0);
-    expect(tried).toBeLessThan(40);
   });
 });
 
