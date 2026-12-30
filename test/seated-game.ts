@@ -3,7 +3,7 @@ import { expect } from 'vitest';
 import { type Game, type Ply, positionAfter } from '../src/game/pgn';
 import { STEP_SECONDS } from '../src/game/steps';
 import { PieceMesh, type PieceSet, createPieces } from '../src/scene/pieces';
-import { BOARD } from '../src/scene/board';
+import { BOARD, BOARD_SIDE } from '../src/scene/board';
 import { TABLE } from '../src/scene/table';
 import { boneAt, wristAt } from './player-model';
 import { KINDS, type SeatedTable } from './seated-table';
@@ -29,6 +29,12 @@ const FASTEST_ELBOW = 0.045;
  */
 export const MOST_BENT = 60;
 
+/**
+ * De combien la tête avance ou recule, en mètres, pour que cela compte comme un trajet : plus que ne fait une respiration,
+ * deux centimètres au plus. Avant T-0035, à 4. fxg7, elle reculait de quarante-cinq millimètres puis avançait de soixante.
+ */
+const SWAY = 0.025;
+
 /** Où est chaque pièce sur l'échiquier. */
 export function standing(pieces: PieceSet): string[] {
   return pieces.children
@@ -53,6 +59,8 @@ interface Played {
   elbows: { jump: number; at: string };
   /** L'angle du poignet qui tient une pièce, au pire de chaque demi-coup, en degrés. */
   wrists: Map<string, number>;
+  /** Les allers de la tête de qui joue vers l'échiquier, à chaque demi-coup. */
+  nods: Map<string, Nod>;
   /** Les pièces prises qu'on a poussées, et les demi-coups où la main a emporté l'autre d'abord. */
   pushes: Push[];
   takenFirst: string[];
@@ -67,6 +75,42 @@ interface Push {
   astray: number;
   /** L'écart, quand elle part, avec la pièce ou la main qui vient la pousser, en mètres. */
   ahead: number;
+}
+
+/** Combien de fois, dans un demi-coup, la tête de qui joue va vers l'échiquier, et combien de fois sa main l'y appelle. */
+interface Nod {
+  gone: number;
+  /** Une fois, puis une de plus chaque fois que la main y revient après avoir posé une pièce sur la table. */
+  called: number;
+}
+
+/** Suit la tête de qui joue, image après image. */
+class Nods {
+  readonly seen = new Map<string, Nod>();
+  private last: { at: string; nod: Nod; out: boolean; edge: number; held: PieceMesh | undefined } | undefined;
+
+  constructor(private readonly table: SeatedTable) {}
+
+  look(at: string): void {
+    const { leading } = this.table.play;
+    if (!leading) return;
+    const [body, turn] = leading.color === 'w' ? [this.table.white, 1] : [this.table.black, -1];
+    const forward = -turn * boneAt(body, 'head').z;
+    if (this.last?.at !== at) this.last = { at, nod: { gone: 0, called: 1 }, out: false, edge: forward, held: undefined };
+    const { last } = this;
+    this.seen.set(at, last.nod);
+    if (leading.holding && leading.holding !== last.held) {
+      const { x, z } = last.held?.position ?? new Vector3();
+      if (Math.max(Math.abs(x), Math.abs(z)) > BOARD_SIDE / 2) last.nod.called += 1;
+      last.held = leading.holding;
+    }
+    // Le bout du trajet en cours, puis le demi-tour, dès qu'elle s'en éloigne assez.
+    last.edge = last.out ? Math.max(last.edge, forward) : Math.min(last.edge, forward);
+    if (Math.abs(forward - last.edge) <= SWAY) return;
+    last.out = !last.out;
+    last.edge = forward;
+    if (last.out) last.nod.gone += 1;
+  }
 }
 
 /** Suit les prises, pas à pas. */
@@ -167,6 +211,7 @@ export async function playThrough(
   const elbows = { jump: 0, at: '' };
   let bent: { step: number; at: Vector3[] } | undefined;
   const captures = new Captures(table);
+  const nods = new Nods(table);
   const wrists = new Map<string, number>();
   for (let step = 0; ; step += 1) {
     const more = goOn();
@@ -185,6 +230,7 @@ export async function playThrough(
     if (step % (play.busy ? EVERY.busy : EVERY.quiet) > 0) continue;
     const at = ply ? nameOf(ply) : 'départ';
     table.measure(at);
+    nods.look(at);
     heads = Math.min(heads, boneAt(table.white, 'head').distanceTo(boneAt(table.black, 'head')));
     const now = [table.white, table.black].flatMap((body) => ['forearmL', 'forearmR'].map((bone) => boneAt(body, bone)));
     // Deux mesures plus éloignées l'une de l'autre ne sont pas deux images de suite.
@@ -198,17 +244,19 @@ export async function playThrough(
   }
   captures.end();
   const { pushes, takenFirst } = captures;
-  return { plies, led, heads, elbows, wrists, pushes, takenFirst };
+  return { plies, led, heads, elbows, wrists, nods: nods.seen, pushes, takenFirst };
 }
 
 function nameOf({ number, color, san }: Ply): string {
   return `${String(number)}${color} ${san}`;
 }
 
-/** Vérifie qu'aucun poignet ne se casse, et que chaque pièce poussée glisse devant ce qui la pousse. */
-export function playsNaturally({ plies, wrists, pushes }: Played): void {
+/** Vérifie qu'aucun poignet ne se casse, que le dos ne se balance pas, et que chaque pièce poussée glisse devant ce qui la pousse. */
+export function playsNaturally({ plies, wrists, nods, pushes }: Played): void {
   expect(wrists.size).toBe(plies);
   for (const [at, angle] of wrists) expect(angle, `poignet : ${at}`).toBeLessThan(MOST_BENT);
+  expect(nods.size).toBe(plies);
+  for (const [at, { gone, called }] of nods) expect(gone, `la tête se balance : ${at}`).toBeLessThanOrEqual(called);
   for (const { at, lifted, astray, ahead } of pushes) {
     expect(lifted, `quitte l'échiquier : ${at}`).toBeLessThan(1e-9);
     expect(astray, `s'écarte du coup : ${at}`).toBeLessThan(60);

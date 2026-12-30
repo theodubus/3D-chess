@@ -24,7 +24,7 @@ import { type Touched, type Trip, checkTrip, handOf, seekTrip, stepsOf } from '.
 
 const SIDES = ['right', 'left'] as const;
 
-const LAID = { turn: turned(0, 0.08), flat: 1, fist: 0, open: 0.3, held: 0.008, behind: 0, chin: 0 };
+const LAID = { turn: turned(0, 0.08), flat: 1, fist: 0, open: 0.3, held: 0.008, behind: 0, chin: 0, lean: 0 };
 /** Où attendent les mains : les avant-bras au bord de la table, devant l'échiquier. */
 export const REST: Record<Side, HandPosture> = {
   right: { ...LAID, grip: new Vector3(0.085, 0.7532, 0.352), turn: turned(1.3, 0.08), elbow: -0.65 },
@@ -189,7 +189,9 @@ export class Seat {
     const hold = yield* this.holdFor(side, mesh);
     const other = this.trips[otherSide(side)];
     const least = other?.from.chin ? DOWN * (other.steps - other.step) : 0;
-    yield* this.goTo(side, this.handOn(side, mesh, mesh.position, hold.take), left ? [mesh, left] : [mesh], least);
+    const to = this.handOn(side, mesh, mesh.position, hold.take);
+    // D'une pièce à l'autre, la main recule un instant pour contourner la première : le dos, lui, ne se redresse pas.
+    yield* this.goTo(side, left ? this.bent(side, to) : to, left ? [mesh, left] : [mesh], least);
     // L'autre, qui part au même instant, ne savait pas encore que le dos se pencherait ainsi.
     if (yield* this.review(otherSide(side))) yield* this.review(side);
     return hold;
@@ -275,6 +277,11 @@ export class Seat {
 
   private put(side: Side, hand: HandPosture): void {
     this.posture = leaning({ ...this.posture, [side]: hand });
+  }
+
+  /** Cette main, et le dos penché comme elle le demande : entre deux postures ainsi, il va tout droit de l'une à l'autre. */
+  private bent(side: Side, hand: HandPosture): HandPosture {
+    return { ...hand, lean: this.body.leanOf({ ...this.posture, [side]: hand }) };
   }
 
   /** La main sur cette pièce, son pied posé là, dans le repère de la scène. */
@@ -409,7 +416,8 @@ export class Seat {
    */
   private *goTo(side: Side, to: HandPosture, pinched: readonly PieceMesh[] = [], least = 0): Search<void> {
     const waits = this.trips[otherSide(side)] !== undefined || this.rival?.moving === true;
-    const from = this.posture[side];
+    const { [side]: hand } = this.posture;
+    const from = to.lean > 0 ? this.bent(side, hand) : hand;
     const ahead = from.chin === to.chin ? 0 : AROUND;
     this.trips[side] = yield* seekTrip(from, to, this.touchedBy(side, pinched), { least, ahead, waits });
     this.pinched[side] = pinched;

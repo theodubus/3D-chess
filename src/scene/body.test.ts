@@ -81,6 +81,18 @@ describe('Body', () => {
     expect(boneAt(body, 'hips').y).toBeGreaterThan(seat.y + 0.04);
   });
 
+  it('reste penché autant qu’une main le demande, et plus si l’autre va plus loin', () => {
+    const body = seated();
+    const near = onSquare('right', 4, 1);
+    const alone = body.leanOf(posture({ right: near }));
+    expect(alone).toBeLessThan(20);
+    expect(body.leanOf(posture({ right: { ...near, lean: 26 } }))).toBe(26);
+    expect(body.leanOf(posture({ right: near, left: { ...REST.left, lean: 26 } }))).toBe(26);
+    expect(body.leanOf(posture({ right: { ...near, lean: 5 } }))).toBe(alone);
+    const far = onSquare('right', 3, 7);
+    expect(body.leanOf(posture({ right: far, left: { ...REST.left, lean: 26 } }))).toBe(body.leanOf(posture({ right: far })));
+  });
+
   it('ne tord pas le bras à l’épaule : il tourne au plus court depuis la pose du modèle', () => {
     const body = seated();
     const bound = clone(model);

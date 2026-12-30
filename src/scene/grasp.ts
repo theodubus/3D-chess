@@ -51,7 +51,7 @@ export function turned(yaw: number, dive: number, roll = 0): Quaternion {
 export function handAt(side: Side, grip: Vector3, { dive, yaw, elbow }: Grasp, held: number, open = 0): HandPosture {
   const sign = side === 'right' ? 1 : -1;
   const toward = Math.atan2(sign * SHOULDER.x - grip.x, SHOULDER.z - grip.z);
-  return { grip, turn: turned(0.6 * toward + sign * yaw, dive), flat: 0, fist: 0, open, held, elbow, behind: 0, chin: 0 };
+  return { grip, turn: turned(0.6 * toward + sign * yaw, dive), flat: 0, fist: 0, open, held, elbow, behind: 0, chin: 0, lean: 0 };
 }
 
 /** Jusqu'où un point est enfoncé dans ce qui est sur la table, en mètres. */
@@ -196,5 +196,6 @@ export function between(from: HandPosture, to: HandPosture, share: number): Hand
     elbow: mix(from.elbow, to.elbow),
     behind: mix(from.behind, to.behind),
     chin: mix(from.chin, to.chin),
+    lean: mix(from.lean, to.lean),
   };
 }

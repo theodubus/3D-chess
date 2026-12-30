@@ -26,6 +26,8 @@ export interface HandPosture {
   behind: number;
   /** De combien la main suit le menton, de 0 à 1 : une tête posée dessus ne la traverse pas. */
   chin: number;
+  /** De combien le dos reste penché au moins, en degrés, où que soit la main : 0 s'il ne fait que la suivre. */
+  lean: number;
 }
 
 /** Une part du bras, arrondie aux deux bouts : d'un point à un autre, et son épaisseur. */

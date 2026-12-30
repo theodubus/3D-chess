@@ -156,7 +156,7 @@ export class Body extends Group {
   attempt(posture: Posture): void {
     const wrists = this.wristsFor(posture);
     const yaw = clampSoft(this.yawFor(wrists));
-    const lean = this.leanFor(wrists, yaw, posture.lean);
+    const lean = this.leanFor(wrists, yaw, posture);
     // Une inspiration redresse le dos d'un rien, et hausse les épaules.
     const chest = this.bendBack(lean, yaw, BREATH.back * posture.breath);
     const propped = Math.max(posture.right.chin, posture.left.chin);
@@ -171,7 +171,7 @@ export class Body extends Group {
   /** De combien le dos se penche dans cette posture, en degrés. */
   leanOf(posture: Posture): number {
     const wrists = this.wristsFor(posture);
-    return this.leanFor(wrists, clampSoft(this.yawFor(wrists)), posture.lean);
+    return this.leanFor(wrists, clampSoft(this.yawFor(wrists)), posture);
   }
 
   /**
@@ -200,7 +200,7 @@ export class Body extends Group {
     const { [side]: arm } = this.arms;
     const wrists = this.wristsFor(posture);
     const yaw = clampSoft(this.yawFor(wrists));
-    const lean = this.leanFor(wrists, yaw, posture.lean);
+    const lean = this.leanFor(wrists, yaw, posture);
     const chest = this.bendBack(lean, yaw);
     return elbows.map((elbow) => {
       arm.reach(chest, shrugFor(lean), wrists[side], { ...posture[side], elbow });
@@ -288,8 +288,8 @@ export class Body extends Group {
     return chest;
   }
 
-  /** Le dos se penche juste assez pour que chaque bras y arrive sans se tendre. */
-  private leanFor(wrists: Record<Side, Vector3>, yaw: number, easy: number): number {
+  /** Le dos se penche juste assez pour que chaque bras y arrive sans se tendre, et reste penché si une main le demande. */
+  private leanFor(wrists: Record<Side, Vector3>, yaw: number, { lean: easy, right, left }: Posture): number {
     /** De combien l'épaule la plus loin de ce qu'elle cherche est trop loin, en mètres. */
     const missing = (lean: number) => {
       const chest = this.chestFor(lean, yaw);
@@ -304,7 +304,7 @@ export class Body extends Group {
     const least = crossing(missing, -30, MOST_LEAN);
     // Un passage arrondi d'une règle à l'autre : le dos ne part pas d'un coup sec.
     const soft = 4;
-    return easy + soft * Math.log1p(Math.exp((least - easy) / soft));
+    return Math.max(easy + soft * Math.log1p(Math.exp((least - easy) / soft)), right.lean, left.lean);
   }
 
   /** Tourne la tête vers ce qu'elle regarde, et rend où est le menton. */
