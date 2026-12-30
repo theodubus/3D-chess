@@ -1,10 +1,12 @@
 import { MathUtils, Vector3 } from 'three';
 import { expect } from 'vitest';
+import type { Instant } from '../scripts/look/motion';
 import { type Game, type Ply, positionAfter } from '../src/game/pgn';
 import { STEP_SECONDS } from '../src/game/steps';
 import { PieceMesh, type PieceSet, createPieces } from '../src/scene/pieces';
 import { BOARD, BOARD_SIDE } from '../src/scene/board';
 import { TABLE } from '../src/scene/table';
+import { instantOf } from './motion';
 import { boneAt, wristAt } from './player-model';
 import { KINDS, type SeatedTable } from './seated-table';
 
@@ -64,6 +66,8 @@ interface Played {
   /** Les pièces prises qu'on a poussées, et les demi-coups où la main a emporté l'autre d'abord. */
   pushes: Push[];
   takenFirst: string[];
+  /** Où étaient les deux corps, à chaque mesure. */
+  instants: Instant[];
 }
 
 /** Ce qu'a fait une pièce prise que l'autre pousse. */
@@ -197,13 +201,14 @@ function radiusOf({ geometry }: PieceMesh): number {
 /**
  * Joue une partie entière comme la page, pas à pas, et mesure ce qui se traverse. `goOn` dit si elle dure encore ;
  * ce qu'il attend, on l'attend. `landed` est appelé quand un demi-coup est joué, avec leur nombre, et quand le
- * premier commence.
+ * premier commence. `crossings` à faux : seuls les mouvements se mesurent, et c'est bien plus vite.
  */
 export async function playThrough(
   table: SeatedTable,
   leader: Leader,
   goOn: () => boolean | Promise<boolean>,
   landed: (plies: number, before: Ply | undefined) => void,
+  crossings = true,
 ): Promise<Played> {
   const { play } = table;
   let [plies, led, heads] = [0, 0, Infinity];
@@ -213,6 +218,7 @@ export async function playThrough(
   const captures = new Captures(table);
   const nods = new Nods(table);
   const wrists = new Map<string, number>();
+  const instants: Instant[] = [];
   for (let step = 0; ; step += 1) {
     const more = goOn();
     if (!(typeof more === 'boolean' ? more : await more)) break;
@@ -229,7 +235,9 @@ export async function playThrough(
     if (play.leading?.holding) led += 1;
     if (step % (play.busy ? EVERY.busy : EVERY.quiet) > 0) continue;
     const at = ply ? nameOf(ply) : 'départ';
-    table.measure(at);
+    if (crossings) table.measure(at);
+    else play.pose();
+    instants.push(instantOf(table, step * STEP_SECONDS, at));
     nods.look(at);
     heads = Math.min(heads, boneAt(table.white, 'head').distanceTo(boneAt(table.black, 'head')));
     const now = [table.white, table.black].flatMap((body) => ['forearmL', 'forearmR'].map((bone) => boneAt(body, bone)));
@@ -244,10 +252,11 @@ export async function playThrough(
   }
   captures.end();
   const { pushes, takenFirst } = captures;
-  return { plies, led, heads, elbows, wrists, nods: nods.seen, pushes, takenFirst };
+  return { plies, led, heads, elbows, wrists, nods: nods.seen, pushes, takenFirst, instants };
 }
 
-function nameOf({ number, color, san }: Ply): string {
+/** Le nom d'un demi-coup dans les mesures. */
+export function nameOf({ number, color, san }: Ply): string {
   return `${String(number)}${color} ${san}`;
 }
 

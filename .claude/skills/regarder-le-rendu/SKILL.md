@@ -1,12 +1,27 @@
 ---
 name: regarder-le-rendu
-description: Obtenir par une commande la planche d'images d'un coup, ou des captures de la page entière au format d'un téléphone et d'un ordinateur, puis les regarder. À utiliser après tout changement de la scène, d'un geste ou de la page, avant de dire qu'il est bon et avant de montrer quoi que ce soit à Théo.
+description: Mesurer par une commande tous les mouvements des joueurs, obtenir la planche d'images d'un coup, ou des captures de la page entière au format d'un téléphone et d'un ordinateur, puis les regarder. À utiliser après tout changement de la scène, d'un geste ou de la page, avant de dire qu'il est bon et avant de montrer quoi que ce soit à Théo.
 ---
 
 # Regarder le rendu
 
-Deux commandes, sur l'arbre tel qu'il est : rien à construire, aucun serveur à lancer. Elles ouvrent un Chromium
-déjà installé et écrivent dans `captures/`, que git ignore. Chacune rend la main en quelques secondes.
+Trois commandes, sur l'arbre tel qu'il est : rien à construire, aucun serveur à lancer. Chacune rend la main en
+quelques secondes. Les deux qui font des images ouvrent un Chromium déjà installé et écrivent dans `captures/`, que git
+ignore.
+
+## Avant chaque lien : les pires mouvements
+
+```sh
+npm run -s look:motion
+```
+
+Elle joue les parties d'exemple sans les dessiner et nomme, pour chaque mesure, les demi-coups qui passent sa limite : une
+tête, un dos ou une main qui revient sur ses pas, trop de vitesse, un coude levé, un poignet ou un doigt cassé. Chaque
+ligne finit par les options de la planche à demander. `--most 30` en écrit trente par mesure au lieu de huit, `--game 4`
+ne joue que celle-là. Les mesures et leurs limites sont dans `scripts/look/motion.ts`.
+
+Aucun lien ne part à Théo tant qu'un demi-coup nommé n'est ni corrigé, ni regardé en planche et écarté au journal, avec sa
+raison : un chiffre n'est pas toujours un défaut qui se voit.
 
 ## Un mouvement : la planche d'un demi-coup
 
