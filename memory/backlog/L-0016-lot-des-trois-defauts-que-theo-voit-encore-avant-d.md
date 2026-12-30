@@ -11,3 +11,5 @@ Avec eux, le code et les tests qu'il accepte de retirer (D-0020). Les trois prem
 ### Passe 1 — 2026-12-30
 
 Commits : 64255e4..b88dae5
+- Bloquant : au repos, la paume ne touchait qu'au-delà du bord de la table, dans le vide, et le test ne le voyait pas
+- Ouvre : rien

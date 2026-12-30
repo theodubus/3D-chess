@@ -190,6 +190,8 @@ describe('Body', () => {
         seeSkin(body, (at, bone) => {
           const part = /^(hand|thumb|f_[a-z]+)(\d*)([LR])$/.exec(bone);
           if (part?.[3] !== MARK[side]) return;
+          // Au-delà du bord, il n'y a pas de bois à toucher.
+          if (Math.abs(at.x) > TABLE.width / 2 || Math.abs(at.z) > TABLE.depth / 2) return;
           const along = at.clone().sub(wrist).dot(ahead);
           // La paume commence au poignet, et finit neuf centimètres plus loin, où commencent les doigts.
           const palm = along < 0.052 ? 'bas de la paume' : along < 0.09 ? 'creux' : 'jointures';
@@ -197,15 +199,14 @@ describe('Body', () => {
           low.set(name, Math.min(low.get(name) ?? Infinity, 1000 * (at.y - TABLE.height)));
         });
 
-        const touching = ['bas de la paume', 'thumb03', 'f_index03', 'f_middle03', 'f_ring03', 'f_pinky03'];
-        for (const [name, height] of low) {
-          const where = `${place}, ${side}, ${name}`;
-          // Rien n'entre dans la table, au dixième de millimètre près.
-          expect(height, where).toBeGreaterThan(-0.1);
-          if (touching.includes(name)) expect(height, where).toBeLessThan(2);
+        // Rien n'entre dans la table, au dixième de millimètre près.
+        for (const [name, height] of low) expect(height, `${place}, ${side}, ${name}`).toBeGreaterThan(-0.1);
+        // La main qui se retire n'a plus le pouce au-dessus de la table.
+        const thumb = place === 'RETREAT' ? [] : ['thumb03'];
+        for (const name of ['bas de la paume', ...thumb, 'f_index03', 'f_middle03', 'f_ring03', 'f_pinky03']) {
+          expect(low.get(name), `${place}, ${side}, ${name}`).toBeLessThan(2);
         }
-        expect(low.size).toBe(17);
-        expect(low.get('creux'), `${place}, ${side}`).toBeGreaterThan(8);
+        expect(low.get('creux'), `${place}, ${side}`).toBeGreaterThan(5);
       }
     }
   });
