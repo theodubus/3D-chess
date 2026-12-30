@@ -2,7 +2,8 @@ import { Quaternion, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
 import { loadPlayerModel } from '../../test/player-model';
 import { Body, type Posture } from './body';
-import { EASY, type Grasp, HOLDS, type Trial, between, chooseGrasp, handAt, pickGrasp, touch, turned } from './grasp';
+import { EASY, type Grasp, HOLDS, type Trial, between, chooseGrasp, handAt, pickGrasp, seekGrasp, touch, turned } from './grasp';
+import { finish } from './search';
 import { createPieceGeometry } from './piece-shapes';
 import { depthIn, profileOf } from './profile';
 import { REST } from './seat';
@@ -144,6 +145,21 @@ describe('chooseGrasp', () => {
     // Le dernier essai refuse ce qui passait.
     const last: Trial = ({ yaw }) => (yaw === 0 ? 1 : 0);
     expect(chooseGrasp(body, posture, 'right', [at], () => 0, { last }).yaw).not.toBe(0);
+  });
+
+  it('cherche aussi par petits bouts, jusque dans un dernier essai qui en demande plusieurs', () => {
+    const last = function* ({ yaw }: Grasp) {
+      yield;
+      yield;
+      return yaw === 0 ? 1 : 0;
+    };
+    const search = seekGrasp(body, posture, 'right', [at], () => 0, { last });
+    let tries = 0;
+    let found = search.next();
+    for (; !found.done; found = search.next()) tries += 1;
+    expect(tries).toBeGreaterThanOrEqual(8);
+    expect(found.value.yaw).not.toBe(0);
+    expect(finish(seekGrasp(body, posture, 'right', [at], () => 0, { last }))).toEqual(found.value);
   });
 
   it('prend celle qui touche le moins quand toutes touchent, à tous les endroits ensemble', () => {

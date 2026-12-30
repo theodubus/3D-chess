@@ -907,6 +907,20 @@ describe('une main qui mène les pièces', () => {
       for (let step = 0; step < 60; step += 1) pieces.step();
       expect(taken?.position.distanceTo(plan.carry.to)).toBeLessThan(0.001);
     }
+    // Par petits bouts, le même plan : la main n'est regardée qu'une fois entre deux.
+    const pieces = start();
+    let [looked, most] = [0, 0];
+    const search = pieces.seekSidestep((...asked) => {
+      looked += 1;
+      return blocking(1)(...asked);
+    });
+    let found = search.next();
+    for (; !found.done; found = search.next()) {
+      most = Math.max(most, looked);
+      looked = 0;
+    }
+    expect(most).toBe(1);
+    expect(found.value).toEqual(pieces.sidestep(blocking(1)));
     // Une main partout : rien ne va, et le plan le dit.
     expect(start().sidestep(() => 0.001).left).toBeGreaterThan(0);
     expect(() => fenPieces(taking).sidestep()).toThrow('aucune prise en cours');

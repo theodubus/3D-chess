@@ -1,5 +1,6 @@
 import { Group, MathUtils, MeshStandardMaterial, type Object3D, Quaternion, type SkinnedMesh, Vector3 } from 'three';
 import { Arm, type Cover, type HandPosture, PULP, type Side, depthUnder } from './arm';
+import type { Barrier } from './grasp';
 import { MIDDLE } from './habits';
 import { bendLimb, facing } from './limb';
 import { type Frame, addFingertips, around, boundTurns, frameOf, isSkinned, readSkin, turnBone } from './skeleton';
@@ -49,6 +50,11 @@ const COMFORT = 0.94;
 
 const X = new Vector3(1, 0, 0);
 const Y = new Vector3(0, 1, 0);
+
+// De quoi calculer sans rien créer : une main qui cherche son chemin passe ici des milliers de fois.
+const chest: Frame = { at: new Vector3(), turn: new Quaternion() };
+const bent = new Quaternion();
+const [step, shoulder] = [new Vector3(), new Vector3()];
 
 /** Une jambe : ses os, où ils étaient dans la pose du modèle, et où se pose la cheville. */
 interface Leg {
@@ -196,6 +202,11 @@ export class Body extends Group {
     return this.trunk.near(center, radius, this.frames);
   }
 
+  /** Les parts du tronc et de la tête, qu'une main ne traverse pas, là où la dernière posture les met. */
+  get trunkParts(): Barrier[] {
+    return this.trunk.barriers(this.frames);
+  }
+
   /** Où vont les poignets pour que les doigts pincent les points demandés ; les doigts s'y ferment. */
   private wristsFor(posture: Posture): Record<Side, Vector3> {
     const wristFor = (side: Side) => {
@@ -241,18 +252,33 @@ export class Body extends Group {
     return frame;
   }
 
+  /** Où `bendBack` mettrait la poitrine, sans rien bouger : le dos essaie ainsi plusieurs inclinaisons. */
+  private chestFor(lean: number, yaw: number): Frame {
+    const rise = MathUtils.smoothstep(lean, RISE.from, RISE.to);
+    const { at, turn } = chest;
+    at.copy(this.seated.at).addScaledVector(RISE.by, rise);
+    turn.setFromAxisAngle(X, -MathUtils.degToRad(RISE.tilt * rise)).multiply(this.seated.turn);
+    let share = 0;
+    this.spine.forEach(({ bone, rest }, index) => {
+      share += SHARES[index] ?? 0;
+      at.add(step.copy(bone.position).applyQuaternion(turn));
+      turn.setFromAxisAngle(Y, share * yaw).multiply(bent.setFromAxisAngle(X, -MathUtils.degToRad(share * lean))).multiply(rest);
+    });
+    return chest;
+  }
+
   /** Le dos se penche juste assez pour que chaque bras y arrive sans se tendre. */
   private leanFor(wrists: Record<Side, Vector3>, yaw: number, easy: number): number {
     /** De combien l'épaule la plus loin de ce qu'elle cherche est trop loin, en mètres. */
     const missing = (lean: number) => {
-      const chest = this.bendBack(lean, yaw);
-      const distances = (['right', 'left'] as const).map((side) => {
+      const chest = this.chestFor(lean, yaw);
+      const forward = shrugFor(lean);
+      const missed = (side: Side) => {
         const { [side]: arm } = this.arms;
         const { [side]: wrist } = wrists;
-        const { shoulder } = arm.shrug(chest, wrist, shrugFor(lean));
-        return shoulder.distanceTo(wrist) - COMFORT * (arm.lengths[0] + arm.lengths[1]);
-      });
-      return Math.max(...distances);
+        return arm.shoulderFor(chest, wrist, forward, shoulder).distanceTo(wrist) - COMFORT * (arm.lengths[0] + arm.lengths[1]);
+      };
+      return Math.max(missed('right'), missed('left'));
     };
     const least = crossing(missing, -30, MOST_LEAN);
     // Un passage arrondi d'une règle à l'autre : le dos ne part pas d'un coup sec.

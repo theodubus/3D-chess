@@ -1,7 +1,7 @@
 <!-- socle: couche=backlog zone=publique -->
 # T-0029 — Le bras qui ne joue pas vit : une main au menton, un avant-bras qui se repose ailleurs
 
-> statut : en cours · origine : J-2026-12-29-BX · besoin : B-0004 · lu : backlog@942f7c95 · après : T-0028
+> statut : fait · origine : J-2026-12-29-BX · besoin : B-0004 · lu : backlog@942f7c95 · après : T-0028 · ref : J-2026-12-30-H
 
 Le troisième critère de Théo (D-0017), et les petits gestes qu'il a demandés pour quand les deux joueurs joueraient
 (D-0013) : une main au menton pour réfléchir, par exemple. En direct, celui qui réfléchit a de longues secondes à remplir.

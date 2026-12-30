@@ -9,15 +9,16 @@ import {
   EASY,
   type Grasp,
   HOLDS,
-  chooseGrasp,
   handAt,
+  seekGrasp,
   touch,
   turned,
 } from './grasp';
 import { Habits, MIDDLE, type Place } from './habits';
-import type { PieceMesh, PieceSet, Sidestep } from './pieces';
+import type { PieceMesh, PieceSet, Pushing, Sidestep } from './pieces';
 import { TABLE } from './table';
-import { type Touched, type Trip, handOf, isClear, planTrip, stepsOf } from './trip';
+import type { Search } from './search';
+import { type Touched, type Trip, checkTrip, handOf, seekTrip, stepsOf } from './trip';
 
 const SIDES = ['right', 'left'] as const;
 
@@ -102,6 +103,8 @@ export class Seat {
   private readonly trips: Partial<Record<Side, Trip>> = {};
   /** Les pièces que serre chaque main au bout de son trajet. */
   private readonly pinched: Record<Side, readonly PieceMesh[]> = { right: [], left: [] };
+  /** Les mains parties depuis `foresee`, ou que cette place prévue a lancées. */
+  private readonly launched = new Set<Side>();
   private readonly turn: 1 | -1;
 
   constructor(
@@ -126,6 +129,36 @@ export class Seat {
     this.trips.left = undefined;
   }
 
+  /**
+   * Cette place dans tant de pas, si aucune main ne part d'ici là : le coup suivant s'y cherche d'avance,
+   * pendant que celle-ci continue.
+   */
+  foresee(steps: number): Seat {
+    const then = new Seat(this.color, this.body, this.pieces);
+    then.posture = { ...this.postureIn(steps), gaze: this.posture.gaze.clone() };
+    then.habits.place = this.habits.place;
+    for (const side of SIDES) {
+      const trip = this.trips[side];
+      if (trip && trip.step + steps < trip.steps) then.trips[side] = { ...trip, step: trip.step + steps };
+      then.pinched[side] = this.pinched[side];
+    }
+    this.launched.clear();
+    return then;
+  }
+
+  /** Vrai si aucune main n'est partie depuis `foresee` : ce qu'on y a prévu tient toujours. */
+  get steady(): boolean {
+    return this.launched.size === 0;
+  }
+
+  /** Lance les mains qu'a lancées cette place prévue, à l'instant prévu. */
+  adopt(then: Seat): void {
+    for (const side of then.launched) {
+      this.trips[side] = then.trips[side];
+      this.pinched[side] = then.pinched[side];
+    }
+  }
+
   /** Vrai tant qu'une de ses mains va quelque part. */
   get moving(): boolean {
     return this.trips.right !== undefined || this.trips.left !== undefined;
@@ -147,14 +180,13 @@ export class Seat {
    * est celle qu'elle vient de poser. Si l'autre main quitte le menton, celle-ci attend qu'elle soit
    * presque à la table.
    */
-  seek(side: Side, mesh: PieceMesh, left?: PieceMesh): Grasp {
-    const grasp = this.graspFor(side, mesh);
+  *seek(side: Side, mesh: PieceMesh, left?: PieceMesh): Search<Grasp> {
+    const grasp = yield* this.graspFor(side, mesh);
     const other = this.trips[otherSide(side)];
     const least = other?.from.chin ? DOWN * (other.steps - other.step) : 0;
-    this.goTo(side, this.handOn(side, mesh, mesh.position, grasp), left ? [mesh, left] : [mesh], least);
+    yield* this.goTo(side, this.handOn(side, mesh, mesh.position, grasp), left ? [mesh, left] : [mesh], least);
     // L'autre, qui part au même instant, ne savait pas encore que le dos se pencherait ainsi.
-    this.review(otherSide(side));
-    this.review(side);
+    if (yield* this.review(otherSide(side))) yield* this.review(side);
     return grasp;
   }
 
@@ -164,23 +196,24 @@ export class Seat {
   }
 
   /** Ramène la main au repos ; `left` est la pièce qu'elle vient de poser. */
-  goHome(side: Side, left?: PieceMesh): void {
+  *goHome(side: Side, left?: PieceMesh): Search<boolean> {
     const home = side === 'left' ? PLACES[this.habits.place] : REST.right;
-    if (this.bound(side) !== home) this.goTo(side, home, left && [left]);
+    if (this.bound(side) === home) return false;
+    yield* this.goTo(side, home, left && [left]);
+    return true;
   }
 
   /** Ramène les deux mains au repos, celle qui vient de poser cette pièce d'abord. */
-  leave(side: Side, left: PieceMesh): void {
-    this.goHome(side, left);
-    this.goHome(otherSide(side));
-    this.review(side);
+  *leave(side: Side, left: PieceMesh): Search<void> {
+    yield* this.goHome(side, left);
+    if (yield* this.goHome(otherSide(side))) yield* this.review(side);
   }
 
   /**
    * Écarte l'autre main, qui s'appuie sur la table, si le dos doit se pencher loin au-dessus d'elle
    * pour mener cette pièce, ou si la pièce passe trop près.
    */
-  makeRoom(side: Side, mesh: PieceMesh): void {
+  *makeRoom(side: Side, mesh: PieceMesh): Search<void> {
     const other = otherSide(side);
     if (this.bound(other) === SUPPORT[other]) return;
     const { grip } = this.posture[other];
@@ -191,16 +224,17 @@ export class Seat {
         this.body.leanOf({ ...this.posture, [side]: hand }) > LEAN.far
       );
     });
-    if (crowded) this.goTo(other, SUPPORT[other]);
+    if (crowded) yield* this.goTo(other, SUPPORT[other]);
   }
 
   /** Retire les bras contre lesquels passerait l'autre joueur, qui mène cette pièce de cette main. */
-  makeWay(player: Seat, playing: Side, mesh: PieceMesh): void {
+  *makeWay(player: Seat, playing: Side, mesh: PieceMesh): Search<void> {
     this.body.attempt(this.postureIn(Infinity));
     const crowded = { right: false, left: false };
     const covers = { right: this.body.coverOf('right'), left: this.body.coverOf('left') };
     const seen = new Vector3();
     for (const at of this.pieces.routeOf(mesh, 5)) {
+      yield;
       const hand = player.handOn(playing, mesh, at, EASY);
       player.body.attempt(leaning({ ...player.posture, [playing]: hand }));
       for (const side of SIDES) {
@@ -214,7 +248,7 @@ export class Seat {
       }
     }
     for (const side of SIDES) {
-      if (crowded[side] && this.bound(side) !== RETREAT[side]) this.goTo(side, RETREAT[side]);
+      if (crowded[side] && this.bound(side) !== RETREAT[side]) yield* this.goTo(side, RETREAT[side]);
     }
   }
 
@@ -253,7 +287,7 @@ export class Seat {
     const still = !this.trips[other] && !rival?.moving;
     const seen = new Vector3();
     const own: Barrier[] = [
-      { near: (center, radius) => body.trunkNear(center, radius), depth: (at) => body.trunkDepthAt(at) },
+      ...body.trunkParts,
       // L'autre bras suit le dos : il est là où l'essai vient de le mettre.
       barrierOf(() => body.coverOf(other), (at) => at),
     ];
@@ -289,7 +323,7 @@ export class Seat {
   }
 
   /** La prise qui passe le mieux de bout en bout du trajet de cette pièce. */
-  private graspFor(side: Side, mesh: PieceMesh): Grasp {
+  private *graspFor(side: Side, mesh: PieceMesh): Search<Grasp> {
     const { pieces } = this;
     const around = this.watch(side);
     const solids = pieces.solids(MARGIN, pieces.inAir);
@@ -307,21 +341,25 @@ export class Seat {
 
     // Une prise : l'autre pièce s'écarte de cette main, et cela dépend de comment elle tient.
     const plans = new Map<Grasp, Sidestep>();
-    const planFor = (grasp: Grasp) => {
-      const plan = plans.get(grasp) ?? pieces.sidestep(this.skinAlong(side, mesh, grasp));
+    const skinFor = (grasp: Grasp) => this.skinAlong(side, mesh, grasp);
+    const planFor = function* (grasp: Grasp): Search<Sidestep> {
+      const plan = plans.get(grasp) ?? (yield* pieces.seekSidestep(skinFor(grasp)));
       plans.set(grasp, plan);
       return plan;
     };
-    const chosen = chooseGrasp(this.body, this.posture, side, hands, solids, {
+    const leftBy = function* (grasp: Grasp): Search<number> {
+      return (yield* planFor(grasp)).left;
+    };
+    const chosen = yield* seekGrasp(this.body, this.posture, side, hands, solids, {
       around: (place) => scenes[place] ?? around(0, solids),
-      last: pieces.pushing ? (grasp) => planFor(grasp).left : undefined,
+      last: pieces.pushing ? leftBy : undefined,
     });
-    if (pieces.pushing) pieces.stepAside(planFor(chosen));
+    if (pieces.pushing) pieces.stepAside(yield* planFor(chosen));
     return chosen;
   }
 
   /** De combien la main qui mène cette pièce ainsi entre dans une autre, à chaque pas du trajet. */
-  private skinAlong(side: Side, mesh: PieceMesh, grasp: Grasp): (step: number, other: PieceMesh, at: Vector3) => number {
+  private skinAlong(side: Side, mesh: PieceMesh, grasp: Grasp): Pushing {
     const known = new Map<number, Vector3[]>();
     const skinAt = (step: number) => {
       const before = known.get(step);
@@ -348,23 +386,25 @@ export class Seat {
    * Lance la main vers cette posture, mais pas avant `least` pas ; elle serre `pinched` au départ ou à
    * l'arrivée.
    */
-  private goTo(side: Side, to: HandPosture, pinched: readonly PieceMesh[] = [], least = 0): void {
+  private *goTo(side: Side, to: HandPosture, pinched: readonly PieceMesh[] = [], least = 0): Search<void> {
     const waits = this.trips[otherSide(side)] !== undefined || this.rival?.moving === true;
     const from = this.posture[side];
     const ahead = from.chin === to.chin ? 0 : AROUND;
-    this.trips[side] = planTrip(from, to, this.touchedBy(side, pinched), { least, ahead, waits });
+    this.trips[side] = yield* seekTrip(from, to, this.touchedBy(side, pinched), { least, ahead, waits });
     this.pinched[side] = pinched;
+    this.launched.add(side);
   }
 
   /**
    * Relance cette main, si elle vient de partir et que son trajet touche quelque chose maintenant qu'on sait
-   * où vont les autres : le dos se penche pour toutes ensemble.
+   * où vont les autres : le dos se penche pour toutes ensemble. Rend vrai si elle repart autrement.
    */
-  private review(side: Side): void {
+  private *review(side: Side): Search<boolean> {
     const trip = this.trips[side];
     const pinched = this.pinched[side];
-    if (!trip || trip.step > 0 || isClear(trip, this.touchedBy(side, pinched))) return;
-    this.goTo(side, trip.to, pinched, -trip.step);
+    if (!trip || trip.step > 0 || (yield* checkTrip(trip, this.touchedBy(side, pinched)))) return false;
+    yield* this.goTo(side, trip.to, pinched, -trip.step);
+    return true;
   }
 
   /** Ce que traverserait cette main, posée ainsi dans tant de pas, si elle serre ces pièces au bout de son trajet. */

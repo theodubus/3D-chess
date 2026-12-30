@@ -16,6 +16,11 @@ export interface Stage {
   begin(gesture: Gesture, following?: Gesture): void;
   /** Avance d'un pas ; vrai au pas qui finit le geste. */
   step(): boolean;
+  /**
+   * Annonce le demi-coup que `begin` commencera dans tant de pas, si on ne demande rien d'autre d'ici là : la
+   * scène peut s'y préparer.
+   */
+  expect?(gesture: Gesture, following: Gesture | undefined, steps: number): void;
 }
 
 // Le temps qu'on laisse voir chaque coup avant le suivant.
@@ -144,6 +149,9 @@ export class Playback {
     if (this.beginGesture()) return;
     this.rest = REST_STEPS;
     if (this.mode === 'stepping' || this.atEnd) this.mode = 'paused';
+    const [next, following] = this.game.plies[this.begun]?.gestures ?? [];
+    // Le repos fini, le demi-coup commence au pas d'après.
+    if (this.playing && next) this.stage.expect?.(next, following, REST_STEPS + 1);
   }
 
   private beginPly(): void {

@@ -8,6 +8,7 @@ import type { Side } from './arm';
 import type { Body, Posture } from './body';
 import type { Grasp } from './grasp';
 import type { PieceMesh, PieceSet } from './pieces';
+import { type Search, Searches } from './search';
 import { Seat, gripOf } from './seat';
 
 // Le regard met ce temps, en secondes, à rejoindre ce qui bouge, ou ce sur quoi il erre.
@@ -26,6 +27,19 @@ interface Lead {
   held: boolean;
 }
 
+/** Un demi-coup cherché avant de commencer, pendant que les mains du précédent rentrent. */
+interface Foreseen {
+  /** Son premier geste, que les pièces ont déjà commencé. */
+  gesture: Gesture;
+  color: Color;
+  /** Chaque place, et ce qu'elle sera quand il commencera. */
+  seats: readonly { now: Seat; then: Seat }[];
+  /** Dans combien de pas il commence. */
+  due: number;
+  /** Ce qu'y fera la main qui joue, une fois trouvé. */
+  lead: Lead | undefined;
+}
+
 /**
  * Une partie jouée à la main par deux personnes assises : elles mènent les pièces de leur couleur.
  * Les pièces suivent leur trajet, et la main suit la pièce. Tant qu'une place est vide, ses pièces
@@ -34,6 +48,12 @@ interface Lead {
 export class SeatedPlay implements Stage {
   /** Combien de fois plus vite que la main : ce que `live` fait passer aux mains qui rentrent. */
   speed = 1;
+  /** Vrai si les mains cherchent leur chemin quand `think` leur en laisse le temps ; sinon, d'une traite. */
+  unhurried = false;
+  private readonly searches = new Searches();
+  /** La recherche du coup prévu : elle prend le temps que les autres laissent, et n'arrête rien. */
+  private later = new Searches();
+  private foreseen: Foreseen | undefined;
   private readonly seats: Partial<Record<Color, Seat>> = {};
   private lead: Lead | undefined;
   /** Vrai si la main a encore à faire dans ce coup, après ce geste. */
@@ -65,7 +85,17 @@ export class SeatedPlay implements Stage {
 
   /** Vrai tant qu'une main va quelque part, même après le geste. */
   get busy(): boolean {
-    return this.lead !== undefined || Object.values(this.seats).some(({ moving }) => moving);
+    return this.searches.pending || this.lead !== undefined || Object.values(this.seats).some(({ moving }) => moving);
+  }
+
+  /**
+   * Laisse les mains chercher leur chemin, au moins un essai, puis jusqu'à ce que `late` le dise. Vrai si elles
+   * l'ont trouvé : d'ici là, le jeu attend.
+   */
+  think(late: () => boolean): boolean {
+    if (!this.searches.advance(late)) return false;
+    if (!late()) this.later.advance(late);
+    return true;
   }
 
   /** La main qui joue, et la pièce qu'elle tient. */
@@ -81,41 +111,50 @@ export class SeatedPlay implements Stage {
   }
 
   show(position: Position, aside: Aside, turn: Color = 'w', follows = false): void {
+    this.searches.advance();
     const { lead } = this;
+    this.later = new Searches();
+    this.foreseen = undefined;
     this.pieces.show(position, aside);
     this.lead = undefined;
     this.toMove = turn;
     if (follows) {
       // La main qui portait une pièce l'a déjà posée : elle rentre.
-      if (lead) this.leave(lead);
+      if (lead) this.search(this.leave(lead));
       return;
     }
     this.breathing = 0;
     for (const seat of Object.values(this.seats)) seat.settle();
   }
 
+  expect(gesture: Gesture, following: Gesture | undefined, steps: number): void {
+    this.search(this.foresee(gesture, following, steps));
+  }
+
   begin(gesture: Gesture, following?: Gesture): void {
+    this.searches.advance();
     this.more = following !== undefined;
     // Le second geste d'une prise : la main mène déjà les deux.
     if (this.pieces.leads(gesture)) {
       this.pieces.begin(gesture);
       return;
     }
-    const color = this.pieces.moverOf(gesture, following);
+    const { foreseen } = this;
+    this.foreseen = undefined;
+    const known = foreseen?.gesture === gesture ? foreseen : undefined;
+    const color = known ? known.color : this.pieces.moverOf(gesture, following);
     const seat = color && this.seats[color];
     this.toMove = color === 'w' ? 'b' : 'w';
-    this.pieces.begin(gesture, following, seat !== undefined);
+    if (!known) this.pieces.begin(gesture, following, seat !== undefined);
     if (!seat) return;
 
     seat.habits.play();
     const side = sideFor(gesture, following);
-    // Une main au menton revient à la table pendant que l'autre va chercher la pièce.
-    if (side === 'right') seat.goHome('left');
-    if (this.lead && this.lead.side !== side) seat.goHome(this.lead.side, this.lead.mesh);
-    this.seek(seat, side, this.lead?.mesh);
+    this.search(known ? this.confirm(known, seat, side) : this.launch(this.plan(seat, side, this.lead)));
   }
 
   step(): boolean {
+    this.searches.advance();
     const { lead } = this;
     if (lead && !lead.held) {
       lead.held = lead.seat.follow(lead.side);
@@ -127,19 +166,20 @@ export class SeatedPlay implements Stage {
     lead.seat.hold(lead.side, lead.mesh, lead.grasp);
     if (this.pieces.inAir.includes(lead.mesh)) return done;
     // Elle vient de poser la pièce qui prend : reste l'autre, à côté.
-    if (!done) this.seek(lead.seat, lead.side, lead.mesh);
-    else if (!this.more) this.leave(lead);
+    if (!done) this.search(this.launch(this.seek(lead.seat, lead.side, lead.mesh)));
+    else if (!this.more) this.search(this.leave(lead));
     return done;
   }
 
   /** Fait passer ce temps réel, en secondes, sur ce qui n'attend pas le geste en cours. */
   live(seconds: number): void {
+    this.breathe(seconds);
+    this.search(this.pass(this.clocks.play.take(seconds * this.speed), this.clocks.life.take(seconds)));
+  }
+
+  /** Fait passer ce temps réel, en secondes, sur la seule respiration : elle n'attend pas les mains qui cherchent. */
+  breathe(seconds: number): void {
     this.breathing += seconds;
-    const [played, lived] = [this.clocks.play.take(seconds * this.speed), this.clocks.life.take(seconds)];
-    for (const seat of Object.values(this.seats)) {
-      for (let step = 0; step < played; step += 1) this.follow(seat);
-      for (let step = 0; step < lived; step += 1) this.idle(seat);
-    }
   }
 
   /** Donne aux corps leur posture du moment : une fois par image, juste avant de la dessiner. */
@@ -150,21 +190,87 @@ export class SeatedPlay implements Stage {
     }
   }
 
-  /** La main va prendre la première pièce en l'air ; `left` est celle qu'elle vient de poser. */
-  private seek(seat: Seat, side: Side, left?: PieceMesh): void {
+  /** Mène cette recherche après celles qui restent ; un premier essai, qui suffit s'il n'y a rien à chercher. */
+  private search(search: Search<void>): void {
+    this.searches.add(search);
+    this.searches.advance(() => this.unhurried);
+  }
+
+  /** Fait passer tant de pas du jeu, et tant de la vie, sur les mains et sur qui ne joue pas. */
+  private *pass(played: number, lived: number): Search<void> {
+    if (this.foreseen) this.foreseen.due -= played;
+    for (const seat of Object.values(this.seats)) {
+      for (let step = 0; step < played; step += 1) this.follow(seat);
+      for (let step = 0; step < lived; step += 1) yield* this.idle(seat);
+    }
+  }
+
+  /** Prépare ce demi-coup, qui commence dans tant de pas : les places telles qu'elles seront, puis ce qu'il y cherchera. */
+  private *foresee(gesture: Gesture, following: Gesture | undefined, steps: number): Search<void> {
+    // Après les mains qui rentrent : il part de là où elles vont.
+    yield;
+    const color = this.pieces.moverOf(gesture, following);
+    if (!color || !this.seats[color]) return;
+    const seats = Object.values(this.seats).map((now) => ({ now, then: now.foresee(steps) }));
+    const [one, other] = seats;
+    if (one && other) [one.then.rival, other.then.rival] = [other.then, one.then];
+    const player = seats.find(({ then }) => then.color === color)?.then;
+    if (!player) return;
+    this.pieces.begin(gesture, following, true);
+    player.habits.play();
+    const foreseen: Foreseen = { gesture, color, seats, due: steps, lead: undefined };
+    this.foreseen = foreseen;
+    this.later.add(this.prepare(foreseen, player, sideFor(gesture, following)));
+    if (!this.unhurried) this.later.advance();
+  }
+
+  private *prepare(foreseen: Foreseen, player: Seat, side: Side): Search<void> {
+    foreseen.lead = yield* this.plan(player, side);
+  }
+
+  /** Commence le demi-coup prévu comme on l'a cherché ; si une main est partie entre-temps, tout se cherche à nouveau. */
+  private *confirm(foreseen: Foreseen, seat: Seat, side: Side): Search<void> {
+    while (!this.later.advance(() => true)) yield;
+    const { seats, due, lead } = foreseen;
+    const same = seats.length === Object.keys(this.seats).length && seats.every(({ now }) => this.seats[now.color] === now && now.steady);
+    if (!lead || !same || due !== 0) {
+      yield* this.launch(this.plan(seat, side));
+      return;
+    }
+    for (const { now, then } of seats) now.adopt(then);
+    this.lead = { ...lead, seat };
+  }
+
+  /** La main qui joue fera ce que trouve cette recherche. */
+  private *launch(search: Search<Lead | undefined>): Search<void> {
+    this.lead = (yield* search) ?? this.lead;
+  }
+
+  /**
+   * Cherche ce que fait cette main au départ d'un geste ; `last`, ce qu'elle ou l'autre faisait. Une main au
+   * menton revient à la table pendant que l'autre va chercher la pièce.
+   */
+  private *plan(seat: Seat, side: Side, last?: Lead): Search<Lead | undefined> {
+    if (side === 'right') yield* seat.goHome('left');
+    if (last && last.side !== side) yield* seat.goHome(last.side, last.mesh);
+    return yield* this.seek(seat, side, last?.mesh);
+  }
+
+  /** Cherche comment la main prendra la première pièce en l'air ; `left` est celle qu'elle vient de poser. */
+  private *seek(seat: Seat, side: Side, left?: PieceMesh): Search<Lead | undefined> {
     const [mesh] = this.pieces.inAir;
-    if (!mesh) return;
+    if (!mesh) return undefined;
     // Les autres mains d'abord : celle-ci cherche son chemin là où elles ne seront plus.
-    seat.rival?.makeWay(seat, side, mesh);
-    seat.makeRoom(side, mesh);
-    const grasp = seat.seek(side, mesh, left);
-    this.lead = { seat, side, mesh, grasp, held: false };
+    if (seat.rival) yield* seat.rival.makeWay(seat, side, mesh);
+    yield* seat.makeRoom(side, mesh);
+    const grasp = yield* seat.seek(side, mesh, left);
+    return { seat, side, mesh, grasp, held: false };
   }
 
   /** Le coup est joué : toutes les mains rentrent, pendant que l'autre joueur commence peut-être. */
-  private leave({ seat, side, mesh }: Lead): void {
-    seat.leave(side, mesh);
-    for (const one of ['right', 'left'] as const) seat.rival?.goHome(one);
+  private *leave({ seat, side, mesh }: Lead): Search<void> {
+    yield* seat.leave(side, mesh);
+    if (seat.rival) for (const one of ['right', 'left'] as const) yield* seat.rival.goHome(one);
     this.lead = undefined;
   }
 
@@ -177,13 +283,14 @@ export class SeatedPlay implements Stage {
   }
 
   /** Un pas de la vie de qui ne joue pas : sa main change de place, et son regard suit le jeu ou erre. */
-  private idle(seat: Seat): void {
+  private *idle(seat: Seat): Search<void> {
     const { lead } = this;
-    const [moving] = this.pieces.inAir;
+    // Les pièces d'un coup prévu sont prêtes à partir, mais rien ne bouge encore.
+    const [moving] = this.foreseen ? [] : this.pieces.inAir;
     const quiet = !lead && !moving;
     if (lead?.seat !== seat) {
       seat.habits.pass(STEP_SECONDS, quiet && this.toMove === seat.color);
-      if (quiet && !seat.moving) seat.goHome('left');
+      if (quiet && !seat.moving) yield* seat.goHome('left');
     }
     let at = seat.see(seat.habits.gaze);
     if (lead) at = lead.seat.see(lead.seat.posture[lead.side].grip);

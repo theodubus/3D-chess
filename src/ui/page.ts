@@ -25,6 +25,9 @@ import { watchVersion } from './version';
 const LONGEST_FRAME = 100;
 // Quand les joueurs ne font que respirer, une image sur deux suffit : trente par seconde, en millisecondes.
 const BREATHING_FRAME = 1000 / 32;
+// Le temps qu'une main qui cherche son chemin prend au plus à chaque image, en millisecondes : ce qui ne tient pas
+// attend l'image suivante, et la main avec. Où dessiner est plus long, la moitié du temps d'une image.
+const THINKING = 8;
 
 /**
  * Branche les commandes de la page sur cette partie, et la partie sur la scène. Une partie en
@@ -46,6 +49,7 @@ export function startPage(
   const view = elementOf('#view', HTMLCanvasElement);
   const camera = new TableCamera(settings.near, view);
   const stage = new SeatedPlay(pieces);
+  stage.unhurried = true;
   const playback = new Playback(stage, game);
   /** La partie en direct, tant qu'elle dure, et qui y joue : la lecture ne reprend qu'après. */
   let live: { leader: LiveGame; player: Player } | undefined;
@@ -110,9 +114,18 @@ export function startPage(
     const playing = live?.leader ?? playback;
     if (playing.moving || camera.turning || stage.busy) stale = true;
     if (stage.alive && now - drawn >= BREATHING_FRAME) stale = true;
-    steps.each(seconds, (step) => {
-      playing.advance(step);
-      stage.live(step);
+    const began = performance.now();
+    const enough = Math.max(THINKING, 500 * seconds);
+    const late = () => performance.now() - began > enough;
+    let ready = true;
+    // Un pas du jeu à la fois, quelle que soit sa vitesse : la recherche que l'un commence s'étale avant le suivant.
+    steps.each(seconds * stage.speed, (step) => {
+      const passed = step / stage.speed;
+      ready &&= stage.think(late);
+      if (ready) {
+        playing.advance(passed);
+        stage.live(passed);
+      } else stage.breathe(passed);
     });
     camera.turn(seconds);
     if (live && followLive(live)) stale = true;

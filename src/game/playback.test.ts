@@ -274,6 +274,37 @@ describe('Playback', () => {
     expect(playback.ply?.san).toBe('exd5');
   });
 
+  it('annonce le demi-coup suivant dès que le précédent est posé, et l’instant où il commencera', () => {
+    const { stage, playback, pass } = setup(opening);
+    const said: { gesture: Gesture; following: Gesture | undefined; at: number }[] = [];
+    let now = 0;
+    Object.assign(stage, {
+      expect: (gesture: Gesture, following: Gesture | undefined, steps: number) => said.push({ gesture, following, at: now + steps }),
+    });
+    const begun: number[] = [];
+    playback.play();
+    for (; playback.moving && now < 5000; now += 1) {
+      const before = stage.played.length;
+      pass(1);
+      if (stage.played.length > before) begun.push(now);
+    }
+    // Les trois demi-coups, le dernier en deux gestes : le premier part sans annonce, et rien ne suit le dernier.
+    const [, second, third] = opening.plies;
+    expect(said.map(({ gesture, following }) => [gesture, following])).toEqual([
+      [second?.gestures[0], undefined],
+      [third?.gestures[0], third?.gestures[1]],
+    ]);
+    expect(said.map(({ at }) => at)).toEqual(begun.slice(1, 3));
+
+    // Un coup à la fois : on ne sait pas si le suivant viendra.
+    said.length = 0;
+    playback.goTo(0);
+    playback.next();
+    pass(100);
+    expect(playback.moving).toBe(false);
+    expect(said).toEqual([]);
+  });
+
   it('va plus vite sans rien jouer d’autre', () => {
     const { stage, playback } = setup();
     playback.speed = 4;

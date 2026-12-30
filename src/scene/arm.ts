@@ -92,6 +92,10 @@ export const PULP = 0.004;
 const X = new Vector3(1, 0, 0);
 const Y = new Vector3(0, 1, 0);
 
+// De quoi calculer sans rien créer : une main qui cherche son chemin passe ici des milliers de fois.
+const turning = new Quaternion();
+const [along, axis, toward] = [new Vector3(), new Vector3(), new Vector3()];
+
 type Finger = readonly [Object3D, Object3D, Object3D, Object3D];
 
 /** Un bras du squelette et sa main ; `sign` vaut 1 à droite, -1 à gauche. */
@@ -215,6 +219,16 @@ export class Arm {
     const axis = along.cross(wrist.clone().sub(at)).normalize();
     const collar = turnBone(this.collar, chest, around(axis, forward).multiply(turn));
     return { collar, shoulder: frameOf(this.upper, collar).at };
+  }
+
+  /** Où `shrug` mettrait l'épaule, poitrine au repos, sans rien bouger : le dos cherche ainsi de combien se pencher. */
+  shoulderFor(chest: Frame, wrist: Vector3, forward: number, shoulder = new Vector3()): Vector3 {
+    turning.copy(chest.turn).multiply(this.collarRest);
+    const at = shoulder.copy(this.collar.position).applyQuaternion(chest.turn).add(chest.at);
+    along.copy(this.upper.position).applyQuaternion(turning);
+    // La même épaule, tournée autour du même axe : `along` y va tout seul.
+    axis.copy(along).cross(toward.copy(wrist).sub(at)).normalize();
+    return at.add(along.applyAxisAngle(axis, forward));
   }
 
   /** Plie le bras, le coude levé d'autant, ou d'un peu plus s'il passerait à travers la table. */

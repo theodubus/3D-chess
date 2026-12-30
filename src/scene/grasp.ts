@@ -3,6 +3,7 @@ import { Euler, MathUtils, Quaternion, Vector3 } from 'three';
 import type { HandPosture, Side } from './arm';
 import type { Body, Posture } from './body';
 import { SHOULDER } from './body';
+import { type Search, finish } from './search';
 import { TABLE } from './table';
 
 /** Par où les doigts tiennent chaque pièce : à quelle hauteur, et sur quel rayon ; en mètres. */
@@ -58,7 +59,7 @@ export type Depth = (at: Vector3) => number;
 
 /** Ce qu'une main ne traverse pas non plus : si une boule y touche peut-être, et de combien un point y est. */
 export interface Barrier {
-  near(center: Vector3, radius: number): boolean;
+  near: (center: Vector3, radius: number) => boolean;
   depth: Depth;
 }
 
@@ -98,9 +99,9 @@ export function touch(
 
 /**
  * Ce que traverse une main qui prend ainsi, à un endroit du trajet de sa pièce. Passé `enough`, le reste ne
- * se compte plus.
+ * se compte plus. Un essai trop long se rend en recherche, qu'on mène par petits bouts.
  */
-export type Trial = (grasp: Grasp, enough: number) => number;
+export type Trial = (grasp: Grasp, enough: number) => number | Search<number>;
 
 /** Ce qui entoure la main à un endroit du trajet de sa pièce : le reste du corps, la table, et les autres. */
 export interface Around {
@@ -114,20 +115,25 @@ export interface Around {
  * premiers endroits sont ceux où elle se refuse le plus. `around` dit ce qui entoure la main à chacun, si cela
  * change en chemin ; `last`, ce qu'il reste à essayer d'une prise qui passe partout.
  */
-export function chooseGrasp(
+export function chooseGrasp(...asked: Parameters<typeof seekGrasp>): Grasp {
+  return finish(seekGrasp(...asked));
+}
+
+/** La même chose, un essai à la fois. */
+export function seekGrasp(
   body: Body,
   posture: Posture,
   side: Side,
   hands: readonly ((grasp: Grasp) => HandPosture)[],
   depth: Depth,
   { around, last }: { around?: (place: number) => Around; last?: Trial | undefined } = {},
-): Grasp {
+): Search<Grasp> {
   const trials = hands.map((hand, place): Trial => {
     const scene = around?.(place) ?? { posture, depth, others: [] };
     return (grasp, enough) =>
       touch(body, { ...scene.posture, [side]: hand(grasp) }, side, scene.depth, enough, scene.others);
   });
-  return pickGrasp(last ? [...trials, last] : trials);
+  return tryGrasps(last ? [...trials, last] : trials);
 }
 
 // Le nombre d'endroits où chaque prise s'essaie d'abord, puis de prises à essayer partout si aucune
@@ -139,22 +145,29 @@ const REFUSED = 12;
 
 /** La prise la plus naturelle qui passe tous ces essais, ou celle qui y traverse le moins. */
 export function pickGrasp(trials: readonly Trial[]): Grasp {
-  /** Ce que cette prise traverse à ces endroits ; passé `enough`, elle ne vaut plus rien. */
-  const through = (grasp: Grasp, places: readonly Trial[], enough: number, already = 0) => {
-    let sum = already;
-    for (const trial of places) {
-      if (sum > enough) break;
-      sum += trial(grasp, enough - sum);
-    }
-    return sum;
-  };
+  return finish(tryGrasps(trials));
+}
+
+/** Ce que cette prise traverse à ces endroits, en plus de `already` ; passé `enough`, elle ne vaut plus rien. */
+function* through(grasp: Grasp, places: readonly Trial[], enough: number, already = 0): Search<number> {
+  let sum = already;
+  for (const trial of places) {
+    if (sum > enough) break;
+    yield;
+    const found = trial(grasp, enough - sum);
+    sum += typeof found === 'number' ? found : yield* found;
+  }
+  return sum;
+}
+
+function* tryGrasps(trials: readonly Trial[]): Search<Grasp> {
   const [first, others] = [trials.slice(0, FIRST), trials.slice(FIRST)];
   // Les meilleures jusqu'ici, de la première à la dernière : une prise pire que toutes s'arrête là.
   const best: { grasp: Grasp; sum: number }[] = [];
   let refused = 0;
   for (const grasp of GRASPS) {
-    const sum = through(grasp, first, best[BEST - 1]?.sum ?? Infinity);
-    if (sum === 0 && through(grasp, others, 0) === 0) return grasp;
+    const sum = yield* through(grasp, first, best[BEST - 1]?.sum ?? Infinity);
+    if (sum === 0 && (yield* through(grasp, others, 0)) === 0) return grasp;
     if (sum === 0) refused += 1;
     if (refused > REFUSED) break;
     const rank = best.findIndex((other) => other.sum > sum);
@@ -164,7 +177,7 @@ export function pickGrasp(trials: readonly Trial[]): Grasp {
   }
   let least = { grasp: EASY, sum: Infinity };
   for (const { grasp, sum } of best) {
-    const total = through(grasp, others, least.sum, sum);
+    const total = yield* through(grasp, others, least.sum, sum);
     if (total < least.sum) least = { grasp, sum: total };
   }
   return least.grasp;

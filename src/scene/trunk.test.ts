@@ -15,6 +15,22 @@ const TRUNK = /^(hips|spine|neck|head)/;
 const BARE = /^(spine|head)/;
 
 describe('Trunk', () => {
+  it('se rend aussi part par part, chacune où la dernière posture la met : ensemble, elles font le tronc', () => {
+    const body = new Body(clone(model), {});
+    const { trunkParts } = body;
+    expect(trunkParts).toHaveLength(6);
+    body.pose({ ...LOOKING, lean: 30 });
+    let within = 0;
+    seeSkin(body, (at) => {
+      const inward = at.clone().add(new Vector3(0, -0.02, 0.03));
+      const depth = body.trunkDepthAt(inward);
+      if (depth > 0) within += 1;
+      expect(Math.max(...trunkParts.map((part) => part.depth(inward)))).toBe(depth);
+      expect(trunkParts.some((part) => part.near(inward, 0.01))).toBe(body.trunkNear(inward, 0.01));
+    });
+    expect(within).toBeGreaterThan(100);
+  });
+
   it('suit la peau du tronc et de la tête, là où three.js la dessine, droit, penché ou tourné', () => {
     const body = new Body(clone(model), {});
     const far = handAt('right', new Vector3(-0.19, 0.8, -0.14), EASY, 0.01);
