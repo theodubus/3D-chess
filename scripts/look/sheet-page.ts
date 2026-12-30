@@ -71,6 +71,8 @@ const step = () => {
 };
 const begin = () => {
   playback.goTo(ply - 1);
+  // `--before 19` : les joueurs attendent d'abord, et leur main gauche change de place.
+  for (let waited = 0; waited < number('before', 0); waited += STEP_SECONDS) stage.live(STEP_SECONDS);
   playback.next();
 };
 begin();

@@ -8,7 +8,7 @@ import { servePage } from './serve.ts';
 
 const NUMBERS = [
   'game', 'ply', 'tiles', 'columns', 'width', 'height',
-  'azimuth', 'elevation', 'radius', 'x', 'z', 'after',
+  'azimuth', 'elevation', 'radius', 'x', 'z', 'before', 'after',
 ] as const;
 const { values } = parseArgs({
   options: {

@@ -24,8 +24,9 @@ en changent une valeur, dans les unités de `src/scene/settings.ts` ; une valeur
 vignette, `--columns`, leur nombre par ligne. Une seule vignette se demande par `--tiles 1`.
 
 Les deux joueurs sont assis et jouent à la main. `--after 1` prolonge la planche d'une seconde, le temps que les mains
-rentrent ; `--alone` les retire, et les pièces se déplacent seules. Leurs gestes se voient de côté (`--azimuth 90`,
-`--radius 0.5`), un bras et ses doigts de plus près, du côté où il joue.
+rentrent ; `--before 19` les fait d'abord attendre dix-neuf secondes, et leur main gauche change de place. `--alone` les
+retire, et les pièces se déplacent seules. Leurs gestes se voient de côté (`--azimuth 90`, `--radius 0.5`), un bras et ses
+doigts de plus près, du côté où il joue.
 
 Un défaut fin se cherche de près et de côté : au ras du plateau (`--elevation 12`) pour une hauteur, d'en haut
 (`--elevation 89`) pour un chemin, avec un petit rayon autour du point visé.
