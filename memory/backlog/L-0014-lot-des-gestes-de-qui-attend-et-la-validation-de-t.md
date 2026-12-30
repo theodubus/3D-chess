@@ -17,3 +17,7 @@ Commits : 1391d06..b5add9f
 - Bloquant : « Suivant » fait sauter les joueurs d'une trentaine de centimètres
 - Bloquant : la suite des habitudes dépend du nombre d'images par seconde
 - Ouvre : rien
+
+### Passe 2 — 2026-12-30
+
+Commits : 95bd881..e2e40b0
