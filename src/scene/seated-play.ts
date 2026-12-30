@@ -6,7 +6,7 @@ import type { Position } from '../game/position';
 import { STEP_SECONDS, StepClock } from '../game/steps';
 import type { Side } from './arm';
 import type { Body, Posture } from './body';
-import type { Grasp } from './grasp';
+import type { Hold } from './hold';
 import type { PieceMesh, PieceSet } from './pieces';
 import { type Search, Searches } from './search';
 import { Seat, gripOf } from './seat';
@@ -22,7 +22,7 @@ interface Lead {
   side: Side;
   /** La pièce qu'elle tient, ou qu'elle va prendre, et comment. */
   mesh: PieceMesh;
-  grasp: Grasp;
+  hold: Hold;
   /** Faux tant qu'elle y va : la pièce l'attend, et rien ne bouge avant qu'elle la tienne. */
   held: boolean;
 }
@@ -163,7 +163,7 @@ export class SeatedPlay implements Stage {
 
     const done = this.pieces.step();
     if (!lead) return done;
-    lead.seat.hold(lead.side, lead.mesh, lead.grasp);
+    lead.seat.hold(lead.side, lead.mesh, lead.hold);
     if (this.pieces.inAir.includes(lead.mesh)) return done;
     // Elle vient de poser la pièce qui prend : reste l'autre, à côté.
     if (!done) this.search(this.launch(this.seek(lead.seat, lead.side, lead.mesh)));
@@ -263,8 +263,8 @@ export class SeatedPlay implements Stage {
     // Les autres mains d'abord : celle-ci cherche son chemin là où elles ne seront plus.
     if (seat.rival) yield* seat.rival.makeWay(seat, side, mesh);
     yield* seat.makeRoom(side, mesh);
-    const grasp = yield* seat.seek(side, mesh, left);
-    return { seat, side, mesh, grasp, held: false };
+    const hold = yield* seat.seek(side, mesh, left);
+    return { seat, side, mesh, hold, held: false };
   }
 
   /** Le coup est joué : toutes les mains rentrent, pendant que l'autre joueur commence peut-être. */

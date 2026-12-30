@@ -1,7 +1,7 @@
 <!-- socle: couche=backlog zone=publique -->
 # T-0034 — La pièce prise a l'air poussée : elle glisse sur l'échiquier, loin de celle qui arrive, sans sauter
 
-> statut : ouvert · origine : J-2026-12-30-M · besoin : B-0004 · lu : backlog@73991074
+> statut : fait · origine : J-2026-12-30-M · besoin : B-0004 · lu : backlog@73991074 · ref : J-2026-12-30-P
 
 Théo : « certaines prises ne donnent pas l'impression d'une pièce poussée, parfois celle prise "saute" carrément de quelques mm et va dans une direction étrange, ex 4. Fxg7 »,
 le quatrième coup blanc, fxg7, de la partie des coups spéciaux.
@@ -13,6 +13,6 @@ passe à la place : la prendre d'abord, par exemple, comme on le fait à la main
 
 ## Fait quand
 
-- [ ] un test dit que la pièce prise ne quitte pas l'échiquier tant qu'on la pousse, et de quel côté elle part, sur toutes les prises des cinq parties en exemple ; les exceptions sont comptées et justifiées
-- [ ] 4. fxg7 de la partie des coups spéciaux est regardé en planche, de près, avant et après
-- [ ] les parties entières passent toujours : rien ne se traverse
+- [x] un test dit que la pièce prise ne quitte pas l'échiquier tant qu'on la pousse, et de quel côté elle part, sur toutes les prises des cinq parties en exemple ; les exceptions sont comptées et justifiées
+- [x] 4. fxg7 de la partie des coups spéciaux est regardé en planche, de près, avant et après
+- [x] les parties entières passent toujours : rien ne se traverse

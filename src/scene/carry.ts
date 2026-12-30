@@ -17,10 +17,18 @@ export interface Carry {
   scaleFrom: number;
   /** La main qui la porte, et donne au geste son rythme : `HAND`, sinon. */
   hand?: Hand;
+  /**
+   * D'une pièce qu'une autre pousse au ras de l'échiquier : quelle part de son chemin elle a faite, tous les
+   * `EVERY` pas. Elle n'a ni rythme ni hauteur à elle.
+   */
+  pushed?: readonly number[];
 }
 
+/** De combien en combien de pas on regarde ce que touche une pièce qu'on pousse : une image. */
+export const EVERY = 4;
+
 /** Un trajet préparé en entier : seul son chemin peut rester à dire, s'il est droit. */
-type Plan = Carry & Required<Omit<Carry, 'way'>>;
+type Plan = Carry & Required<Omit<Carry, 'way' | 'pushed'>>;
 
 /** La place que prend une pièce, d'où qu'on la tourne : un cylindre autour de son axe. */
 export interface Extent {
@@ -90,6 +98,7 @@ export function carrySeconds(carry: Carry): number {
 
 /** La même durée, en pas entiers de l'animation. */
 export function carrySteps(carry: Carry): number {
+  if (carry.pushed) return EVERY * (carry.pushed.length - 1);
   return Math.ceil(carrySeconds(carry) / STEP_SECONDS);
 }
 
@@ -105,9 +114,18 @@ function along({ from, to, way }: Route, travelled: number): Vector3 {
   return at.setX(x).setZ(z);
 }
 
+/** Quelle part de son chemin a faite une pièce qu'on pousse, à cette part du geste. */
+function shareAt(pushed: readonly number[], progress: number): number {
+  const place = Math.max(0, progress) * (pushed.length - 1);
+  const before = Math.min(Math.floor(place), pushed.length - 1);
+  const share = pushed[before] ?? 1;
+  return share + (place - before) * ((pushed[before + 1] ?? share) - share);
+}
+
 /** Où est la pièce, et sa taille, à cette part du geste, de 0 à 1. */
 export function carryPose(carry: Carry, progress: number): { position: Vector3; scale: number } {
-  const { lift, rise = 0.5, fall = 0.5, scaleFrom } = carry;
+  const { lift, rise = 0.5, fall = 0.5, scaleFrom, pushed } = carry;
+  if (pushed) return { position: along(carry, shareAt(pushed, progress)), scale: 1 };
   // La pièce avance pendant qu'elle monte : une main ne lève pas d'abord, pour
   // avancer ensuite.
   const position = along(carry, smooth(progress));

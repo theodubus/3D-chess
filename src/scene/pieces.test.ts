@@ -926,6 +926,65 @@ describe('une main qui mène les pièces', () => {
     expect(() => fenPieces(taking).sidestep()).toThrow('aucune prise en cours');
   });
 
+  it('pousse la pièce prise au ras de l’échiquier, dans le sens du coup, jusqu’à la reprendre', () => {
+    // Un fou vient de b3 : la dame glisse vers le coin de sa case, sans se soulever.
+    const pieces = fenPieces('4k3/8/8/3q4/8/1B6/8/4K3 w - - 0 1');
+    const queen = meshesOf(pieces).find(({ name }) => name === 'black-queen');
+    if (!queen) throw new Error('pièce absente');
+    const home = squareCenter('d5');
+    let gone = new Vector3();
+    take(pieces, [gestures[0], { kind: 'move', from: 'b3', to: 'd5' }], (inAir) => {
+      if (inAir.length < 2) return;
+      expect(queen.position.y).toBeCloseTo(BOARD.thickness, 12);
+      gone = queen.position.clone().sub(home);
+    });
+    expect(gone.length()).toBeGreaterThan(0.03);
+    expect(gone.angleTo(home.clone().sub(squareCenter('b3')))).toBeLessThan(Math.PI / 3);
+  });
+
+  it('emporte d’abord la pièce prise si l’autre lui arrive par-dessus, puis revient la remplacer', () => {
+    // Le cavalier de g5 passe par-dessus celui de f6, tout contre le pion qu'il prend.
+    const fen = '4k3/8/4pn2/6N1/8/8/8/4K3 w - - 0 1';
+    const pair: [Gesture, Gesture] = [{ kind: 'remove', square: 'e6' }, { kind: 'move', from: 'g5', to: 'e6' }];
+    const pieces = fenPieces(fen);
+    const [knight, pawn] = ['white-knight', 'black-pawn'].map((name) => meshesOf(pieces).find((mesh) => mesh.name === name));
+    if (!knight || !pawn) throw new Error('pièce absente');
+    const order: string[] = [];
+    take(pieces, pair, (inAir) => {
+      expect(inAir.length).toBeLessThan(2);
+      expect(pieces.pushing).toBe(false);
+      for (const { name } of inAir) if (order.at(-1) !== name) order.push(name);
+      // Le cavalier ne bouge pas tant que le pion n'est pas posé à côté.
+      if (inAir[0] === pawn) expect(knight.position).toEqual(squareCenter('g5'));
+    });
+    expect(order).toEqual(['black-pawn', 'white-knight']);
+    expect(knight.position).toEqual(squareCenter('e6'));
+    expect(pieces.aside.children).toEqual([pawn]);
+    // Sans le cavalier de f6, il arrive au ras de l'échiquier, et pousse.
+    const free = fenPieces(fen.replace('4pn2', '4p3'));
+    free.begin(...pair, true);
+    expect(free.pushing).toBe(true);
+  });
+
+  it('dit quelle part de son trajet a faite une pièce, maintenant ou plus tard', () => {
+    const pieces = fenPieces(taking);
+    const queen = meshesOf(pieces).find(({ name }) => name === 'black-queen');
+    if (!queen) throw new Error('pièce absente');
+    expect(pieces.shareOf(queen)).toBe(1);
+    pieces.begin({ kind: 'move', from: 'd5', to: 'd1' });
+    expect(pieces.shareOf(queen)).toBe(0);
+    let steps = 0;
+    for (let done = false; !done; steps += 1) done = pieces.step();
+    expect(pieces.shareOf(queen)).toBe(1);
+
+    pieces.begin({ kind: 'move', from: 'd1', to: 'd5' });
+    expect(pieces.shareOf(queen, steps / 4)).toBeCloseTo(0.25, 9);
+    expect(pieces.shareOf(queen, 2 * steps)).toBe(1);
+    expect(pieces.shareOf(queen, -1)).toBe(0);
+    pieces.step();
+    expect(pieces.shareOf(queen)).toBeCloseTo(1 / steps, 9);
+  });
+
   it('fait partir la pièce prise avant que la main ne l’atteigne', () => {
     const pieces = fenPieces(taking);
     pieces.begin(...gestures, true);

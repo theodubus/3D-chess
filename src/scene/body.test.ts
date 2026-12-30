@@ -1,7 +1,7 @@
 import { MathUtils, Quaternion, Vector3 } from 'three';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
 import { describe, expect, it } from 'vitest';
-import { boneAt, loadPlayerModel, seeSkin } from '../../test/player-model';
+import { boneAt, loadPlayerModel, seeSkin, wristAt } from '../../test/player-model';
 import type { HandPosture, Side } from './arm';
 import { BOARD, BOARD_SIDE } from './board';
 import { Body, MOST_LEAN, type Posture } from './body';
@@ -289,6 +289,33 @@ describe('Body', () => {
     expect(body.depthAt('left', elbow.clone().lerp(wrist, 0.5))).toBeCloseTo(0.055, 3);
     expect(body.depthAt('left', wrist.clone().add(new Vector3(0, 0.2, 0)))).toBe(0);
     expect(body.depthAt('right', wrist)).toBe(0);
+  });
+
+  it('dit de combien se casse chaque poignet, comme on le voit sur ses os', () => {
+    const body = seated();
+    for (const side of SIDES) {
+      for (const [file, rank] of [[1, 0], [6, 1], [3, 4], [7, 7]] as const) {
+        const at = side === 'right' ? file : 7 - file;
+        body.pose(posture({ [side]: onSquare(side, at, rank) }));
+        expect(MathUtils.radToDeg(body.strainOf(side))).toBeCloseTo(wristAt(body, side), 3);
+        expect(wristAt(body, side)).toBeGreaterThan(20);
+      }
+    }
+  });
+
+  it('dit le même angle pour plusieurs hauteurs du coude d’un coup', () => {
+    const body = seated();
+    const elbows = [-1.05, -0.35, 0.35];
+    for (const side of SIDES) {
+      const hand = onSquare(side, 4, 2);
+      const asked = posture({ [side]: hand });
+      const strains = body.strainsFor(asked, side, elbows);
+      elbows.forEach((elbow, index) => {
+        body.attempt({ ...asked, [side]: { ...hand, elbow } });
+        expect(strains[index]).toBeCloseTo(body.strainOf(side), 9);
+      });
+      expect(new Set(strains.map((strain) => strain.toFixed(3))).size).toBe(3);
+    }
   });
 
   it('porte ses couleurs, sans changer celles du modèle, et fait de l’ombre', () => {

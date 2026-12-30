@@ -187,6 +187,27 @@ export class Body extends Group {
     return this.arms[side].cover;
   }
 
+  /** De combien ce poignet se casse dans la dernière posture, en radians. */
+  strainOf(side: Side): number {
+    return this.arms[side].strain;
+  }
+
+  /**
+   * De combien se casserait ce poignet dans cette posture, en radians, pour chacune de ces hauteurs du coude : elles ne
+   * changent ni le dos ni les doigts, et s'essaient ainsi toutes d'un coup.
+   */
+  strainsFor(posture: Posture, side: Side, elbows: readonly number[]): number[] {
+    const { [side]: arm } = this.arms;
+    const wrists = this.wristsFor(posture);
+    const yaw = clampSoft(this.yawFor(wrists));
+    const lean = this.leanFor(wrists, yaw, posture.lean);
+    const chest = this.bendBack(lean, yaw);
+    return elbows.map((elbow) => {
+      arm.reach(chest, shrugFor(lean), wrists[side], { ...posture[side], elbow });
+      return arm.strain;
+    });
+  }
+
   /** De combien un point est enfoncé dans cet avant-bras et sa main, dans la dernière posture. */
   depthAt(side: Side, at: Vector3): number {
     return depthUnder(this.arms[side].cover, at);
