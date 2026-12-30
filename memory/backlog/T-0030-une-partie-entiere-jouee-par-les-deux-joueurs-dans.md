@@ -1,7 +1,7 @@
 <!-- socle: couche=backlog zone=publique -->
 # T-0030 — Une partie entière jouée par les deux joueurs dans la page construite, et le lien pour Théo
 
-> statut : ouvert · origine : J-2026-12-29-BX · besoin : B-0004 · lu : backlog@942f7c95 · après : T-0029
+> statut : en cours · origine : J-2026-12-29-BX · besoin : B-0004 · lu : backlog@942f7c95 · après : T-0029
 
 La page construite, et non ses morceaux, puis la page en ligne : c'est elle que Théo valide.
 

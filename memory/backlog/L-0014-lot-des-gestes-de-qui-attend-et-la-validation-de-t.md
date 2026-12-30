@@ -1,7 +1,7 @@
 <!-- socle: couche=backlog zone=publique -->
 # L-0014 — Lot des gestes de qui attend, et la validation de Théo
 
-> statut : ouvert · origine : J-2026-12-29-BX · lu : backlog@942f7c95 · après : L-0013, T-0029, T-0030, T-0031
+> statut : en cours · origine : J-2026-12-29-BX · lu : backlog@942f7c95 · après : L-0013, T-0029, T-0030, T-0031 · utilisation-début : 36 % @ 2026-12-30T06:10:00Z, 44 % @ 2027-01-03T20:00:00Z
 
 Ce qui se passe quand on ne joue pas, puis la page entière éprouvée et validée par Théo (B-0004@2397b9db).
 
