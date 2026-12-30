@@ -429,7 +429,7 @@ export class Seat {
     const { [side]: hand } = this.posture;
     const from = to.lean > 0 ? this.bent(side, hand) : hand;
     const ahead = from.chin === to.chin ? 0 : AROUND;
-    this.trips[side] = yield* seekTrip(from, to, this.touchedBy(side, pinched), { least, ahead, waits });
+    this.trips[side] = yield* seekTrip(from, to, this.touchedBy(side, pinched), { least, ahead, waits, straight: pinched.length > 0 });
     this.pinched[side] = pinched;
     this.launched.add(side);
   }

@@ -1,7 +1,7 @@
 <!-- socle: couche=backlog zone=publique -->
 # T-0039 — La main ne recule plus entre les deux pièces d'une prise
 
-> statut : ouvert · origine : J-2026-12-30-X · besoin : B-0004 · lu : backlog@26898039
+> statut : fait · origine : J-2026-12-30-X · besoin : B-0004 · lu : backlog@26898039 · ref : ce commit
 
 Théo, à 4. fxg7 de la partie des coups spéciaux : « il n'avance et recule plus tout son corps mais il le fait avec son bras : il avance le bras avec le pion (pour prendre), le pion pris est poussé vers l'avant,
 puis recule le bras (???), puis réavance le bras pour prendre la pièce prise dans sa main et la poser sur le côté ».
@@ -16,6 +16,6 @@ emporter d'abord la pièce prise. Cette dernière voie changerait la liste `TAKE
 
 ## Fait quand
 
-- [ ] un test compte, à chaque prise des cinq parties, les allers et retours de la main entre les deux pièces, avec une limite écrite et justifiée ; 4. fxg7, 16… Nxb8 et 20. Rxe7+ n'en font plus, et il échoue sur le code d'avant
-- [ ] les parties entières passent toujours : rien ne se traverse, et la tête, le poignet et la pièce prise tiennent leurs limites
-- [ ] les trois prises sont regardées en planche, de côté et d'en haut, avant et après
+- [x] un test compte, à chaque prise des cinq parties, les allers et retours de la main entre les deux pièces, avec une limite écrite et justifiée ; 4. fxg7, 16… Nxb8 et 20. Rxe7+ n'en font plus, et il échoue sur le code d'avant
+- [x] les parties entières passent toujours : rien ne se traverse, et la tête, le poignet et la pièce prise tiennent leurs limites
+- [x] les trois prises sont regardées en planche, de côté et d'en haut, avant et après

@@ -52,6 +52,13 @@ describe('handOf', () => {
     expect(highest(trip)).toBeCloseTo(0.1, 9);
   });
 
+  it('s’écarte aussi vers sa droite, et ouvre moins les doigts, si on le dit', () => {
+    const { grip, open } = handOf({ ...trip, across: -0.02, open: 0.5 }, 100);
+    expect(grip.x).toBeCloseTo(0.15 - 0.02, 9);
+    expect(open).toBe(0.5);
+    expect(handOf({ ...trip, across: -0.02, open: 0.5 }).grip).toEqual(FROM.grip);
+  });
+
   it('ouvre les doigts en partant, et les ferme en arrivant', () => {
     expect(handOf(trip).open).toBe(0.2);
     expect(handOf(trip, 30).open).toBe(1);
@@ -121,6 +128,53 @@ describe('planTrip', () => {
     expect(isClear(trip, column)).toBe(true);
     expect(trip.high).toBe(0.01);
     expect(Math.abs(trip.aside)).toBeLessThan(0.07);
+  });
+
+  it('monte plutôt qu’elle ne contourne, si on lui demande d’aller droit', () => {
+    // Une colonne haute de cinq centimètres.
+    const post: Touched = ({ grip }) => (Math.hypot(grip.x - 0.15, grip.z - 0.1) < 0.025 && grip.y < 0.85 ? 0.01 : 0);
+    const [round, over] = [planTrip(FROM, TO, post), planTrip(FROM, TO, post, { straight: true })];
+    expect(round.high).toBe(0.01);
+    expect(Math.hypot(round.across ?? 0, round.aside)).toBeGreaterThan(0.02);
+    expect(over).toMatchObject({ across: 0, aside: 0, open: 1 });
+    expect(over.high).toBeCloseTo(0.055, 9);
+    expect([round, over].every((trip) => isClear(trip, post))).toBe(true);
+    // Trop haute, elle se contourne quand même.
+    const column: Touched = ({ grip }) => (Math.hypot(grip.x - 0.15, grip.z - 0.1) < 0.02 ? 0.01 : 0);
+    expect(planTrip(FROM, TO, column, { straight: true }).high).toBe(0.01);
+  });
+
+  it('s’écarte d’un centimètre et demi, d’un côté ou de l’autre, si cela suffit', () => {
+    // Un mur sans fin d'un côté de la ligne droite, qu'elle frôle.
+    for (const side of [1, -1]) {
+      const beside: Touched = ({ grip: { x, z } }) => {
+        const off = 0.8 * (x - 0.15) + 0.6 * (z - 0.1);
+        return x > 0.12 && x < 0.18 && side * off < 0.005 ? 0.01 : 0;
+      };
+      const trip = planTrip(FROM, TO, beside);
+      expect(isClear(trip, beside)).toBe(true);
+      expect(Math.hypot(trip.across ?? 0, trip.aside)).toBeCloseTo(0.015, 9);
+      expect(side * ((trip.across ?? 0) + trip.aside)).toBeGreaterThan(0);
+    }
+  });
+
+  it('garde les doigts moins ouverts quand il n’y a pas la place de les ouvrir', () => {
+    const narrow: Touched = ({ open, grip }) => (open > 0.6 && grip.y < 0.9 ? 0.01 : 0);
+    expect(planTrip(FROM, TO, narrow)).toMatchObject({ high: 0.01, aside: 0, across: 0, open: 0.5 });
+    const narrower: Touched = ({ open, grip }) => (open > 0.3 && grip.y < 0.9 ? 0.01 : 0);
+    expect(planTrip(FROM, TO, narrower)).toMatchObject({ high: 0.01, open: 0.2 });
+    expect(planTrip(FROM, TO, free).open).toBe(1);
+  });
+
+  it('laisse la main frôler ses voisines tout près des deux bouts, et pas plus loin', () => {
+    const grazing = (depth: number, reach: number): Touched => ({ grip }) => {
+      const away = Math.min(grip.distanceTo(FROM.grip), grip.distanceTo(TO.grip));
+      return away > 0 && away < reach ? depth : 0;
+    };
+    const straight = { ...planTrip(FROM, TO, free), high: 0.01 };
+    expect(isClear(straight, grazing(0.0029, 0.0015))).toBe(true);
+    expect(isClear(straight, grazing(0.0031, 0.0015))).toBe(false);
+    expect(isClear(straight, grazing(0.0029, 0.05))).toBe(false);
   });
 
   it('passe d’ordinaire plus en avant si on le demande, et cherche de là', () => {

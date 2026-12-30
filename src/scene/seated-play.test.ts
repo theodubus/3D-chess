@@ -137,8 +137,8 @@ describe('SeatedPlay', () => {
     expect(pieces.aside.children).toEqual([taken]);
   });
 
-  it('garde le dos penché pendant que la main contourne la pièce posée pour reprendre l’autre', () => {
-    // 4. fxg7 des coups spéciaux, où Théo a vu le balancement (T-0035) : la main recule de deux centimètres.
+  it('garde le dos penché pendant que la main passe par-dessus la pièce posée pour reprendre l’autre', () => {
+    // 4. fxg7 des coups spéciaux, où Théo a vu le dos se balancer (T-0035), puis la main reculer (T-0039).
     const { chess, play, bodies } = sit('r1bqkbnr/ppp1p1pp/2n2P2/3p4/8/8/PPPP1PPP/RNBQKBNR w KQkq - 1 4');
     const seen: { held: string | undefined; lean: number; hand: number }[] = [];
     perform(play, gesturesOf(chess.move('fxg7')), () => {
@@ -151,7 +151,7 @@ describe('SeatedPlay', () => {
     const [from, to] = [seen[put]?.lean ?? NaN, seen[taken]?.lean ?? NaN];
     const between = seen.slice(put, taken);
     expect(between.length).toBeGreaterThan(50);
-    expect(Math.min(...between.map(({ hand }) => hand))).toBeLessThan((seen[put]?.hand ?? NaN) - 0.02);
+    expect(Math.min(...between.map(({ hand }) => hand))).toBeGreaterThan((seen[put]?.hand ?? NaN) - 0.01);
     // D'un dixième de degré près, il va tout droit de l'une à l'autre.
     expect(from).toBeGreaterThan(20);
     expect(Math.min(...between.map(({ lean }) => lean))).toBeGreaterThan(Math.min(from, to) - 0.1);

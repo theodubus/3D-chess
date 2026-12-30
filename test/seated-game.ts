@@ -1,6 +1,6 @@
 import { MathUtils, Vector3 } from 'three';
 import { expect } from 'vitest';
-import type { Instant } from '../scripts/look/motion';
+import { type Instant, detourOf, tripsOf } from '../scripts/look/motion';
 import { type Game, type Ply, positionAfter } from '../src/game/pgn';
 import { STEP_SECONDS } from '../src/game/steps';
 import { PieceMesh, type PieceSet, createPieces } from '../src/scene/pieces';
@@ -36,6 +36,13 @@ export const MOST_BENT = 60;
  * deux centimètres au plus. Avant T-0035, à 4. fxg7, elle reculait de quarante-cinq millimètres puis avançait de soixante.
  */
 const SWAY = 0.025;
+
+/**
+ * De combien la main qui joue, vide, allonge son chemin vu d'en haut, et revient sur ses pas, en mètres. Autant qu'en laisse
+ * passer SWAY, pour l'un ; pour l'autre, un centimètre : moins que l'épaisseur d'un doigt, cela ne se voit pas. Mesuré :
+ * 23 et 4 millimètres au pire ; avant T-0039, 144 et 94 à 20… Nxe7, 99 et 51 à 4. fxg7, où Théo a vu le bras reculer.
+ */
+const STRAY = { more: 0.025, back: 0.01 };
 
 /** Où est chaque pièce sur l'échiquier. */
 export function standing(pieces: PieceSet): string[] {
@@ -260,12 +267,36 @@ export function nameOf({ number, color, san }: Ply): string {
   return `${String(number)}${color} ${san}`;
 }
 
+/** Vérifie que la main vide va vers sa pièce, d'une pièce à l'autre et au repos, sans détour ni recul. */
+function goesStraight(instants: readonly Instant[]): void {
+  let between = 0;
+  for (const color of ['w', 'b'] as const) {
+    for (const side of ['right', 'left'] as const) {
+      let held = false;
+      for (const { playing, instants: trip } of tripsOf(instants, color, side)) {
+        const [first, last] = [trip[0], trip.at(-1)];
+        const from = held;
+        // Le premier instant d'un trajet est celui où la main prend ou lâche une pièce.
+        held = playing && first?.playing?.holding !== undefined;
+        if (!playing || held || !first) continue;
+        if (from && last?.playing?.holding) between += 1;
+        const { more, back } = detourOf(trip.map(({ bodies }) => bodies[color][side].hand));
+        expect(more, `la main fait un détour : ${first.at}`).toBeLessThan(STRAY.more);
+        expect(back, `la main revient sur ses pas : ${first.at}`).toBeLessThan(STRAY.back);
+      }
+    }
+  }
+  // Une prise y passe d'une pièce à l'autre : sans aucune, rien ne serait mesuré.
+  expect(between).toBeGreaterThan(3);
+}
+
 /** Vérifie qu'aucun poignet ne se casse, que le dos ne se balance pas, et que chaque pièce poussée glisse devant ce qui la pousse. */
-export function playsNaturally({ plies, wrists, nods, pushes }: Played): void {
+export function playsNaturally({ plies, wrists, nods, pushes, instants }: Played): void {
   expect(wrists.size).toBe(plies);
   for (const [at, angle] of wrists) expect(angle, `poignet : ${at}`).toBeLessThan(MOST_BENT);
   expect(nods.size).toBe(plies);
   for (const [at, { gone, called }] of nods) expect(gone, `la tête se balance : ${at}`).toBeLessThanOrEqual(called);
+  goesStraight(instants);
   for (const { at, lifted, astray, ahead } of pushes) {
     expect(lifted, `quitte l'échiquier : ${at}`).toBeLessThan(1e-9);
     expect(astray, `s'écarte du coup : ${at}`).toBeLessThan(60);
