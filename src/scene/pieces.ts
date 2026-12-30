@@ -54,9 +54,13 @@ const NAMES: Record<PieceSymbol, string> = {
 // dos, ne se reconnaît pas, et la caméra le voit ainsi de profil.
 const FACING: Record<Color, number> = { w: Math.PI / 7, b: (8 * Math.PI) / 7 };
 
-// Où se posent les pièces sorties de l'échiquier : en files le long de son bord,
-// serrées sans se toucher.
-const ASIDE = { fromBoard: 0.035, fromMiddle: 0.03, spacing: 0.048, perFile: 6 };
+// Où se posent les pièces sorties de l'échiquier : en files le long de son bord, serrées sans se toucher.
+// Les blanches laissent le milieu à la pendule, et la place d'une main entre elle et la première.
+const ASIDE = { fromBoard: 0.035, spacing: 0.048 };
+const FILES: Record<Color, { fromMiddle: number; perFile: number }> = {
+  w: { fromMiddle: 0.09, perFile: 5 },
+  b: { fromMiddle: 0.03, perFile: 6 },
+};
 
 /** Une chose posée sur la table, au-dessus de laquelle les pièces passent. */
 export interface Obstacle {
@@ -598,9 +602,9 @@ function pose({ mesh, carry, step, steps }: Carrying): void {
 export function asidePlace(color: Color, place: number): Vector3 {
   // Les blancs, qui prennent les noires, ont les z positifs, et les x positifs à leur droite.
   const side = color === 'b' ? 1 : -1;
-  const file = Math.floor(place / ASIDE.perFile);
-  const x = BOARD_SIDE / 2 + ASIDE.fromBoard + file * ASIDE.spacing;
-  const z = ASIDE.fromMiddle + (place % ASIDE.perFile) * ASIDE.spacing;
+  const { fromMiddle, perFile } = FILES[color];
+  const x = BOARD_SIDE / 2 + ASIDE.fromBoard + Math.floor(place / perFile) * ASIDE.spacing;
+  const z = fromMiddle + (place % perFile) * ASIDE.spacing;
   return new Vector3(side * x, 0, side * z);
 }
 

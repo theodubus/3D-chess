@@ -242,6 +242,73 @@ describe('TableClock', () => {
   });
 });
 
+describe('sa place, et sa bascule', () => {
+  const clock = new TableClock();
+  createScene(createPieces(new Map()), undefined, clock);
+  const rocker = mesh(clock, 'clock-rocker');
+  /** La place que prend une part de la pendule, une fois la scène montée. */
+  const boxOf = (part: Object3D) => {
+    clock.updateMatrixWorld(true);
+    return new Box3().setFromObject(part, true);
+  };
+  /** Le dessus de la bascule, à son bout devant ce joueur. */
+  const endFor = (color: Color) => {
+    clock.updateMatrixWorld(true);
+    const ends = [-1, 1].map((side) => rocker.localToWorld(new Vector3((side * 0.092) / 2, 0.0025, 0)));
+    const [end] = ends.filter(({ z }) => z > 0 === (color === 'w'));
+    return end?.y ?? NaN;
+  };
+
+  it('est au milieu du côté, et quinze pièces prises laissent autour d’elle la place d’une main', () => {
+    for (const running of ['w', 'b'] as const) {
+      clock.show({ w: 0, b: 0 }, running);
+      const box = boxOf(clock);
+      expect(box.max.z).toBeCloseTo(-box.min.z, 6);
+      for (const color of ['w', 'b'] as const) {
+        for (let place = 0; place < 15; place += 1) {
+          const at = asidePlace(color, place).setY(TABLE.height);
+          expect(box.distanceToPoint(at), `${color} ${String(place)}`).toBeGreaterThan(0.04);
+        }
+      }
+    }
+  });
+
+  it('baisse la bascule du côté de qui vient de jouer, et l’y laisse tant que rien ne tourne', () => {
+    const still = new TableClock();
+    expect(mesh(still, 'clock-rocker').rotation.z).toBe(0);
+
+    // C'est aux blancs : les noirs viennent d'appuyer.
+    for (const [running, other] of [['w', 'b'], ['b', 'w']] as const) {
+      clock.show({ w: 60_000, b: 60_000 }, running);
+      const [up, down] = [endFor(running), endFor(other)];
+      expect(up - down).toBeGreaterThan(0.005);
+      clock.show({ w: 60_000, b: 60_000 }, null);
+      expect([endFor(running), endFor(other)]).toEqual([up, down]);
+    }
+  });
+
+  it('garde la bascule au-dessus du toit, et sous la hauteur que les pièces évitent', () => {
+    for (const running of ['w', 'b'] as const) {
+      clock.show({ w: 0, b: 0 }, running);
+      const { min, max } = boxOf(rocker);
+      expect(max.y).toBeLessThanOrEqual(TABLE.height + CLOCK.height);
+      const along = { x: 0, z: 0.04 };
+      for (const side of [-1, 1]) {
+        const eye = new Vector3(CLOCK.x + along.x, min.y, side * along.z);
+        const [wood] = new Raycaster(eye, new Vector3(0, -1, 0)).intersectObject(mesh(clock, 'clock-body'));
+        expect(wood?.distance).toBeGreaterThan(0);
+      }
+      // Ce qu'une main ou une pièce évite l'entoure : chacun de ses points y est.
+      const vertices = rocker.geometry.getAttribute('position');
+      for (let index = 0; index < vertices.count; index += 1) {
+        const at = rocker.localToWorld(new Vector3().fromBufferAttribute(vertices, index));
+        at.y -= TABLE.height;
+        expect(clock.depthAt(at, 1e-3)).toBeGreaterThan(0);
+      }
+    }
+  });
+});
+
 describe('topUnder', () => {
   it('monte jusqu’en haut de la pendule sous une pièce qui la touche, et nulle part ailleurs', () => {
     const clock = new TableClock();
