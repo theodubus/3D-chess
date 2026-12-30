@@ -50,7 +50,8 @@ export const MEASURES = {
   'Un bras qui ne joue pas lève le coude': { most: 0.2, unit: 's' },
   // Autant que le demandent, au plus, les gestes de tous les jours (Ryu et al., 1991).
   'Un poignet se casse': { most: 60, unit: '°' },
-  'Un doigt se plie trop': { most: 0, unit: '°' },
+  // Au-delà de ce que plie une vraie main ; cinq degrés de plus ne se voient pas.
+  'Un doigt se plie trop': { most: 5, unit: '°' },
 } as const;
 export type MeasureName = keyof typeof MEASURES;
 
@@ -75,12 +76,12 @@ const SIDES = [['right', 'main droite'], ['left', 'main gauche']] as const;
 const PLAYERS = [['w', 'blancs'], ['b', 'noirs']] as const;
 
 // Jusqu'où va chaque articulation d'une main, en degrés, à la base puis aux deux plis : passé cela, le doigt a l'air cassé.
-// Cinquante et quatre-vingts aux deux plis d'un vrai pouce (AAOS), cent au premier pli des doigts (AMA) ; quinze et dix de
-// plus ici, ce que demandent un instant une main ouverte autour d'une tour, et des doigts qui se replient sous la paume. À la base,
-// quatre-vingt-dix : un doigt n'y repart jamais vers le poignet.
+// Cinquante et quatre-vingts aux deux plis d'un vrai pouce (AAOS), cent au premier pli des doigts (AMA) ; dix et cinq de plus
+// ici, ce que demandent un instant une main ouverte autour d'une tour, et des doigts qui se replient sous la paume. À la
+// base, quatre-vingt-dix : un doigt n'y repart jamais vers le poignet.
 const FINGERS = [
-  { name: 'pouce', most: [90, 65, 80] },
-  ...['index', 'majeur', 'annulaire', 'auriculaire'].map((name) => ({ name, most: [90, 110, 80] })),
+  { name: 'pouce', most: [90, 60, 80] },
+  ...['index', 'majeur', 'annulaire', 'auriculaire'].map((name) => ({ name, most: [90, 105, 80] })),
 ] as const;
 const JOINTS = ['à la base', 'au premier pli', 'au second pli'];
 
