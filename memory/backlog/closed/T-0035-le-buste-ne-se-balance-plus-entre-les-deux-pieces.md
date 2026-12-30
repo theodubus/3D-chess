@@ -1,7 +1,7 @@
 <!-- socle: couche=backlog zone=publique -->
 # T-0035 — Le buste ne se balance plus entre les deux pièces d'une prise
 
-> statut : ouvert · origine : J-2026-12-30-S · besoin : B-0004 · lu : backlog@3796c6fe
+> statut : fait · origine : J-2026-12-30-S · besoin : B-0004 · lu : backlog@3796c6fe · ref : J-2026-12-30-U
 
 Théo, à 4. fxg7 de la partie des coups spéciaux : « le personnage blanc se balance très rapidement avant arrière avant pendant la prise sans raison (et ne le fait pas pour la prise juste après) ».
 
@@ -11,6 +11,6 @@ aussi être très différente de celle qui vient de poser (`src/scene/hold.ts`).
 
 ## Fait quand
 
-- [ ] un test compte les allers et retours de la tête à chaque coup des cinq parties, avec une limite écrite et justifiée, et 4. fxg7 n'en fait pas ; il échoue sur le code d'avant
-- [ ] les parties entières passent toujours : rien ne se traverse, le poignet et la pièce prise tiennent leurs limites
-- [ ] 4. fxg7 est regardé en planche, de côté, avant et après
+- [x] un test compte les allers et retours de la tête à chaque coup des cinq parties, avec une limite écrite et justifiée, et 4. fxg7 n'en fait pas ; il échoue sur le code d'avant
+- [x] les parties entières passent toujours : rien ne se traverse, le poignet et la pièce prise tiennent leurs limites
+- [x] 4. fxg7 est regardé en planche, de côté, avant et après
