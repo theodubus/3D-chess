@@ -5,9 +5,9 @@ Réécrit au fil du travail et borné. Ce qui en sort s'archive dans le journal.
 
 ## En cours
 
-L-0017, dans la pull request 25. Faits : la commande `look:motion` (T-0041), la main qui ne recule plus pendant une prise (T-0039), la main posée au repos (T-0040), l'essai en direct jusqu'à sa vraie fin (T-0043, à clore quand la CI l'a joué). T-0042 est chez un sous-agent : ce que la mesure nomme encore, corrigé ou écarté avec sa raison.
+L-0017, dans la pull request 25. Faits : la commande `look:motion` (T-0041), la main qui ne recule plus pendant une prise (T-0039), la main posée au repos (T-0040), l'essai en direct jusqu'à sa vraie fin (T-0043). T-0042 est chez un sous-agent : ce que la mesure nomme encore, corrigé ou écarté avec sa raison.
 
-Attend Théo : D-0022, une ligne d'un test qui exigeait le recul de la main. Rien ne se fusionne avant sa réponse.
+Théo a accepté la ligne de test changée (D-0022) : le lot se fusionne une fois T-0042 intégrée et le tout relu.
 
 ## Prochaines étapes
 
