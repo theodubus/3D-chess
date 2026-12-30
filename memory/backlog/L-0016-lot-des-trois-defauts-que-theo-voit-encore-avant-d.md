@@ -5,3 +5,9 @@
 
 Ce que Théo voit encore dans la page en ligne, le poignet et la pièce prise corrigés : le buste qui se balance à 4. fxg7, la main au repos qui flotte, la partie en direct qui perd au temps quand il quitte l'onglet.
 Avec eux, le code et les tests qu'il accepte de retirer (D-0020). Les trois premiers touchent le corps et ses mains ; la pause touche la page et le direct. À la fin, Théo a le lien, et la question du niveau 2.
+
+## Revues
+
+### Passe 1 — 2026-12-30
+
+Commits : 64255e4..b88dae5
