@@ -1,0 +1,994 @@
+diff --git a/src/zz/chin.test.ts b/src/zz/chin.test.ts
+new file mode 100644
+index 0000000..114e6eb
+--- /dev/null
++++ b/src/zz/chin.test.ts
+@@ -0,0 +1,35 @@
++import { it } from 'vitest';
++import { appendFileSync } from 'node:fs';
++import { Triangle, Vector3 } from 'three';
++import { loadPlayerModel, seeSkin, boneAt } from '../../test/player-model';
++import { isSkinned } from '../scene/skeleton';
++import { positionOf } from '../game/position';
++import { CHIN_REST, SIDE_REST, REST } from '../scene/seat';
++import { EXAMPLES } from '../game/examples';
++import { Chess, Playback, STEP_SECONDS, SeatedTable, readPgn } from './common';
++const log = (...a: unknown[]) => { appendFileSync('/tmp/revue-IBYmKe/chin.txt', a.join(' ') + '\n'); };
++const model = await loadPlayerModel();
++/** La peau du tronc et de la tête, telle que dessinée, et de combien chaque point de la main est derrière elle. */
++function through(t: SeatedTable, who: 'white' | 'black'): { d: number; at: string } {
++  const body = t[who]; body.updateMatrixWorld(true); const tris: Triangle[] = [];
++  body.traverse((part) => { if (!isSkinned(part)) return; const g = part.geometry; const { position, skinIndex, skinWeight } = g.attributes; const n = g.index?.count ?? position!.count;
++    const bone = (v: number) => { const w = [0, 1, 2, 3].map((k) => skinWeight!.getComponent(v, k)); return part.skeleton.bones[skinIndex!.getComponent(v, w.indexOf(Math.max(...w)))]!.name.replace('DEF-', ''); };
++    const at = (v: number) => part.getVertexPosition(v, new Vector3()).applyMatrix4(part.matrixWorld);
++    for (let i = 0; i < n; i += 3) { const vs = [0, 1, 2].map((k) => g.index?.getX(i + k) ?? i + k); if (vs.every((v) => /^(hips|spine|neck|head|shoulder)/.test(bone(v)))) tris.push(new Triangle(at(vs[0]!), at(vs[1]!), at(vs[2]!))); } });
++  let d = 0; let at = ''; const c = new Vector3(); const n = new Vector3(); const best = new Vector3();
++  seeSkin(body, (p, bone) => { if (!/^(forearm|hand|f_|thumb|palm).*L/.test(bone)) return; let near = Infinity; let tri: Triangle | undefined; for (const u of tris) { u.closestPointToPoint(p, c); const e = c.distanceTo(p); if (e < near) { near = e; tri = u; best.copy(c); } } if (!tri || near > 0.06) return; tri.getNormal(n); if (p.clone().sub(best).dot(n) < 0 && near > d) { d = near; at = bone; } });
++  return { d, at };
++}
++it('x', () => {
++  const t = new SeatedTable(model, positionOf(new Chess())); let moment = ''; const worst: Record<string, [number, string]> = {};
++  for (let s = 0; s < 240 * 60; s += 1) {
++    t.live(); if (s % 24) continue; t.play.pose(); for (const [c, who] of [['w', 'white'], ['b', 'black']] as const) { const p = t.play.postureOf(c)!; if (p.left.chin === 0) continue; moment = `${who} ${p.left === CHIN_REST ? 'posée au menton' : 'en chemin'}`; const r = through(t, who); if (r.d > (worst[moment]?.[0] ?? 0)) worst[moment] = [r.d, `${r.at} à ${(s / 240).toFixed(1)} s`]; }
++  }
++  log(JSON.stringify(worst));
++}, 900_000);
++it('sauts', () => {
++  for (const ex of [0, 3]) { const game = readPgn(EXAMPLES[ex]!.pgn); const t = new SeatedTable(model, game.start); const pb = new Playback(t.play, game); t.play.pose(); t.scene.updateMatrixWorld(true);
++    const at = () => [t.white, t.black].flatMap((b) => ['handL', 'handR', 'head'].map((n) => boneAt(b, n))); let before = at(); let jump = 0; let where = ''; let until = 1; let k = 0;
++    for (let s = 0; !pb.atEnd || pb.moving || t.play.busy; s += 1) { until -= STEP_SECONDS; if (until <= 0) { k += 1; until = [0.15, 0.7, 1.3, 2.2, 0.4][k % 5]!; if (!pb.atEnd) pb.next(); } pb.advance(STEP_SECONDS); t.live(); if (s % 4) continue; t.play.pose(); t.scene.updateMatrixWorld(true); const now = at(); now.forEach((p, i) => { const d = p.distanceTo(before[i]!); if (d > jump) { jump = d; where = `${pb.ply?.san} ${i}`; } }); before = now; }
++    log(`partie ${ex}, « Suivant » pressé sans arrêt : plus grand saut entre deux images à 60 Hz ${(jump * 1000).toFixed(0)} mm (${where})`); }
++}, 900_000);
+diff --git a/src/zz/clockview.test.ts b/src/zz/clockview.test.ts
+new file mode 100644
+index 0000000..391070e
+--- /dev/null
++++ b/src/zz/clockview.test.ts
+@@ -0,0 +1,40 @@
++import { it } from 'vitest';
++import { appendFileSync } from 'node:fs';
++import { type Object3D, MathUtils, Raycaster, Vector3 } from 'three';
++import { loadPlayerModel, seeSkin } from '../../test/player-model';
++import { TableCamera } from '../scene/camera';
++import { SETTINGS } from '../scene/settings';
++import { CHIN_REST, REST, SIDE_REST } from '../scene/seat';
++import { positionOf } from '../game/position';
++import { Chess, SeatedTable, STEP_SECONDS } from './common';
++const log = (...a: unknown[]) => { appendFileSync('/tmp/revue-IBYmKe/clock.txt', a.join(' ') + '\n'); };
++const model = await loadPlayerModel();
++const PLACES = { chin: CHIN_REST, side: SIDE_REST, edge: REST.left } as const;
++it('x', () => {
++  for (const [w, b] of [['edge', 'edge'], ['chin', 'edge'], ['side', 'edge'], ['edge', 'chin'], ['edge', 'side'], ['chin', 'chin'], ['chin', 'side']] as const) {
++    const t = new SeatedTable(model, positionOf(new Chess()));
++    const { seats } = t.play as never as { seats: Record<string, { posture: { left: unknown }; habits: { place: string; hand: number } }> };
++    seats.w!.posture.left = PLACES[w]; seats.b!.posture.left = PLACES[b]; seats.w!.habits.place = w; seats.b!.habits.place = b; seats.w!.habits.hand = 99; seats.b!.habits.hand = 99;
++    for (let s = 0; s < 1; s += STEP_SECONDS) t.live();
++    t.play.pose(); t.scene.updateMatrixWorld(true);
++    const heads: Vector3[] = []; const hands: Vector3[] = [];
++    for (const body of [t.white, t.black]) seeSkin(body, (at, bone) => { if (bone === 'head') heads.push(at.clone()); if (/^(hand|f_|thumb)/.test(bone)) hands.push(at.clone()); });
++    for (const [vn, view] of [['Près', SETTINGS.near], ['Loin', SETTINGS.far]] as const) for (const [sn, aspect] of [['pixel7', 412 / 694], ['ordi', 1280 / 626], ['iphone', 390 / 640], ['étroit', 360 / 700], ['paysage', 850 / 300]] as const) {
++      const cam = new TableCamera(view); cam.resize(aspect); cam.updateMatrixWorld(true);
++      const seen = (ps: Vector3[]) => ps.filter((p) => { const q = p.clone().project(cam); return Math.max(Math.abs(q.x), Math.abs(q.y)) < 1; }).length / ps.length;
++      const res: string[] = [];
++      for (const name of ['white-dial', 'black-dial']) {
++        const dial = t.scene.getObjectByName(name)!.getObjectByName('panel') as Object3D;
++        const c = new Raycaster(); c.camera = cam; let [n, h, ang] = [0, 0, 0];
++        const normal = new Vector3(0, 0, 1).transformDirection(dial.matrixWorld);
++        for (const x of [-0.04, -0.03, -0.02, -0.01, 0, 0.01, 0.02, 0.03, 0.04]) for (const y of [-0.015, -0.007, 0, 0.007, 0.015]) {
++          const at = dial.localToWorld(new Vector3(x, y, 0.001)); const to = at.clone().sub(cam.position);
++          c.set(cam.position, to.clone().normalize()); c.far = to.length() - 0.003; n += 1; if (c.intersectObjects([t.pieces, t.white, t.black], true).length) h += 1;
++          ang = Math.max(ang, MathUtils.radToDeg(normal.angleTo(to.negate())));
++        }
++        res.push(`${name} caché ${(100 * h / n).toFixed(0)}% angle ${ang.toFixed(0)}`);
++      }
++      log(`blancs ${w} noirs ${b} ${vn} ${sn}: têtes ${seen(heads).toFixed(2)} mains ${seen(hands).toFixed(2)} ${res.join(' ')}`);
++    }
++  }
++}, 600_000);
+diff --git a/src/zz/common.ts b/src/zz/common.ts
+new file mode 100644
+index 0000000..369e7f0
+--- /dev/null
++++ b/src/zz/common.ts
+@@ -0,0 +1,68 @@
++import { Chess } from 'chess.js';
++import { type Object3D, Vector3 } from 'three';
++import { SeatedTable, KINDS } from '../../test/seated-table';
++import { type Game, readPgn } from '../game/pgn';
++import { Playback } from '../game/playback';
++import { STEP_SECONDS } from '../game/steps';
++import { TABLE } from '../scene/table';
++
++export const TOL: Record<string, number> = { things: 0.003, self: 0.003, trunk: 0.003, arms: 0.00001, rival: 0.00001, held: 0.003 };
++
++export function rng(seed: number): () => number {
++  let a = seed >>> 0;
++  return () => {
++    a = (a + 0x6d2b79f5) >>> 0;
++    let t = a;
++    t = Math.imul(t ^ (t >>> 15), t | 1);
++    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
++    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
++  };
++}
++
++/** Une partie au hasard, un peu gourmande. */
++export function randomGame(seed: number, plies: number, fen?: string): Game {
++  const next = rng(seed);
++  const chess = fen ? new Chess(fen) : new Chess();
++  for (let ply = 0; ply < plies && !chess.isGameOver(); ply += 1) {
++    const moves = chess.moves({ verbose: true });
++    const caps = moves.filter((m) => m.isCapture() || m.isPromotion() || m.isKingsideCastle() || m.isQueensideCastle());
++    const pool = caps.length > 0 && next() < 0.45 ? caps : moves;
++    chess.move(pool[Math.floor(next() * pool.length)]!);
++  }
++  return readPgn(chess.pgn());
++}
++
++export interface Hit { ply: string; kind: string; depth: number; at: string }
++
++/** Ce que la pièce en l'air traverse : le tronc ou la tête de chacun. */
++export function heldThroughBodies(table: SeatedTable): number {
++  let depth = 0;
++  const at = new Vector3();
++  for (const mesh of table.pieces.inAir) {
++    if (mesh.scale.x === 0) continue;
++    const { position } = mesh.geometry.attributes;
++    for (let v = 0; v < position!.count; v += 7) {
++      at.fromBufferAttribute(position!, v).applyEuler(mesh.rotation).add(mesh.position);
++      at.y += TABLE.height;
++      depth = Math.max(depth, table.white.trunkDepthAt(at));
++      at.set(-at.x, at.y, -at.z);
++      depth = Math.max(depth, table.black.trunkDepthAt(at));
++    }
++  }
++  return depth;
++}
++
++export function reset(table: SeatedTable): void {
++  for (const kind of KINDS) table.worst[kind] = { depth: 0, at: '' };
++}
++
++export function collect(table: SeatedTable, ply: string, hits: Hit[]): void {
++  for (const kind of KINDS) {
++    const { depth, at } = table.worst[kind];
++    if (depth > TOL[kind]!) hits.push({ ply, kind, depth: Math.round(depth * 1e5) / 100, at });
++  }
++  reset(table);
++}
++
++export { Playback, STEP_SECONDS, SeatedTable, KINDS, readPgn, Chess };
++export type { Game, Object3D };
+diff --git a/src/zz/detail.ts b/src/zz/detail.ts
+new file mode 100644
+index 0000000..f00dd72
+--- /dev/null
++++ b/src/zz/detail.ts
+@@ -0,0 +1,32 @@
++import { Vector3 } from 'three';
++import type { SeatedTable } from '../../test/seated-table';
++import { TABLE } from '../scene/table';
++import type { PieceMesh } from '../scene/pieces';
++import { BOARD, BOARD_SIDE } from '../scene/board';
++/** Ce que chaque main touche, chose par chose, au-delà de `over`. */
++export function detail(table: SeatedTable, over = 0.003): string[] {
++  table.play.pose();
++  const p = table.pieces as never as { standing: Map<string, PieceMesh>; rows: Record<string, (PieceMesh | undefined)[]>; inAir: PieceMesh[]; solid: (m: PieceMesh, at: Vector3, margin: number) => (at: Vector3) => number; obstacle?: { depthAt(at: Vector3, m: number): number } };
++  const things: [string, (at: Vector3) => number][] = [];
++  for (const [sq, m] of p.standing) if (!p.inAir.includes(m)) things.push([`${m.name}@${sq}`, p.solid(m, m.position, 0)]);
++  for (const c of ['w', 'b']) p.rows[c]!.forEach((m, i) => { if (m) things.push([`${m.name}@rang-${c}${i}`, p.solid(m, m.position, 0)]); });
++  p.inAir.forEach((m, i) => things.push([`${m.name}@air${i}(${m.position.toArray().map((v) => v.toFixed(3)).join()})`, p.solid(m, m.position, 0)]));
++  things.push(['pendule', (at) => p.obstacle?.depthAt(at, 0) ?? 0]);
++  things.push(['table/échiquier', (at) => {
++    const { x, y, z } = at;
++    if (y <= 0) return y > -TABLE.topThickness ? Math.max(0, Math.min(TABLE.width / 2 - Math.abs(x), TABLE.depth / 2 - Math.abs(z), -y)) : 0;
++    if (y <= BOARD.thickness) return Math.max(0, Math.min(BOARD_SIDE / 2 - Math.max(Math.abs(x), Math.abs(z)), BOARD.thickness - y));
++    return 0;
++  }]);
++  const res: string[] = [];
++  const seen = new Vector3();
++  for (const [body, turn, who] of [[table.white, 1, 'blancs'], [table.black, -1, 'noirs']] as const) for (const side of ['right', 'left'] as const) {
++    const worst = new Map<string, { d: number; at: string }>();
++    body.feel(side, (q) => {
++      seen.set(turn * q.x, q.y - TABLE.height, turn * q.z);
++      for (const [name, f] of things) { const d = f(seen); if (d > over && d > (worst.get(name)?.d ?? 0)) worst.set(name, { d, at: seen.toArray().map((v) => v.toFixed(3)).join() }); }
++    });
++    for (const [name, { d, at }] of worst) res.push(`${who} ${side} dans ${name}: ${(d * 1000).toFixed(1)} mm (${at})`);
++  }
++  return res;
++}
+diff --git a/src/zz/elbow.test.ts b/src/zz/elbow.test.ts
+new file mode 100644
+index 0000000..62adc65
+--- /dev/null
++++ b/src/zz/elbow.test.ts
+@@ -0,0 +1,24 @@
++import { it } from 'vitest';
++import { appendFileSync } from 'node:fs';
++import { loadPlayerModel, boneAt } from '../../test/player-model';
++import { EXAMPLES } from '../game/examples';
++import { SIDE_REST } from '../scene/seat';
++import { Chess, Playback, STEP_SECONDS, SeatedTable, readPgn } from './common';
++import { GAMES } from './games';
++import { trips } from './trace';
++const log = (...a: unknown[]) => { appendFileSync('/tmp/revue-IBYmKe/elbow.txt', a.join(' ') + '\n'); };
++const model = await loadPlayerModel();
++const until = (pgn: string, i: number, move: string) => { const f = new Chess(); f.loadPgn(pgn); const c = new Chess(); f.history().slice(0, i).forEach((m) => c.move(m)); c.move(move); return c.pgn(); };
++const NAMES = ['forearmL', 'forearmR', 'handL', 'handR', 'head'];
++it('coudes', () => {
++  const runs: [string, string, boolean][] = [['Byrne–Fischer, 22... Bc3', until(GAMES.byrne!, 43, 'Bc3'), true], ['Byrne–Fischer, 9. Nd5', until(GAMES.byrne!, 16, 'Nd5'), true], ...EXAMPLES.map((e) => [e.name, e.pgn, false] as [string, string, boolean]), ...Object.entries(GAMES).map(([k, v]) => [k, v, false] as [string, string, boolean])];
++  for (const [name, pgn, one] of runs) {
++    const game = readPgn(pgn); const t = new SeatedTable(model, game.start); const pb = new Playback(t.play, game);
++    if (one) { const at = game.plies.length - 1; pb.goTo(at); for (let w = 0; w < 240 * 200 && t.play.postureOf(game.plies[at]!.color)!.left !== SIDE_REST; w += 1) t.live(); pb.next(); } else pb.play();
++    const see = () => { t.play.pose(); t.scene.updateMatrixWorld(true); return [t.white, t.black].flatMap((b) => NAMES.map((n) => boneAt(b, n))); };
++    let before = see(); const list: [number, string][] = [];
++    for (let s = 1; pb.moving || t.play.busy; s += 1) { pb.advance(STEP_SECONDS); t.live(); if (s % 4) continue; const now = see(); now.forEach((p, i) => { const d = p.distanceTo(before[i]!); if (d > 0.05) list.push([d, `${pb.ply?.number}${pb.ply?.color} ${pb.ply?.san} ${i < 5 ? 'blancs' : 'noirs'} ${NAMES[i % 5]} pas ${s} ${(d * 1000).toFixed(0)} mm ${list.length < 3 ? trips(t).replace(/\s+/g, ' ') : ''}`]); }); before = now; }
++    list.sort((a, b) => b[0] - a[0]);
++    log(name, ':', list.length, 'sauts de plus de 5 cm entre deux images à 60 Hz ;', list.slice(0, 4).map(([, x]) => x).join(' || '));
++  }
++}, 900_000);
+diff --git a/src/zz/exact.ts b/src/zz/exact.ts
+new file mode 100644
+index 0000000..b3bf4e4
+--- /dev/null
++++ b/src/zz/exact.ts
+@@ -0,0 +1,44 @@
++import { Triangle, Vector3, type Object3D } from 'three';
++import { isSkinned } from '../scene/skeleton';
++/** Les triangles de la peau d'un corps, tels que three.js les dessine ; `only` choisit les os. */
++export function skinTriangles(body: Object3D): Triangle[] {
++  body.updateMatrixWorld(true);
++  const out: Triangle[] = [];
++  body.traverse((part) => {
++    if (!isSkinned(part)) return;
++    const g = part.geometry; const p = g.attributes.position!;
++    const at = Array.from({ length: p.count }, (_, v) => part.getVertexPosition(v, new Vector3()).applyMatrix4(part.matrixWorld));
++    const n = g.index?.count ?? p.count;
++    for (let i = 0; i < n; i += 3) out.push(new Triangle(...([0, 1, 2].map((k) => at[g.index?.getX(i + k) ?? i + k]!) as [Vector3, Vector3, Vector3])));
++  });
++  return out;
++}
++/** Enfoncement exact d'un point dans une maille fermée : 0 dehors (nombre d'enroulement), sinon la distance à la surface. */
++export function exactDepth(tris: Triangle[], at: Vector3): number {
++  let w = 0; let best = Infinity; const c = new Vector3(); const A = new Vector3(); const B = new Vector3(); const C = new Vector3();
++  for (const t of tris) {
++    A.copy(t.a).sub(at); B.copy(t.b).sub(at); C.copy(t.c).sub(at);
++    const [a, b, d] = [A.length(), B.length(), C.length()];
++    w += 2 * Math.atan2(A.dot(c.copy(B).cross(C)), a * b * d + A.dot(B) * d + B.dot(C) * a + C.dot(A) * b);
++    t.closestPointToPoint(at, c); best = Math.min(best, c.distanceTo(at));
++  }
++  return Math.abs(w) / (4 * Math.PI) > 0.5 ? best : 0;
++}
++/** Arêtes de l'un qui percent un triangle de l'autre, dans une boîte : vrai croisement de surfaces. */
++export function crossings(a: Triangle[], b: Triangle[]): number {
++  const big = b.map((t) => ({ t, lo: t.a.clone().min(t.b).min(t.c), hi: t.a.clone().max(t.b).max(t.c) }));
++  const lo = new Vector3(Infinity, Infinity, Infinity); const hi = lo.clone().negate();
++  for (const { lo: l, hi: h } of big) { lo.min(l); hi.max(h); }
++  let n = 0; const e1 = new Vector3(); const e2 = new Vector3(); const d = new Vector3(); const p = new Vector3(); const q = new Vector3(); const s = new Vector3();
++  for (const t of a) for (const [x, y] of [[t.a, t.b], [t.b, t.c], [t.c, t.a]] as const) {
++    const mx = x.clone().max(y); const mn = x.clone().min(y);
++    if (mx.x < lo.x || mn.x > hi.x || mx.y < lo.y || mn.y > hi.y || mx.z < lo.z || mn.z > hi.z) continue;
++    for (const { t: u, lo: l, hi: h } of big) {
++      if (mx.x < l.x || mn.x > h.x || mx.y < l.y || mn.y > h.y || mx.z < l.z || mn.z > h.z) continue;
++      d.copy(y).sub(x); e1.copy(u.b).sub(u.a); e2.copy(u.c).sub(u.a); p.copy(d).cross(e2); const det = e1.dot(p); if (Math.abs(det) < 1e-14) continue;
++      s.copy(x).sub(u.a); const uu = s.dot(p) / det; if (uu < 0 || uu > 1) continue; q.copy(s).cross(e1); const vv = d.dot(q) / det; if (vv < 0 || uu + vv > 1) continue;
++      const tt = e2.dot(q) / det; if (tt >= 0 && tt <= 1) n += 1;
++    }
++  }
++  return n;
++}
+diff --git a/src/zz/fuzz-a.test.ts b/src/zz/fuzz-a.test.ts
+new file mode 100644
+index 0000000..f611d07
+--- /dev/null
++++ b/src/zz/fuzz-a.test.ts
+@@ -0,0 +1,36 @@
++import { it } from 'vitest';
++import { appendFileSync } from 'node:fs';
++import { loadPlayerModel } from '../../test/player-model';
++import { Playback, STEP_SECONDS, SeatedTable, type Hit, collect, heldThroughBodies, randomGame } from './common';
++const model = await loadPlayerModel();
++const [from, count] = (process.env.SEEDS ?? '1,2').split(',').map(Number) as [number, number];
++const speed = Number(process.env.SPEED ?? 1);
++const out = process.env.OUT ?? '/tmp/revue-IBYmKe/a.jsonl';
++const PLIES = Number(process.env.PLIES ?? 60);
++it.each(Array.from({ length: count }, (_, i) => from + i))('graine %i', (seed) => {
++  const game = randomGame(seed, PLIES);
++  const table = new SeatedTable(model, game.start);
++  const { play } = table;
++  const pb = new Playback(play, game);
++  pb.speed = speed; play.speed = speed;
++  pb.play();
++  const hits: Hit[] = [];
++  let slow = 0; let slowAt = ''; let worstHeld = 0; let heldAt = '';
++  let last = pb.ply;
++  let label = 'départ';
++  let n = 0;
++  for (let step = 0; pb.moving || play.busy; step += 1) {
++    const t = performance.now();
++    pb.advance(STEP_SECONDS);
++    table.live();
++    const took = performance.now() - t;
++    if (pb.ply !== last) { collect(table, label, hits); last = pb.ply; n += 1; label = `${pb.ply!.number}${pb.ply!.color} ${pb.ply!.san}`; }
++    if (took > slow) { slow = took; slowAt = label; }
++    if (step % (play.busy ? 4 : 24) > 0) continue;
++    table.measure(label);
++    const h = heldThroughBodies(table);
++    if (h > worstHeld) { worstHeld = h; heldAt = label; }
++  }
++  collect(table, label, hits);
++  appendFileSync(out, JSON.stringify({ seed, speed, plies: n, slow: Math.round(slow), slowAt, held: Math.round(worstHeld * 1e4) / 10, heldAt, hits }) + '\n');
++}, 600_000);
+diff --git a/src/zz/fuzz-b.test.ts b/src/zz/fuzz-b.test.ts
+new file mode 100644
+index 0000000..17a9ee9
+--- /dev/null
++++ b/src/zz/fuzz-b.test.ts
+@@ -0,0 +1,84 @@
++import { it } from 'vitest';
++import { Vector3 } from 'three';
++import { appendFileSync } from 'node:fs';
++import { loadPlayerModel } from '../../test/player-model';
++import { gesturesOf } from '../game/gestures';
++import { positionOf } from '../game/position';
++import { CHIN_REST, REST, SIDE_REST } from '../scene/seat';
++import { Chess, STEP_SECONDS, SeatedTable, type Hit, collect, heldThroughBodies, rng } from './common';
++const model = await loadPlayerModel();
++const out = process.env.OUT ?? '/tmp/revue-IBYmKe/b.jsonl';
++const PLACES = { chin: CHIN_REST, side: SIDE_REST, edge: REST.left } as const;
++type P = keyof typeof PLACES;
++const NAMES: P[] = ['chin', 'side', 'edge'];
++const kind = process.env.KIND ?? 'corner';
++const [part, parts] = (process.env.PART ?? '0/1').split('/').map(Number) as [number, number];
++
++interface Case { fen: string; move: { from: string; to: string; promotion?: string }; own: P; facing: P }
++const cases: Case[] = [];
++const flip = (sq: string) => `${sq[0]}${9 - Number(sq[1])}`;
++const other = (c: 'w' | 'b') => (c === 'w' ? 'b' : 'w');
++function build(color: 'w' | 'b', put: [string, string, boolean][], castling = '-'): string {
++  // [type, case vue des blancs, à moi]
++  const chess = new Chess(); chess.clear();
++  for (const [type, square, mine] of put) chess.put({ type: type as never, color: mine ? color : other(color) }, (color === 'w' ? square : flip(square)) as never);
++  const f = chess.fen().split(' ');
++  f[1] = color; f[2] = castling; 
++  return f.join(' ');
++}
++for (const color of ['w', 'b'] as const) for (const own of NAMES) for (const facing of NAMES) {
++  const at = (sq: string) => (color === 'w' ? sq : flip(sq));
++  if (kind === 'corner') for (const file of 'abcdefgh') for (const taken of ['n', 'q', 'p'] as const) {
++    if (taken === 'p') continue;
++    const away = file < 'e' ? 'h' : 'a';
++    cases.push({ fen: build(color, [['k', `${away}1`, true], ['k', `${away}5`, false], ['q', `${file}5`, true], [taken, `${file}8`, false]]), move: { from: at(`${file}5`), to: at(`${file}8`) }, own, facing });
++  }
++  if (kind === 'promo') for (const file of 'abcdefgh') for (const cap of [false, true]) {
++    const away = file < 'e' ? 'h' : 'a';
++    const to = cap ? (file === 'h' ? 'g8' : `${String.fromCharCode(file.charCodeAt(0) + 1)}8`) : `${file}8`;
++    const put: [string, string, boolean][] = [['k', `${away}1`, true], ['k', `${away}4`, false], ['p', `${file}7`, true]];
++    if (cap) put.push(['r', to, false]);
++    cases.push({ fen: build(color, put), move: { from: at(`${file}7`), to: at(to), promotion: 'q' }, own, facing });
++  }
++  if (kind === 'castle') for (const wing of ['K', 'Q'] as const) for (const full of [0, 1, 2]) {
++    const put: [string, string, boolean][] = [['k', 'e1', true], ['r', wing === 'K' ? 'h1' : 'a1', true], ['k', 'e8', false]];
++    if (full > 0) for (const f of 'abcdefgh') put.push(['p', `${f}2`, true]);
++    if (full > 1) put.push(['b', 'e3', true], ['n', 'f3', true], ['n', 'c3', true], ['q', 'd3', true]);
++    cases.push({ fen: build(color, put, color === 'w' ? wing : wing.toLowerCase()), move: { from: at('e1'), to: at(wing === 'K' ? 'g1' : 'c1') }, own, facing });
++  }
++}
++if (kind === 'reach') for (const color of ['w', 'b'] as const) for (const own of NAMES) for (const file of 'abcdefgh') for (const rank of [3, 4, 5, 6, 7, 8]) {
++  const at = (sq: string) => (color === 'w' ? sq : flip(sq));
++  const away = file < 'e' ? 'h' : 'a';
++  const from = `${file}2`; const to = `${file}${rank}`;
++  if (color === 'b' && rank % 2) continue;
++  cases.push({ fen: build(color, [['k', `${away}1`, true], ['k', `${away}8`, false], ['r', from, true]]), move: { from: at(from), to: at(to) }, own, facing: 'edge' });
++}
++const mine = cases.filter((_, i) => i % parts === part);
++it('cas', () => {
++  for (const { fen, move, own, facing } of mine) {
++    const chess = new Chess(fen);
++    const table = new SeatedTable(model, positionOf(chess));
++    const { play } = table;
++    const color = chess.turn();
++    play.show(positionOf(chess), { w: [], b: [] }, color);
++    const seats = (play as never as { seats: Record<string, { posture: { left: unknown; gaze: Vector3 }; habits: { place: string; hand: number } }> }).seats;
++    for (const c of ['w', 'b']) {
++      const place = c === color ? own : facing;
++      seats[c]!.habits.place = place; seats[c]!.habits.hand = 3; seats[c]!.posture.left = PLACES[place];
++    }
++    for (let s = 0; s < 1; s += STEP_SECONDS) table.live();
++    const done = chess.move(move as never);
++    const gestures = gesturesOf(done);
++    const hits: Hit[] = [];
++    let step = 0; let slow = 0; let held = 0;
++    const pass = () => { table.live(); step += 1; if (step % 4 === 0) { table.measure(`pas ${step}`); held = Math.max(held, heldThroughBodies(table)); } };
++    gestures.forEach((g, i) => {
++      const t = performance.now(); play.begin(g, gestures[i + 1]); slow = Math.max(slow, performance.now() - t);
++      for (let end = false; !end;) { const t2 = performance.now(); end = play.step(); slow = Math.max(slow, performance.now() - t2); pass(); }
++    });
++    for (let s = 0; s < 1.5; s += STEP_SECONDS) pass();
++    collect(table, `${color} ${done.san}`, hits);
++    appendFileSync(out, JSON.stringify({ fen, san: done.san, own, facing, slow: Math.round(slow), held: Math.round(held * 1e4) / 10, hits }) + '\n');
++  }
++}, 3_000_000);
+diff --git a/src/zz/games.ts b/src/zz/games.ts
+new file mode 100644
+index 0000000..cd3a7e7
+--- /dev/null
++++ b/src/zz/games.ts
+@@ -0,0 +1,7 @@
++export const GAMES: Record<string, string> = {
++  topalov: '1. e4 d6 2. d4 Nf6 3. Nc3 g6 4. Be3 Bg7 5. Qd2 c6 6. f3 b5 7. Nge2 Nbd7 8. Bh6 Bxh6 9. Qxh6 Bb7 10. a3 e5 11. O-O-O Qe7 12. Kb1 a6 13. Nc1 O-O-O 14. Nb3 exd4 15. Rxd4 c5 16. Rd1 Nb6 17. g3 Kb8 18. Na5 Ba8 19. Bh3 d5 20. Qf4+ Ka7 21. Rhe1 d4 22. Nd5 Nbxd5 23. exd5 Qd6 24. Rxd4 cxd4 25. Re7+ Kb6 26. Qxd4+ Kxa5 27. b4+ Ka4 28. Qc3 Qxd5 29. Ra7 Bb7 30. Rxb7 Qc4 31. Qxf6 Kxa3 32. Qxa6+ Kxb4 33. c3+ Kxc3 34. Qa1+ Kd2 35. Qb2+ Kd1 36. Bf1 Rd2 37. Rd7 Rxd7 38. Bxc4 bxc4 39. Qxh8 Rd3 40. Qa8 c3 41. Qa4+ Ke1 42. f4 f5 43. Kc1 Rd2 44. Qa7 1-0',
++  byrne: '1. Nf3 Nf6 2. c4 g6 3. Nc3 Bg7 4. d4 O-O 5. Bf4 d5 6. Qb3 dxc4 7. Qxc4 c6 8. e4 Nbd7 9. Rd1 Nb6 10. Qc5 Bg4 11. Bg5 Na4 12. Qa3 Nxc3 13. bxc3 Nxe4 14. Bxe7 Qb6 15. Bc4 Nxc3 16. Bc5 Rfe8+ 17. Kf1 Be6 18. Bxb6 Bxc4+ 19. Kg1 Ne2+ 20. Kf1 Nxd4+ 21. Kg1 Ne2+ 22. Kf1 Nc3+ 23. Kg1 axb6 24. Qb4 Ra4 25. Qxb6 Nxd1 26. h3 Rxa2 27. Kh2 Nxf2 28. Re1 Rxe1 29. Qd8+ Bf8 30. Nxe1 Bd5 31. Nf3 Ne4 32. Qb8 b5 33. h4 h5 34. Ne5 Kg7 35. Kg1 Bc5+ 36. Kf1 Ng3+ 37. Ke1 Bb4+ 38. Kd1 Bb3+ 39. Kc1 Ne2+ 40. Kb1 Nc3+ 41. Kc1 Rc2# 0-1',
++  spassky: '1. c4 e6 2. Nf3 d5 3. d4 Nf6 4. Nc3 Be7 5. Bg5 O-O 6. e3 h6 7. Bh4 b6 8. cxd5 Nxd5 9. Bxe7 Qxe7 10. Nxd5 exd5 11. Rc1 Be6 12. Qa4 c5 13. Qa3 Rc8 14. Bb5 a6 15. dxc5 bxc5 16. O-O Ra7 17. Be2 Nd7 18. Nd4 Qf8 19. Nxe6 fxe6 20. e4 d4 21. f4 Qe7 22. e5 Rb8 23. Bc4 Kh8 24. Qh3 Nf8 25. b3 a5 26. f5 exf5 27. Rxf5 Nh7 28. Rcf1 Qd8 29. Qg3 Re7 30. h4 Rbb7 31. e6 Rbc7 32. Qe5 Qe8 33. a4 Qd8 34. R1f2 Qe8 35. R2f3 Qd8 36. Bd3 Qe8 37. Qe4 Nf6 38. Rxf6 gxf6 39. Rxf6 Kg8 40. Bc4 Kh8 41. Qf4 1-0',
++  thomas: '1. d4 e6 2. Nf3 f5 3. Nc3 Nf6 4. Bg5 Be7 5. Bxf6 Bxf6 6. e4 fxe4 7. Nxe4 b6 8. Ne5 O-O 9. Bd3 Bb7 10. Qh5 Qe7 11. Qxh7+ Kxh7 12. Nxf6+ Kh6 13. Neg4+ Kg5 14. h4+ Kf4 15. g3+ Kf3 16. Be2+ Kg2 17. Rh2+ Kg1 18. Kd2# 1-0',
++  rubinstein: '1. d4 d5 2. Nf3 e6 3. e3 c5 4. c4 Nc6 5. Nc3 Nf6 6. dxc5 Bxc5 7. a3 a6 8. b4 Bd6 9. Bb2 O-O 10. Qd2 Qe7 11. Bd3 dxc4 12. Bxc4 b5 13. Bd3 Rd8 14. Qe2 Bb7 15. O-O Ne5 16. Nxe5 Bxe5 17. f4 Bc7 18. e4 Rac8 19. e5 Bb6+ 20. Kh1 Ng4 21. Be4 Qh4 22. g3 Rxc3 23. gxh4 Rd2 24. Qxd2 Bxe4+ 25. Qg2 Rh3 0-1',
++};
+diff --git a/src/zz/immortal.test.ts b/src/zz/immortal.test.ts
+new file mode 100644
+index 0000000..2ecfc5f
+--- /dev/null
++++ b/src/zz/immortal.test.ts
+@@ -0,0 +1,47 @@
++import { it } from 'vitest';
++import { appendFileSync } from 'node:fs';
++import { Vector3 } from 'three';
++import { loadPlayerModel } from '../../test/player-model';
++import { EXAMPLES } from '../game/examples';
++import { depthUnder } from '../scene/arm';
++import { CHIN_REST, REST, SIDE_REST } from '../scene/seat';
++import { Playback, STEP_SECONDS, SeatedTable, collect, readPgn, reset, type Hit } from './common';
++import { trips } from './trace';
++import { crossings, exactDepth, skinTriangles } from './exact';
++import { seeSkin } from '../../test/player-model';
++const log = (...a: unknown[]) => { appendFileSync('/tmp/revue-IBYmKe/immortal.txt', a.join(' ') + '\n'); };
++const model = await loadPlayerModel();
++const P = { chin: CHIN_REST, side: SIDE_REST, edge: REST.left } as const;
++const [ex, at] = [Number(process.env.EX ?? 0), Number(process.env.AT ?? 40)];
++const trace = process.env.TRACE;
++it('par les boutons : aller au coup, attendre, « Suivant »', () => {
++  for (const own of ['side', 'chin', 'edge'] as const) for (const facing of ['chin', 'side', 'edge'] as const) {
++    if (trace && trace !== `${own},${facing}`) continue;
++    const game = readPgn(EXAMPLES[ex]!.pgn);
++    const t = new SeatedTable(model, game.start);
++    const pb = new Playback(t.play, game);
++    pb.goTo(at);
++    const c = game.plies[at]!.color; const o = c === 'w' ? 'b' : 'w';
++    let waited = 0; let found = true;
++    while (t.play.postureOf(c)!.left !== P[own] || t.play.postureOf(o)!.left !== P[facing]) { t.live(); waited += STEP_SECONDS; if (waited > 1800) { found = false; break; } }
++    if (!found) { log(own, facing, 'jamais'); continue; }
++    pb.next();
++    const hits: Hit[] = [];
++    for (let s = 0, after = 0; after < 300; s += 1) {
++      pb.advance(STEP_SECONDS); t.live(); if (!pb.moving) after += 1; if (s % 4 === 0) t.measure(`pas ${s}`);
++      if (trace && s % 24 === 0) {
++        t.play.pose(); const seen = new Vector3(); let d = 0; let where = '';
++        for (const side of ['right', 'left'] as const) for (const one of ['right', 'left'] as const) { const cov = t.black.coverOf(one); t.white.feel(side, (p) => { const e = depthUnder(cov, seen.set(-p.x, p.y, -p.z)); if (e > d) { d = e; where = `blancs ${side} dans noirs ${one}`; } }); }
++        log(s, (d * 1000).toFixed(1), where, '\n      ' + trips(t));
++      }
++      if (trace && s % 6 === 0) {
++        t.play.pose(); t.scene.updateMatrixWorld(true); reset(t); t.measure('x'); const cap = t.worst.arms.depth;
++        if (cap > 0) { const [a, b] = [skinTriangles(t.white), skinTriangles(t.black)]; let e = 0; let who = '';
++          seeSkin(t.black, (p, bone) => { if (/^(forearm|hand|f_|thumb|palm|upper_arm)/.test(bone) && p.z < 0.2) { const x = exactDepth(a, p); if (x > e) { e = x; who = bone; } } });
++          log('  pas', s, 'capsule', (cap * 1000).toFixed(1), 'peau exacte', (e * 1000).toFixed(1), who, 'arêtes croisées', crossings(a, b)); }
++      }
++    }
++    collect(t, `${own}/${facing}`, hits);
++    log(game.plies[at]!.san, 'qui joue:', own, 'en face:', facing, 'attendu', waited.toFixed(0), 's', JSON.stringify(hits.map((h) => [h.kind, h.depth, h.at])));
++  }
++}, 600_000);
+diff --git a/src/zz/jump.test.ts b/src/zz/jump.test.ts
+new file mode 100644
+index 0000000..d717450
+--- /dev/null
++++ b/src/zz/jump.test.ts
+@@ -0,0 +1,28 @@
++import { it } from 'vitest';
++import { appendFileSync } from 'node:fs';
++import { Scene } from 'three';
++import { loadPlayerModel, boneAt } from '../../test/player-model';
++import { EXAMPLES } from '../game/examples';
++import { readPgn } from '../game/pgn';
++import { Playback } from '../game/playback';
++import { STEP_SECONDS } from '../game/steps';
++import { createPieces } from '../scene/pieces';
++import { seatPlayers } from '../scene/players';
++import { SeatedPlay } from '../scene/seated-play';
++import { TableClock } from '../scene/clock';
++import { GAMES } from './games';
++const OUT = process.env.OUT!;
++const model = await loadPlayerModel();
++const NAMES = ['forearmL', 'forearmR', 'handL', 'handR', 'head'];
++const all: Record<string, string> = { ...Object.fromEntries(EXAMPLES.map((e) => [e.name, e.pgn])), ...GAMES };
++it.each(Object.keys(all))('%s', (name) => {
++  const game = readPgn(all[name]!); const pieces = createPieces(game.start); const play = new SeatedPlay(pieces); pieces.obstacle = new TableClock();
++  const scene = new Scene(); const group = seatPlayers(model, play); scene.add(group);
++  const seats = ['white-seat', 'black-seat'].map((n) => group.getObjectByName(n)!);
++  const pb = new Playback(play, game); pb.play();
++  const see = () => { play.pose(); scene.updateMatrixWorld(true); return seats.flatMap((b) => NAMES.map((n) => boneAt(b, n))); };
++  let before = see(); const worst = new Map<string, number>();
++  for (let s = 1; pb.moving || play.busy; s += 1) { pb.advance(STEP_SECONDS); play.live(STEP_SECONDS); if (s % 4) continue; const now = see(); now.forEach((p, i) => { const d = p.distanceTo(before[i]!); const k = `${pb.ply?.number}${pb.ply?.color} ${pb.ply?.san} ${i < 5 ? 'blancs' : 'noirs'} ${NAMES[i % 5]}`; if (d > 0.05) worst.set(k, Math.max(worst.get(k) ?? 0, d)); }); before = now; }
++  const list = [...worst].sort((a, b) => b[1] - a[1]);
++  appendFileSync(OUT, `${name} (${game.plies.length}) : ${list.filter(([, d]) => d > 0.1).length} coups au-delà de 10 cm, ${list.length} au-delà de 5 ; ${list.slice(0, 6).map(([k, d]) => `${k} ${(d * 1000).toFixed(0)}`).join(' | ')}\n`);
++}, 900_000);
+diff --git a/src/zz/lean.test.ts b/src/zz/lean.test.ts
+new file mode 100644
+index 0000000..089af58
+--- /dev/null
++++ b/src/zz/lean.test.ts
+@@ -0,0 +1,23 @@
++import { it } from 'vitest';
++import { appendFileSync } from 'node:fs';
++import { Vector3 } from 'three';
++import { clone } from 'three/addons/utils/SkeletonUtils.js';
++import { loadPlayerModel } from '../../test/player-model';
++import { Body } from '../scene/body';
++import { MIDDLE } from '../scene/habits';
++import { EASY, handAt } from '../scene/grasp';
++import { REST, SIDE_REST, SUPPORT } from '../scene/seat';
++import { TABLE } from '../scene/table';
++import { BOARD, BOARD_SIDE } from '../scene/board';
++const log = (...a: unknown[]) => { appendFileSync('/tmp/revue-IBYmKe/lean.txt', a.join(' ') + '\n'); };
++const model = await loadPlayerModel();
++it('x', () => {
++  const body = new Body(clone(model), {});
++  for (const [name, left] of [['SIDE', SIDE_REST], ['REST', REST.left], ['APPUI', SUPPORT.left]] as const)
++    for (const x of [-0.19, -0.08, 0.03, 0.14, 0.19]) for (const z of [0.05, 0, -0.03, -0.05, -0.08, -0.11, -0.14, -0.19]) {
++      const p = { ...REST, left, right: handAt('right', new Vector3(x, 0.81, z), EASY, 0.012), lean: 10, gaze: MIDDLE, breath: 0 };
++      const lean = body.leanOf(p); body.pose(p); let d = 0;
++      body.feel('left', ({ x: a, y: b, z: c }) => { const y = b - TABLE.height; d = Math.max(d, y <= 0 ? (y > -TABLE.topThickness ? Math.min(TABLE.width / 2 - Math.abs(a), TABLE.depth / 2 - Math.abs(c), -y) : 0) : y <= BOARD.thickness ? Math.min(BOARD_SIDE / 2 - Math.max(Math.abs(a), Math.abs(c)), BOARD.thickness - y) : 0); });
++      if (d > 0.001) log(name, `main droite x ${x} z ${z} : dos ${lean.toFixed(1)}°, avant-bras gauche ${(d * 1000).toFixed(1)} mm dans la table ou l'échiquier`);
++    }
++}, 100_000);
+diff --git a/src/zz/legal.test.ts b/src/zz/legal.test.ts
+new file mode 100644
+index 0000000..be0129f
+--- /dev/null
++++ b/src/zz/legal.test.ts
+@@ -0,0 +1,41 @@
++import { it } from 'vitest';
++import type { Vector3 } from 'three';
++import { appendFileSync } from 'node:fs';
++import { loadPlayerModel } from '../../test/player-model';
++import { positionAfter, asideAfter } from '../game/pgn';
++import { gesturesOf } from '../game/gestures';
++import { EXAMPLES } from '../game/examples';
++import { CHIN_REST, REST, SIDE_REST } from '../scene/seat';
++import { Chess, STEP_SECONDS, SeatedTable, type Hit, collect, readPgn, rng } from './common';
++import { detail } from './detail';
++import { GAMES } from './games';
++const model = await loadPlayerModel();
++const out = process.env.OUT ?? '/tmp/revue-IBYmKe/legal.jsonl';
++const PLACES = { chin: CHIN_REST, side: SIDE_REST, edge: REST.left } as const;
++const [part, parts] = (process.env.PART ?? '0/1').split('/').map(Number) as [number, number];
++const PER = Number(process.env.PER ?? 3);
++const all: Record<string, string> = { ...GAMES, ...Object.fromEntries(EXAMPLES.map((e, i) => [`ex${i}`, e.pgn])) };
++const next = rng(Number(process.env.SEED ?? 7));
++interface C { name: string; i: number; move: string; own: 'side' | 'chin' | 'edge'; facing: 'side' | 'chin' | 'edge' }
++const cases: C[] = [];
++for (const name of Object.keys(all)) {
++  const full = new Chess(); full.loadPgn(all[name]!); const moves = full.history(); const c = new Chess();
++  moves.forEach((m, i) => { const legal = c.moves(); for (let k = 0; k < PER; k += 1) cases.push({ name, i, move: legal[Math.floor(next() * legal.length)]!, own: (process.env.OWN ?? 'side') as 'side', facing: (['side', 'chin', 'edge'] as const)[Math.floor(next() * 3)]! }); c.move(m); });
++}
++it('coups', () => {
++  for (const { name, i, move, own, facing } of cases.filter((_, k) => k % parts === part)) {
++    const game = readPgn(all[name]!); const full = new Chess(); full.loadPgn(all[name]!); const c = new Chess(); full.history().slice(0, i).forEach((m) => c.move(m));
++    const color = c.turn(); const fen = c.fen(); const done = c.move(move); const gestures = gesturesOf(done);
++    const table = new SeatedTable(model, game.start); const { play } = table;
++    play.show(positionAfter(game, i), asideAfter(game, i), color);
++    const { seats } = play as never as { seats: Record<string, { posture: { left: unknown; gaze: Vector3 }; habits: { place: string; hand: number } }> };
++    for (const s of ['w', 'b']) { const place = s === color ? own : facing; seats[s]!.habits.place = place; seats[s]!.habits.hand = 3; seats[s]!.posture.left = PLACES[place]; }
++    for (let s = 0; s < 0.5; s += STEP_SECONDS) table.live();
++    const hits: Hit[] = []; let step = 0; let over = 0; const what = new Set<string>();
++    const pass = () => { table.live(); step += 1; if (step % 6) return; const before = table.worst.things.depth; table.measure(`pas ${step}`); if (table.worst.things.depth > before && table.worst.things.depth > 0.003) detail(table).forEach((d) => what.add(d)); };
++    gestures.forEach((g, k) => { play.begin(g, gestures[k + 1]); for (let end = false; !end;) { end = play.step(); pass(); } });
++    for (let s = 0; s < 1; s += STEP_SECONDS) pass();
++    collect(table, '', hits);
++    appendFileSync(out, JSON.stringify({ name, i, fen, san: done.san, own, facing, slow: 0, held: 0, hits, what: [...what] }) + '\n');
++  }
++}, 3_000_000);
+diff --git a/src/zz/mash.test.ts b/src/zz/mash.test.ts
+new file mode 100644
+index 0000000..dcf4377
+--- /dev/null
++++ b/src/zz/mash.test.ts
+@@ -0,0 +1,40 @@
++import { it } from 'vitest';
++import { appendFileSync } from 'node:fs';
++import { loadPlayerModel, boneAt } from '../../test/player-model';
++import { EXAMPLES } from '../game/examples';
++import { Playback, STEP_SECONDS, SeatedTable, type Hit, collect, readPgn, rng } from './common';
++import { crossings, skinTriangles } from './exact';
++import { GAMES } from './games';
++const model = await loadPlayerModel();
++const out = '/tmp/revue-IBYmKe/mash.jsonl';
++const what = process.env.WHAT ?? 'speed2';
++const names = (process.env.ONLY ?? 'ex0,ex1,ex2,ex3,ex4').split(',');
++const seed = Number(process.env.SEED ?? 5);
++it.each(names)('%s', (name) => {
++  const pgn = name.startsWith('ex') ? EXAMPLES[Number(name.slice(2))]!.pgn : GAMES[name]!;
++  const game = readPgn(pgn); const t = new SeatedTable(model, game.start); const pb = new Playback(t.play, game);
++  const next = rng(seed); const hits: Hit[] = [];
++  if (what.startsWith('speed')) { pb.speed = Number(what.slice(5)); t.play.speed = pb.speed; }
++  if (what !== 'mash') pb.play();
++  let label = 'départ'; let last = pb.ply; let until = 0; let jump = 0; let jumpAt = ''; let slow = 0;
++  const at = () => [t.white, t.black].flatMap((b) => ['handL', 'handR'].map((n) => boneAt(b, n)));
++  let before = at(); let after = 0; const armsReal: string[] = [];
++  for (let step = 0; after < 480; step += 1) {
++    until -= STEP_SECONDS;
++    if (until <= 0) {
++      if (what === 'mash') { until = 0.1 + next() ** 2 * 3; if (!pb.atEnd) pb.next(); }
++      if (what === 'pause') { until = 0.1 + next() * 1.2; if (pb.playing) pb.pause(); else pb.play(); if (pb.atStart) pb.play(); }
++    }
++    const t0 = performance.now(); pb.advance(STEP_SECONDS); t.live(); slow = Math.max(slow, performance.now() - t0);
++    if (pb.ply !== last) { collect(t, label, hits); last = pb.ply; label = `${last!.number}${last!.color} ${last!.san}`; }
++    if (pb.atEnd && !t.play.busy && (!pb.moving)) after += 1; else after = 0;
++    if (what === 'pause' && pb.atEnd && !t.play.leading) until = 1e9;
++    if (step % 4) continue;
++    const old = t.worst.arms.depth;
++    t.measure(`pas ${step}`);
++    if (t.worst.arms.depth > old && armsReal.length < 6) { t.scene.updateMatrixWorld(true); const c = crossings(skinTriangles(t.white), skinTriangles(t.black)); if (c) armsReal.push(`${label}: ${c} arêtes`); }
++    const now = at(); now.forEach((p, i) => { const d = p.distanceTo(before[i]!); if (d > jump) { jump = d; jumpAt = label; } }); before = now;
++  }
++  collect(t, label, hits);
++  appendFileSync(out, JSON.stringify({ name, what, seed, plies: game.plies.length, slow: Math.round(slow), jump: Math.round(jump * 1000), jumpAt, armsReal, hits }) + '\n');
++}, 1_800_000);
+diff --git a/src/zz/opera.test.ts b/src/zz/opera.test.ts
+new file mode 100644
+index 0000000..ea6d2d6
+--- /dev/null
++++ b/src/zz/opera.test.ts
+@@ -0,0 +1,14 @@
++import { it } from 'vitest';
++import { appendFileSync } from 'node:fs';
++import { loadPlayerModel, boneAt } from '../../test/player-model';
++import { EXAMPLES } from '../game/examples';
++import { Playback, STEP_SECONDS, SeatedTable, readPgn } from './common';
++import { GAMES } from './games';
++import { trips } from './trace';
++const log = (...a: unknown[]) => { appendFileSync('/tmp/revue-IBYmKe/opera.txt', a.join(' ') + '\n'); };
++const model = await loadPlayerModel();
++it.each([['opéra', EXAMPLES[2]!.pgn, '16w'], ['byrne', GAMES.byrne!, '21b'], ['topalov', GAMES.topalov!, '44w']])('%s', (n, pgn, target) => {
++  const game = readPgn(pgn); const t = new SeatedTable(model, game.start); const pb = new Playback(t.play, game); pb.play(); let since = 0; let last = pb.ply; let prev: ReturnType<typeof boneAt> | undefined;
++  while (pb.moving || t.play.busy) { pb.advance(STEP_SECONDS); t.live(); since += 1; if (pb.ply !== last) { last = pb.ply; since = 0; } const l = `${last?.number}${last?.color}`; if (l !== target) { prev = undefined; continue; }
++    if (since % 4) continue; t.play.pose(); t.scene.updateMatrixWorld(true); const b = target.endsWith('w') ? t.white : t.black; const e = boneAt(b, 'forearmL'); if (prev && e.distanceTo(prev) > 0.02) log(n, l, last!.san, 'pas', since, `coude gauche +${(e.distanceTo(prev) * 1000).toFixed(0)} mm`, trips(t).split('\n')[target.endsWith('w') ? 0 : 1]!.trim(), t.play.leading?.holding ? 'pièce tenue' : ''); prev = e; }
++}, 600_000);
+diff --git a/src/zz/perf.test.ts b/src/zz/perf.test.ts
+new file mode 100644
+index 0000000..91b68db
+--- /dev/null
++++ b/src/zz/perf.test.ts
+@@ -0,0 +1,16 @@
++import { it } from 'vitest';
++import { appendFileSync } from 'node:fs';
++import { loadPlayerModel } from '../../test/player-model';
++import { EXAMPLES } from '../game/examples';
++import { Playback, STEP_SECONDS, SeatedTable, readPgn } from './common';
++import { GAMES } from './games';
++const model = await loadPlayerModel();
++it('perf', () => {
++  const per: number[] = []; const second: number[] = []; let max = 0; let at = '';
++  for (const pgn of [...EXAMPLES.map((e) => e.pgn), GAMES.byrne!]) {
++    const game = readPgn(pgn); const t = new SeatedTable(model, game.start); const pb = new Playback(t.play, game); pb.play(); let last = pb.ply; let first = true;
++    while (pb.moving) { const a = performance.now(); pb.advance(STEP_SECONDS); t.live(); const d = performance.now() - a; if (pb.ply !== last) { last = pb.ply; if (!first) { per.push(d); if (d > max) { max = d; at = `${last!.number}${last!.color} ${last!.san}`; } } first = false; } else if (d > 5) second.push(d); }
++  }
++  const q = (v: number[], p: number) => { const s = [...v].sort((a, b) => a - b); return s[Math.floor(p * (s.length - 1))]!.toFixed(0); };
++  appendFileSync('/tmp/revue-IBYmKe/perf.txt', `départs de coup ${per.length}: médiane ${q(per, 0.5)} ms, p90 ${q(per, 0.9)}, p99 ${q(per, 0.99)}, max ${max.toFixed(0)} (${at}); autres pas > 5 ms : ${second.length}, médiane ${q(second, 0.5)}, p90 ${q(second, 0.9)}, max ${q(second, 1)}\n`);
++}, 900_000);
+diff --git a/src/zz/plies.test.ts b/src/zz/plies.test.ts
+new file mode 100644
+index 0000000..f52b172
+--- /dev/null
++++ b/src/zz/plies.test.ts
+@@ -0,0 +1,42 @@
++import { it } from 'vitest';
++import type { Vector3 } from 'three';
++import { appendFileSync } from 'node:fs';
++import { loadPlayerModel } from '../../test/player-model';
++import { positionAfter, asideAfter } from '../game/pgn';
++import { EXAMPLES } from '../game/examples';
++import { CHIN_REST, REST, SIDE_REST } from '../scene/seat';
++import { STEP_SECONDS, SeatedTable, type Hit, collect, heldThroughBodies, readPgn } from './common';
++import { GAMES } from './games';
++const model = await loadPlayerModel();
++const out = process.env.OUT ?? '/tmp/revue-IBYmKe/plies.jsonl';
++const PLACES = { chin: CHIN_REST, side: SIDE_REST, edge: REST.left } as const;
++type P = keyof typeof PLACES;
++const NAMES: P[] = ['side', 'chin', 'edge'];
++const [part, parts] = (process.env.PART ?? '0/1').split('/').map(Number) as [number, number];
++const all: Record<string, string> = { ...GAMES, ...Object.fromEntries(EXAMPLES.map((e, i) => [`ex${i}`, e.pgn])) };
++const only = process.env.ONLY?.split(',');
++const cases: { name: string; i: number; own: P; facing: P }[] = [];
++for (const name of Object.keys(all)) if (!only || only.includes(name)) readPgn(all[name]!).plies.forEach((_, i) => { NAMES.forEach((own, k) => cases.push({ name, i, own, facing: NAMES[(k + i) % 3]! })); });
++const games = Object.fromEntries(Object.entries(all).map(([k, v]) => [k, readPgn(v)]));
++it('coups', () => {
++  for (const { name, i, own, facing } of cases.filter((_, k) => k % parts === part)) {
++    const game = games[name]!;
++    const ply = game.plies[i]!;
++    const table = new SeatedTable(model, game.start);
++    const { play } = table;
++    play.show(positionAfter(game, i), asideAfter(game, i), ply.color);
++    const { seats } = play as never as { seats: Record<string, { posture: { left: unknown; gaze: Vector3 }; habits: { place: string; hand: number } }> };
++    for (const c of ['w', 'b']) { const place = c === ply.color ? own : facing; seats[c]!.habits.place = place; seats[c]!.habits.hand = 3; seats[c]!.posture.left = PLACES[place]; }
++    for (let s = 0; s < 1; s += STEP_SECONDS) table.live();
++    const hits: Hit[] = [];
++    let step = 0; let slow = 0; let held = 0;
++    const pass = () => { table.live(); step += 1; if (step % 6 === 0) { table.measure(`pas ${step}`); held = Math.max(held, heldThroughBodies(table)); } };
++    ply.gestures.forEach((g, k) => {
++      const t = performance.now(); play.begin(g, ply.gestures[k + 1]); slow = Math.max(slow, performance.now() - t);
++      for (let end = false; !end;) { const t2 = performance.now(); end = play.step(); slow = Math.max(slow, performance.now() - t2); pass(); }
++    });
++    for (let s = 0; s < 1; s += STEP_SECONDS) pass();
++    collect(table, '', hits);
++    appendFileSync(out, JSON.stringify({ name, i, san: `${ply.number}${ply.color} ${ply.san}`, own, facing, slow: Math.round(slow), held: Math.round(held * 1e4) / 10, hits }) + '\n');
++  }
++}, 3_000_000);
+diff --git a/src/zz/plies2.test.ts b/src/zz/plies2.test.ts
+new file mode 100644
+index 0000000..97b4e65
+--- /dev/null
++++ b/src/zz/plies2.test.ts
+@@ -0,0 +1,42 @@
++import { it } from 'vitest';
++import type { Vector3 } from 'three';
++import { appendFileSync } from 'node:fs';
++import { loadPlayerModel } from '../../test/player-model';
++import { positionAfter, asideAfter } from '../game/pgn';
++import { EXAMPLES } from '../game/examples';
++import { CHIN_REST, REST, SIDE_REST } from '../scene/seat';
++import { STEP_SECONDS, SeatedTable, type Hit, collect, heldThroughBodies, readPgn } from './common';
++import { GAMES } from './games';
++const model = await loadPlayerModel();
++const out = process.env.OUT ?? '/tmp/revue-IBYmKe/plies2.jsonl';
++const PLACES = { chin: CHIN_REST, side: SIDE_REST, edge: REST.left } as const;
++type P = keyof typeof PLACES;
++const NAMES: P[] = ['side', 'chin', 'edge'];
++const [part, parts] = (process.env.PART ?? '0/1').split('/').map(Number) as [number, number];
++const all: Record<string, string> = { ...GAMES, ...Object.fromEntries(EXAMPLES.map((e, i) => [`ex${i}`, e.pgn])) };
++const only = process.env.ONLY?.split(',');
++const cases: { name: string; i: number; own: P; facing: P }[] = [];
++for (const name of Object.keys(all)) if (!only || only.includes(name)) readPgn(all[name]!).plies.forEach((_, i) => { for (const [k, own] of NAMES.entries()) for (const d of [1, 2]) cases.push({ name, i, own, facing: NAMES[(k + i + d) % 3]! }); });
++const games = Object.fromEntries(Object.entries(all).map(([k, v]) => [k, readPgn(v)]));
++it('coups', () => {
++  for (const { name, i, own, facing } of cases.filter((_, k) => k % parts === part)) {
++    const game = games[name]!;
++    const ply = game.plies[i]!;
++    const table = new SeatedTable(model, game.start);
++    const { play } = table;
++    play.show(positionAfter(game, i), asideAfter(game, i), ply.color);
++    const { seats } = play as never as { seats: Record<string, { posture: { left: unknown; gaze: Vector3 }; habits: { place: string; hand: number } }> };
++    for (const c of ['w', 'b']) { const place = c === ply.color ? own : facing; seats[c]!.habits.place = place; seats[c]!.habits.hand = 3; seats[c]!.posture.left = PLACES[place]; }
++    for (let s = 0; s < 1; s += STEP_SECONDS) table.live();
++    const hits: Hit[] = [];
++    let step = 0; let slow = 0; let held = 0;
++    const pass = () => { table.live(); step += 1; if (step % 6 === 0) { table.measure(`pas ${step}`); held = Math.max(held, heldThroughBodies(table)); } };
++    ply.gestures.forEach((g, k) => {
++      const t = performance.now(); play.begin(g, ply.gestures[k + 1]); slow = Math.max(slow, performance.now() - t);
++      for (let end = false; !end;) { const t2 = performance.now(); end = play.step(); slow = Math.max(slow, performance.now() - t2); pass(); }
++    });
++    for (let s = 0; s < 1; s += STEP_SECONDS) pass();
++    collect(table, '', hits);
++    appendFileSync(out, JSON.stringify({ name, i, san: `${ply.number}${ply.color} ${ply.san}`, own, facing, slow: Math.round(slow), held: Math.round(held * 1e4) / 10, hits }) + '\n');
++  }
++}, 3_000_000);
+diff --git a/src/zz/probe.test.ts b/src/zz/probe.test.ts
+new file mode 100644
+index 0000000..bfb58fc
+--- /dev/null
++++ b/src/zz/probe.test.ts
+@@ -0,0 +1,27 @@
++import { it } from 'vitest';
++import { loadPlayerModel } from '../../test/player-model';
++import { Playback, STEP_SECONDS, SeatedTable, randomGame } from './common';
++import { detail } from './detail';
++import { trips } from './trace';
++import { appendFileSync } from 'node:fs';
++const log = (...a: unknown[]) => { appendFileSync('/tmp/revue-IBYmKe/probe.txt', a.join(' ') + '\n'); };
++const model = await loadPlayerModel();
++const seed = Number(process.env.SEED); const target = process.env.PLY!;
++it('probe', () => {
++  const game = randomGame(seed, Number(process.env.PLIES ?? 90));
++  const table = new SeatedTable(model, game.start);
++  const { play } = table;
++  const pb = new Playback(play, game);
++  pb.play();
++  let since = 0; let label = ''; let last = pb.ply;
++  while (pb.moving || play.busy) {
++    pb.advance(STEP_SECONDS); table.live();
++    if (pb.ply !== last) { last = pb.ply; label = `${pb.ply!.number}${pb.ply!.color} ${pb.ply!.san}`; since = 0;
++      if (label.startsWith(target)) log(label, '\n' + [...(table.pieces as never as { standing: Map<string, { name: string }> }).standing].map(([s, m]) => `${s}:${m.name}`).join(' ')); }
++    since += 1;
++    if (label.startsWith(target)) {
++      if (since === 1 || since % 40 === 0) log('   ', since, trips(table));
++      if (since % 8 === 0) { const d = detail(table); if (d.length) { const l = play.leading; log(since, l ? `${l.color} ${l.side} tient ${l.holding?.name ?? 'rien'}` : 'personne', d.join(' | ')); } }
++    } else if (label && Number(label.match(/\d+/)![0]) > Number(target.match(/\d+/)![0])) break;
++  }
++}, 600_000);
+diff --git a/src/zz/real.test.ts b/src/zz/real.test.ts
+new file mode 100644
+index 0000000..074c1de
+--- /dev/null
++++ b/src/zz/real.test.ts
+@@ -0,0 +1,54 @@
++import { it } from 'vitest';
++import { appendFileSync } from 'node:fs';
++import { loadPlayerModel } from '../../test/player-model';
++import { LiveGame, type Thinker } from '../game/live';
++import { EXAMPLES } from '../game/examples';
++import { Chess, Playback, STEP_SECONDS, SeatedTable, type Hit, collect, heldThroughBodies, readPgn, rng } from './common';
++import { GAMES } from './games';
++const model = await loadPlayerModel();
++const out = process.env.OUT ?? '/tmp/revue-IBYmKe/real.jsonl';
++const mode = process.env.PLAYMODE ?? 'lecture';
++const speed = Number(process.env.SPEED ?? 1);
++const only = process.env.ONLY?.split(',');
++const seed = Number(process.env.THINK ?? 1);
++const all: Record<string, string> = { ...GAMES, ...Object.fromEntries(EXAMPLES.map((e, i) => [`ex${i}`, e.pgn])) };
++class Replayer implements Thinker {
++  private found: (() => void) | undefined; private left = 0; private played = 0; private next = rng(seed);
++  constructor(private readonly moves: readonly string[]) {}
++  search(): Promise<string> {
++    const move = this.moves[this.played]; if (move === undefined) return new Promise(() => {});
++    this.left = 0.05 + this.next() ** 2 * 9; this.played += 1;
++    return new Promise((resolve) => { this.found = () => { resolve(move); }; });
++  }
++  think(s: number): boolean { this.left -= s; if (this.left > 0 || !this.found) return false; this.found(); this.found = undefined; return true; }
++}
++it.each(Object.keys(all).filter((k) => !only || only.includes(k)))('%s', async (name) => {
++  const game = readPgn(all[name]!);
++  const table = new SeatedTable(model, game.start);
++  const { play } = table;
++  const hits: Hit[] = [];
++  let label = 'départ'; let last: unknown; let n = 0; let slow = 0; let slowAt = ''; let held = 0;
++  let seconds = 0;
++  let leader: Playback | LiveGame; let think: Replayer | undefined;
++  if (mode === 'direct') {
++    const chess = new Chess(); chess.loadPgn(all[name]!);
++    think = new Replayer(chess.history({ verbose: true }).map(({ lan }) => lan));
++    leader = new LiveGame(play, think, { control: { initialMs: 36_000_000, incrementMs: 0 }, clockDuringGestures: false }, undefined, () => seconds * 1000);
++  } else { const pb = new Playback(play, game); pb.play(); leader = pb; }
++  leader.speed = speed; play.speed = speed;
++  const total = game.plies.length;
++  let after = 0;
++  for (let step = 0; after < 480; step += 1) {
++    seconds += STEP_SECONDS;
++    if (think?.think(STEP_SECONDS)) await new Promise((r) => setTimeout(r));
++    const t = performance.now(); leader.advance(STEP_SECONDS); table.live(); const took = performance.now() - t;
++    const { ply } = leader;
++    if (ply !== last) { collect(table, label, hits); last = ply; n += 1; label = `${ply!.number}${ply!.color} ${ply!.san}`; }
++    if (took > slow) { slow = took; slowAt = label; }
++    if (n === total && !leader.moving && !play.busy) after += 1;
++    if (step % (play.busy ? 4 : 24) > 0) continue;
++    table.measure(label); held = Math.max(held, heldThroughBodies(table));
++  }
++  collect(table, label, hits);
++  appendFileSync(out, JSON.stringify({ name, mode, speed, think: seed, plies: n, slow: Math.round(slow), slowAt, held: Math.round(held * 1e4) / 10, hits }) + '\n');
++}, 1_200_000);
+diff --git a/src/zz/repro.test.ts b/src/zz/repro.test.ts
+new file mode 100644
+index 0000000..9907c98
+--- /dev/null
++++ b/src/zz/repro.test.ts
+@@ -0,0 +1,37 @@
++import { it } from 'vitest';
++import { appendFileSync } from 'node:fs';
++import { loadPlayerModel, seeSkin } from '../../test/player-model';
++import { EXAMPLES } from '../game/examples';
++import { REST, SIDE_REST } from '../scene/seat';
++import { TABLE } from '../scene/table';
++import { BOARD, BOARD_SIDE } from '../scene/board';
++import { Chess, Playback, STEP_SECONDS, SeatedTable, readPgn } from './common';
++import { GAMES } from './games';
++const log = (...a: unknown[]) => { appendFileSync('/tmp/revue-IBYmKe/repro.txt', a.join(' ') + '\n'); };
++const model = await loadPlayerModel();
++/** Les premiers demi-coups d'une partie, puis ce coup : un PGN qu'on colle dans la page. */
++const until = (pgn: string, i: number, move: string) => { const f = new Chess(); f.loadPgn(pgn); const c = new Chess(); f.history().slice(0, i).forEach((m) => c.move(m)); c.move(move); return c.pgn(); };
++const CASES: [string, string][] = [
++  ['Byrne–Fischer puis 9. Nd5', until(GAMES.byrne!, 16, 'Nd5')],
++  ['Toujours verte puis 11... Bxc3', until(EXAMPLES[1]!.pgn, 21, 'Bxc3')],
++  ['Rotlewi–Rubinstein puis 14. Bg6', until(GAMES.rubinstein!, 26, 'Bg6')],
++  ['Byrne–Fischer puis 22... Bc3', until(GAMES.byrne!, 43, 'Bc3')],
++];
++it.each(CASES)('%s', (name, pgn) => {
++  const game = readPgn(pgn); const at = game.plies.length - 1; const color = game.plies[at]!.color;
++  const t = new SeatedTable(model, game.start); const pb = new Playback(t.play, game);
++  pb.goTo(at); let waited = 0;
++  while (t.play.postureOf(color)!.left !== SIDE_REST) { t.live(); waited += STEP_SECONDS; if (waited > 600) return log(name, 'jamais'); }
++  pb.next();
++  const body = color === 'w' ? t.white : t.black; let worst = 0; let where = ''; let [first, lastStep] = [0, 0]; let lean = 0;
++  const { seats } = t.play as never as { seats: Record<string, { posture: unknown; body: { leanOf(p: unknown): number } }> };
++  for (let s = 1, after = 0; after < 240; s += 1) {
++    pb.advance(STEP_SECONDS); t.live(); if (!pb.moving) after += 1; if (s % 4) continue;
++    t.play.pose(); let d = 0; let w = '';
++    seeSkin(body, (p, bone) => { if (!/^(forearm|hand|f_|thumb|palm).*L/.test(bone)) return; const y = p.y - TABLE.height;
++      const e = y <= 0 ? (y > -TABLE.topThickness ? Math.min(TABLE.width / 2 - Math.abs(p.x), TABLE.depth / 2 - Math.abs(p.z), -y) : 0) : y <= BOARD.thickness ? Math.min(BOARD_SIDE / 2 - Math.max(Math.abs(p.x), Math.abs(p.z)), BOARD.thickness - y) : 0; if (e > d) { d = e; w = `${bone} ${y <= 0 ? 'dans la table' : 'dans l’échiquier'}`; } });
++    if (d > 0.003) { first ||= s; lastStep = s; }
++    if (d > worst) { worst = d; where = `${w}, pas ${s}`; lean = seats[color]!.body.leanOf(seats[color]!.posture); }
++  }
++  log(name, `(${game.plies[at]!.san}), attendu ${waited.toFixed(0)} s, main gauche ${(t.play.postureOf(color)!.left === REST.left) ? '' : ''}à côté : ${(worst * 1000).toFixed(1)} mm, ${where}, dos ${lean.toFixed(0)}°, plus de 3 mm du pas ${first} au ${lastStep} (${((lastStep - first) / 240).toFixed(2)} s)`);
++}, 600_000);
+diff --git a/src/zz/trace.ts b/src/zz/trace.ts
+new file mode 100644
+index 0000000..72fbf1f
+--- /dev/null
++++ b/src/zz/trace.ts
+@@ -0,0 +1,9 @@
++import type { SeatedTable } from '../../test/seated-table';
++import { REST, SIDE_REST, CHIN_REST, SUPPORT, RETREAT } from '../scene/seat';
++const NAMES = new Map<unknown, string>([[REST.right, 'REST.d'], [REST.left, 'REST.g'], [SIDE_REST, 'SIDE'], [CHIN_REST, 'MENTON'], [SUPPORT.right, 'APPUI.d'], [SUPPORT.left, 'APPUI.g'], [RETREAT.right, 'RETRAIT.d'], [RETREAT.left, 'RETRAIT.g']]);
++type T = { from: { grip: { toArray(): number[] } }; to: { grip: { toArray(): number[] } }; high: number; aside: number; step: number; steps: number };
++export function trips(table: SeatedTable): string {
++  const { seats } = table.play as never as { seats: Record<string, { trips: Record<string, T | undefined>; posture: Record<string, unknown>; body: { leanOf(p: unknown): number } }> };
++  const n = (h: { grip: { toArray(): number[] } }) => NAMES.get(h) ?? `[${h.grip.toArray().map((v) => v.toFixed(2)).join()}]`;
++  return ['w', 'b'].map((c) => ['right', 'left'].map((s) => { const t = seats[c]!.trips[s]; return `${c}.${s}: ${t ? `${n(t.from)}->${n(t.to)} h${t.high.toFixed(3)} a${t.aside.toFixed(2)} ${t.step}/${t.steps}` : n(seats[c]!.posture[s] as never)}`; }).join('  ') + ` dos ${seats[c]!.body.leanOf(seats[c]!.posture).toFixed(0)}`).join('\n      ');
++}
+diff --git a/src/zz/verify.test.ts b/src/zz/verify.test.ts
+new file mode 100644
+index 0000000..953abb1
+--- /dev/null
++++ b/src/zz/verify.test.ts
+@@ -0,0 +1,66 @@
++import { it } from 'vitest';
++import { appendFileSync } from 'node:fs';
++import { Triangle, Vector3 } from 'three';
++import { loadPlayerModel, seeSkin } from '../../test/player-model';
++import { TABLE } from '../scene/table';
++import { BOARD, BOARD_SIDE } from '../scene/board';
++import type { PieceMesh } from '../scene/pieces';
++import { Playback, STEP_SECONDS, SeatedTable, randomGame, readPgn, reset } from './common';
++import { crossings, exactDepth, skinTriangles } from './exact';
++import { GAMES } from './games';
++const log = (...a: unknown[]) => { appendFileSync('/tmp/revue-IBYmKe/verify.txt', a.join(' ') + '\n'); };
++const model = await loadPlayerModel();
++const LIST = process.env.LIST!.split(';').map((x) => x.split(':') as [string, string]);
++const form = new Map<string, Triangle[]>();
++function pieceTris(m: PieceMesh): Triangle[] {
++  let t = form.get(m.piece.type); if (t) return t; t = [];
++  const g = m.geometry; const p = g.attributes.position!; const n = g.index?.count ?? p.count;
++  for (let i = 0; i < n; i += 3) t.push(new Triangle(...([0, 1, 2].map((k) => new Vector3().fromBufferAttribute(p, g.index?.getX(i + k) ?? i + k)) as [Vector3, Vector3, Vector3])));
++  form.set(m.piece.type, t); return t;
++}
++it.each(LIST)('%s %s', (id, target) => {
++  const game = /^\d+$/.test(id) ? randomGame(Number(id), 90) : readPgn(GAMES[id]!);
++  const t = new SeatedTable(model, game.start);
++  const pb = new Playback(t.play, game); pb.play();
++  let label = ''; let last = pb.ply; let since = 0;
++  const worst = new Map<string, { d: number; n: number; from: number; to: number; at: string }>();
++  let real = 0; let edges = 0; let capMax = 0;
++  while (pb.moving || t.play.busy) {
++    pb.advance(STEP_SECONDS); t.live(); since += 1;
++    if (pb.ply !== last) { if (label.startsWith(target)) break; last = pb.ply; since = 0; label = `${last!.number}${last!.color} ${last!.san}`; }
++    if (!label.startsWith(target) || since % 4) continue;
++    reset(t); t.measure('x');
++    const { things, arms } = t.worst;
++    if (things.depth <= 0.003 && arms.depth === 0) continue;
++    t.play.pose(); t.scene.updateMatrixWorld(true);
++    if (arms.depth > 0.002) {
++      const [a, b] = [skinTriangles(t.white), skinTriangles(t.black)]; capMax = Math.max(capMax, arms.depth);
++      const c = crossings(a, b); edges = Math.max(edges, c);
++      if (c) seeSkin(t.black, (p, bone) => { if (/^(forearm|hand|f_|thumb|palm)/.test(bone)) real = Math.max(real, exactDepth(a, p)); });
++      if (c) seeSkin(t.white, (p, bone) => { if (/^(forearm|hand|f_|thumb|palm)/.test(bone)) real = Math.max(real, exactDepth(b, p)); });
++    }
++    if (things.depth > 0.003) {
++      const all: [string, PieceMesh][] = [...[...t.pieces.children, ...t.pieces.aside.children].map((m) => [m.name, m as PieceMesh] as [string, PieceMesh])];
++      const q = new Vector3();
++      for (const [who, body] of [['blancs', t.white], ['noirs', t.black]] as const) seeSkin(body, (p, bone) => {
++        if (!/^(forearm|hand|f_|thumb|palm)/.test(bone)) return;
++        const y = p.y - TABLE.height;
++        const see = (name: string, d: number) => { if (d < 0.001) return; const k = `${who} ${bone.slice(-1)} dans ${name}`; const o = worst.get(k) ?? { d: 0, n: 0, from: since, to: since, at: '' }; if (o.to !== since || o.n === 0) o.n += 1; o.to = since; if (d > o.d) { o.d = d; o.at = `${bone} pas ${since}`; } worst.set(k, o); };
++        see('la table', y <= 0 && y > -TABLE.topThickness ? Math.max(0, Math.min(TABLE.width / 2 - Math.abs(p.x), TABLE.depth / 2 - Math.abs(p.z), -y)) : 0);
++        see('l’échiquier', y > 0 && y <= BOARD.thickness ? Math.max(0, Math.min(BOARD_SIDE / 2 - Math.max(Math.abs(p.x), Math.abs(p.z)), BOARD.thickness - y)) : 0);
++        if (y > 0.25) return;
++        for (const [name, m] of all) {
++          if (Math.hypot(p.x - m.position.x, p.z - m.position.z) > 0.03 || m.scale.x < 0.99) continue;
++          const [c, s] = [Math.cos(m.rotation.y), Math.sin(m.rotation.y)]; const [dx, dz] = [p.x - m.position.x, p.z - m.position.z];
++          q.set(c * dx - s * dz, y - m.position.y, s * dx + c * dz);
++          if (q.y < 0 || q.y > 0.11) continue;
++          see(`${name}@${m.position.toArray().map((v) => v.toFixed(2)).join()}${t.pieces.inAir.includes(m) ? ' (en l’air)' : ''}`, exactDepth(pieceTris(m), q));
++        }
++      });
++    }
++  }
++  log(`${id} ${label}`);
++  if (capMax) log(`   bras: capsule ${(capMax * 1000).toFixed(1)} mm ; peau exacte ${(real * 1000).toFixed(1)} mm, arêtes croisées ${edges}`);
++  const byPiece = new Map<string, { d: number; n: number; from: number; to: number; at: string }>();
++  for (const [k, o] of [...worst].sort((a, b) => b[1].d - a[1].d).slice(0, 5)) log(`   ${k}: ${(o.d * 1000).toFixed(1)} mm exacts, ${o.at}, du pas ${o.from} au ${o.to}`);
++}, 900_000);

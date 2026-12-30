@@ -19,3 +19,5 @@ Commits : 43a2e92..816d6f8
 ### Passe 2 — 2026-12-30
 
 Commits : efe9415..2690abe
+- Bloquant : la main gauche posée à côté de l'échiquier n'est pas écartée quand le dos se penche à 28 ou 30 degrés ; son avant-bras entre de 23 mm dans la table
+- Ouvre : T-0031
