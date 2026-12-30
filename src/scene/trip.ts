@@ -122,16 +122,18 @@ export function isClear(trip: Trip, touched: Touched): boolean {
 
 /**
  * Le trajet le plus simple qui ne touche rien, au plus bas et au plus tôt, mais pas avant `least` pas ; sinon,
- * celui qui touche le moins. `waits` : attendre un peu peut aider, d'autres mains bougent.
+ * celui qui touche le moins. `ahead` : de combien il passe d'ordinaire plus en avant que la ligne droite, en
+ * mètres. `waits` : attendre un peu peut aider, d'autres mains bougent.
  */
 export function planTrip(
   from: HandPosture,
   to: HandPosture,
   touched: Touched,
-  { least = 0, waits = false }: { least?: number; waits?: boolean } = {},
+  { least = 0, ahead = 0, waits = false }: { least?: number; ahead?: number; waits?: boolean } = {},
 ): Trip {
   const { shares, at, clear } = watch(from, to, touched);
-  const launch = ({ high, aside, wait }: Omit<Way, 'cost'>): Trip => {
+  const launch = ({ high, aside: more, wait }: Omit<Way, 'cost'>): Trip => {
+    const aside = more - ahead;
     const steps = stepsOf(from, to, high + Math.abs(aside));
     return { from, to, high, aside, step: 0 - Math.round(least + wait / STEP_SECONDS), steps };
   };

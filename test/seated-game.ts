@@ -1,3 +1,4 @@
+import type { Vector3 } from 'three';
 import { expect } from 'vitest';
 import { type Game, type Ply, positionAfter } from '../src/game/pgn';
 import { STEP_SECONDS } from '../src/game/steps';
@@ -12,6 +13,12 @@ const EVERY = { busy: 4, quiet: 24 };
  * lâche, ou contre sa voisine ; elle s'écrase d'autant, et cela ne se voit pas. Un bras contre un autre, rien.
  */
 const TOLERATED = { things: 0.003, self: 0.003, trunk: 0.003, arms: 0, rival: 0 } as const;
+
+/**
+ * De combien un coude bouge au plus entre deux images d'un soixantième de seconde, en mètres. Une main va
+ * jusqu'à trente-quatre millimètres ; le coude suit aussi l'épaule, un peu plus. Au-delà, il saute.
+ */
+const FASTEST_ELBOW = 0.045;
 
 /** Où est chaque pièce sur l'échiquier. */
 export function standing(pieces: PieceSet): string[] {
@@ -33,6 +40,8 @@ interface Played {
   led: number;
   /** Au plus près, l'écart entre les deux têtes, en mètres. */
   heads: number;
+  /** Le plus grand bond d'un coude entre deux images, en mètres, et à quel moment. */
+  elbows: { jump: number; at: string };
 }
 
 /**
@@ -49,6 +58,8 @@ export async function playThrough(
   const { play } = table;
   let [plies, led, heads] = [0, 0, Infinity];
   let before: Ply | undefined;
+  const elbows = { jump: 0, at: '' };
+  let bent: { step: number; at: Vector3[] } | undefined;
   for (let step = 0; ; step += 1) {
     const more = goOn();
     if (!(typeof more === 'boolean' ? more : await more)) break;
@@ -62,13 +73,20 @@ export async function playThrough(
     }
     if (play.leading?.holding) led += 1;
     if (step % (play.busy ? EVERY.busy : EVERY.quiet) > 0) continue;
-    table.measure(ply ? `${String(ply.number)}${ply.color} ${ply.san}` : 'départ');
+    const at = ply ? `${String(ply.number)}${ply.color} ${ply.san}` : 'départ';
+    table.measure(at);
     heads = Math.min(heads, boneAt(table.white, 'head').distanceTo(boneAt(table.black, 'head')));
+    const now = [table.white, table.black].flatMap((body) => ['forearmL', 'forearmR'].map((bone) => boneAt(body, bone)));
+    // Deux mesures plus éloignées l'une de l'autre ne sont pas deux images de suite.
+    const last = bent?.step === step - EVERY.busy ? bent.at : now;
+    const jump = Math.max(...now.map((elbow, index) => elbow.distanceTo(last[index] ?? elbow)));
+    if (jump > elbows.jump) Object.assign(elbows, { jump, at });
+    bent = { step, at: now };
   }
-  return { plies, led, heads };
+  return { plies, led, heads, elbows };
 }
 
-/** La même chose, et vérifie que rien ne se traverse, et qu'à chaque demi-coup l'échiquier est celui de chess.js. */
+/** La même chose, et vérifie que rien ne se traverse, qu'aucun coude ne saute, et qu'à chaque demi-coup l'échiquier est celui de chess.js. */
 export async function playsCleanly(
   table: SeatedTable,
   game: Game,
@@ -84,5 +102,6 @@ export async function playsCleanly(
     const { depth, at } = table.worst[kind];
     expect(depth, `${kind} : ${at}`).toBeLessThanOrEqual(TOLERATED[kind]);
   }
+  expect(played.elbows.jump, `un coude saute : ${played.elbows.at}`).toBeLessThan(FASTEST_ELBOW);
   return played;
 }

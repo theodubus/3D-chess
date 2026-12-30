@@ -63,6 +63,9 @@ const CROWDED = { own: 0.15, rival: 0.23 };
 // L'air que veut un bras autour de lui quand un autre vient jouer, en mètres.
 const AIR = 0.04;
 
+// De combien une main qui va au menton, ou en vient, passe plus en avant, en mètres : tout droit, elle frôle la
+// poitrine et passe sous l'épaule, où le coude fait un demi-tour trop vif.
+const AROUND = 0.12;
 // La part du chemin du menton à la table après laquelle l'autre main peut partir.
 const DOWN = 0.75;
 /** L'air que laisse la main autour d'elle quand elle choisit son chemin, en mètres. */
@@ -347,7 +350,9 @@ export class Seat {
    */
   private goTo(side: Side, to: HandPosture, pinched: readonly PieceMesh[] = [], least = 0): void {
     const waits = this.trips[otherSide(side)] !== undefined || this.rival?.moving === true;
-    this.trips[side] = planTrip(this.posture[side], to, this.touchedBy(side, pinched), { least, waits });
+    const from = this.posture[side];
+    const ahead = from.chin === to.chin ? 0 : AROUND;
+    this.trips[side] = planTrip(from, to, this.touchedBy(side, pinched), { least, ahead, waits });
     this.pinched[side] = pinched;
   }
 

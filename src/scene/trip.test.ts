@@ -87,6 +87,17 @@ describe('planTrip', () => {
     expect(Math.abs(trip.aside)).toBeLessThan(0.07);
   });
 
+  it('passe d’ordinaire plus en avant si on le demande, et cherche de là', () => {
+    const trip = planTrip(FROM, TO, free, { ahead: 0.12 });
+    expect(trip).toMatchObject({ high: 0.01, aside: -0.12 });
+    expect(trip.steps).toBe(stepsOf(FROM, TO, 0.13));
+    // Une gêne à dix centimètres devant la ligne droite : elle passe plus près de soi, sans revenir sur la ligne.
+    const front: Touched = ({ grip: { x, z } }) => (z < 0.3 - (4 / 3) * x - 0.1 ? 0.01 : 0);
+    const { aside } = planTrip(FROM, TO, front, { ahead: 0.12 });
+    expect(aside).toBeGreaterThan(-0.12);
+    expect(aside).toBeLessThan(0);
+  });
+
   it('attend que la place se libère, si on le lui permet, et pas plus qu’il ne faut', () => {
     // Un bras barre la route pendant les 0,3 premières secondes.
     const crossing: Touched = ({ grip }, after) => (grip.x > 0.02 && after * STEP_SECONDS < 0.3 ? 0.01 : 0);
