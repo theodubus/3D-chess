@@ -14,8 +14,20 @@ Les idées de Théo, son texte exact au journal (J-2026-12-30-L). À découper e
 - **Une pendule qu'on frappe**, de la main qui a joué ; avec T-0032.
 - **Des feuilles de partie**, pour les parties longues seulement : chacun note les deux coups.
 
+**L'ordre choisi** (D-0019), une fois le niveau 2 clos : les réactions et les nouveaux gestes, ensemble ; les personnalités, qu'il valide avant qu'on les commence
+(C-0001@1a45c10f) ; la frappe de la pendule ; l'arrivée et la poignée de main ; les feuilles de partie. Le son peut venir avec la frappe : à lui redemander.
+
+**Les gestes proposés, qu'il a acceptés en bloc.** Attendre : s'adosser, tapoter des doigts, faire tourner une pièce prise. Réfléchir : la tête entre les mains, se pencher tout
+près, avancer la main puis hésiter. Réagir : reculer le buste, lever les yeux vers l'autre, secouer la tête, main au front après une gaffe. Jouer : poser sec en blitz,
+visser la pièce sur sa case, la poser lentement si la position est tendue. Les bras croisés sont le plus risqué, le corps s'y traverse. Quand les coups
+s'enchaînent, plus de main au menton : elle retarde le coup suivant.
+
+**Dit à Théo aussi** : le moteur joue contre lui-même, les grosses surprises seront donc rares en direct ; la poignée de main se fait assis, au-dessus de l'échiquier,
+avant la partie et à la fin ; la pendule se frappe de la main qui a joué ; les feuilles, à partir de 60 minutes par joueur.
+
 Une règle à garder : un geste ne retarde jamais un coup plus qu'aujourd'hui. Il se joue pendant une attente, et s'interrompt quand le coup est prêt.
 
 ## Satisfait quand
 
-- [ ] Théo a choisi ce qu'il veut parmi ces idées, et leur ordre ; chacune a son besoin, ou est écartée
+- [x] Théo a choisi ce qu'il veut parmi ces idées, et leur ordre
+- [ ] le jalon du niveau 3 est ouvert, et chacune y a son besoin
