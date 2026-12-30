@@ -1,0 +1,107 @@
+diff --git a/captures.py b/captures.py
+new file mode 100644
+index 0000000..e56ae39
+--- /dev/null
++++ b/captures.py
+@@ -0,0 +1,25 @@
++# Lit les capture-<n>.json de src/scene/zz-capture.test.ts dans le dossier donné : à chaque prise, de combien la main
++# recule puis réavance entre les deux pièces, en combien de temps, et de combien elle monte.
++import json, sys
++NAMES = ['Immortelle', 'Toujours verte', 'Opéra', 'Deep Blue', 'Coups spéciaux']
++rows = []
++for game in range(5):
++    plies = {}
++    for row in json.load(open(f'{sys.argv[1]}/capture-{game}.json')):
++        plies.setdefault(row['ply'], []).append(row)
++    for ply, seen in plies.items():
++        spans = []
++        for at, row in enumerate(seen):
++            if not spans or spans[-1][0] != row['hold']:
++                spans.append([row['hold'], at, at])
++            spans[-1][2] = at
++        held = [span for span in spans if span[0]]
++        if 'x' not in ply or len(held) < 2:
++            continue
++        gap = seen[held[0][2]:held[1][1] + 1]
++        ahead, high = [row['fwd'] for row in gap], [row['y'] for row in gap]
++        rows.append((round(1000 * (ahead[0] - min(ahead))), round(1000 * (ahead[-1] - min(ahead))),
++                     round(gap[-1]['t'] - gap[0]['t'], 2), round(1000 * (max(high) - high[0])), NAMES[game], ply))
++print(len(rows), 'prises : recul et avance en mm, durée en s, montée en mm')
++for row in sorted(rows, key=lambda row: -min(row[0], row[1])):
++    print(*row)
+diff --git a/src/scene/zz-capture.test.ts b/src/scene/zz-capture.test.ts
+new file mode 100644
+index 0000000..4499d6a
+--- /dev/null
++++ b/src/scene/zz-capture.test.ts
+@@ -0,0 +1,32 @@
++// Le trajet de la main qui joue, dans un JSON que lit captures.py : `GAME=<0 à 4> OUT=<dossier> npx vitest run src/scene/zz-capture.test.ts`.
++import { writeFileSync } from 'node:fs';
++import { it } from 'vitest';
++import { loadPlayerModel, boneAt } from '../../test/player-model';
++import { SeatedTable } from '../../test/seated-table';
++import { EXAMPLES } from '../game/examples';
++import { readPgn } from '../game/pgn';
++import { Playback } from '../game/playback';
++import { STEP_SECONDS } from '../game/steps';
++const which = Number(process.env.GAME);
++it('trajet', async () => {
++  const game = readPgn(EXAMPLES[which]!.pgn);
++  const table = new SeatedTable(await loadPlayerModel(), game.start);
++  const { play } = table;
++  const playback = new Playback(play, game);
++  playback.play();
++  const out: unknown[] = [];
++  for (let step = 0; playback.moving || play.busy; step += 1) {
++    playback.advance(STEP_SECONDS);
++    table.live();
++    const { leading } = play;
++    if (step % 4 || !leading) continue;
++    play.pose();
++    const { ply } = playback;
++    const body = leading.color === 'w' ? table.white : table.black;
++    const turn = leading.color === 'w' ? 1 : -1;
++    const p = boneAt(body, `hand${leading.side === 'right' ? 'R' : 'L'}`);
++    const f = boneAt(body, `f_index03${leading.side === 'right' ? 'R' : 'L'}`);
++    out.push({ t: step * STEP_SECONDS, ply: ply ? `${ply.number}${ply.color} ${ply.san}` : '', side: leading.side, hold: leading.holding ? leading.holding.name : '', fwd: -turn * p.z, x: turn * p.x, y: p.y, ffwd: -turn * f.z });
++  }
++  writeFileSync(`${process.env.OUT}/capture-${which}.json`, JSON.stringify(out));
++}, 300_000);
+diff --git a/src/scene/zz-fingers.test.ts b/src/scene/zz-fingers.test.ts
+new file mode 100644
+index 0000000..a0bf558
+--- /dev/null
++++ b/src/scene/zz-fingers.test.ts
+@@ -0,0 +1,32 @@
++// Les angles des doigts, dans le modèle tel quel et au repos : `npx vitest run --silent=false src/scene/zz-fingers.test.ts`.
++import { MathUtils, Vector3 } from 'three';
++import { it } from 'vitest';
++import { Chess } from 'chess.js';
++import { boneAt, loadPlayerModel, seeSkin } from '../../test/player-model';
++import { SeatedTable } from '../../test/seated-table';
++import { positionOf } from '../game/position';
++import { TABLE } from './table';
++const FINGERS = ['thumb', 'f_index', 'f_middle', 'f_ring', 'f_pinky'];
++const deg = (a: Vector3, b: Vector3) => Math.round(MathUtils.radToDeg(a.angleTo(b)));
++function report(body: any, side: 'L' | 'R', table: number | undefined) {
++  body.updateMatrixWorld(true);
++  const wrist = boneAt(body, `hand${side}`);
++  const middle = boneAt(body, `f_middle01${side}`);
++  const index = boneAt(body, `f_index01${side}`); const pinky = boneAt(body, `f_pinky01${side}`);
++  const ahead = middle.clone().sub(wrist).normalize();
++  const across = index.clone().sub(pinky).normalize();
++  return FINGERS.map((f) => {
++    const p = ['01', '02', '03'].map((n) => boneAt(body, `${f}${n}${side}`)); const last = body.getObjectByName(`DEF-${f}03${side}`); const tip = body.getObjectByName(`DEF-${f}03${side}-tip`); p.push(tip ? tip.getWorldPosition(new Vector3()) : p[2]!.clone().add(new Vector3().setFromMatrixColumn(last.matrixWorld, 1).normalize().multiplyScalar(0.02)));
++    const s = p.slice(1).map((q, i) => q.clone().sub(p[i]!).normalize());
++    const h = table === undefined ? '' : ` bout à ${Math.round((p[3]!.y - table) * 1000)} mm`;
++    return `${f}: base ${deg(s[0]!, ahead)}° de l'axe, ${90 - deg(s[0]!, across)}° vers le pouce ; plis ${deg(s[0]!, s[1]!)}° ${deg(s[1]!, s[2]!)}°${h}`;
++  }).join('\n   ');
++}
++it('doigts', async () => {
++  const model = await loadPlayerModel();
++  console.log('MODÈLE tel quel, main gauche\n  ', report(model, 'L', undefined));
++  const t = new SeatedTable(await loadPlayerModel(), positionOf(new Chess()));
++  t.play.pose();
++  console.log('AU REPOS, main gauche des blancs\n  ', report(t.white, 'L', TABLE.height));
++  console.log('AU REPOS, main droite des blancs\n  ', report(t.white, 'R', TABLE.height));
++});
