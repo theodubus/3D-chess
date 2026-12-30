@@ -22,6 +22,8 @@ export interface HandPosture {
   held: number;
   /** De combien le coude se lève, en radians : 0 à l'horizontale, vers le dehors, -π/2 s'il pend. */
   elbow: number;
+  /** De combien le coude part aussi vers l'arrière : 0 non, 1 autant que vers le dehors ou vers le bas. */
+  behind: number;
   /** De combien la main suit le menton, de 0 à 1 : une tête posée dessus ne la traverse pas. */
   chin: number;
 }
@@ -216,9 +218,9 @@ export class Arm {
   }
 
   /** Plie le bras, le coude levé d'autant, ou d'un peu plus s'il passerait à travers la table. */
-  private bend(shoulder: Vector3, wrist: Vector3, elbow: number): Limb {
+  private bend(shoulder: Vector3, wrist: Vector3, { elbow, behind }: HandPosture): Limb {
     const lifted = (angle: number) => {
-      const pole = new Vector3(this.sign * Math.cos(angle), Math.sin(angle), -0.1);
+      const pole = new Vector3(this.sign * Math.cos(angle), Math.sin(angle), behind - 0.1);
       return bendLimb(shoulder, wrist, this.lengths, pole);
     };
     const limb = lifted(elbow);
@@ -232,23 +234,23 @@ export class Arm {
     return lifted(high);
   }
 
-  /** Amène le poignet à `wrist`, la main tournée comme `turn`. */
-  reach(chest: Frame, forward: number, wrist: Vector3, { turn, elbow }: HandPosture, up = 0): void {
+  /** Amène le poignet à `wrist`, la main et le coude tournés comme dans cette posture. */
+  reach(chest: Frame, forward: number, wrist: Vector3, hand: HandPosture, up = 0): void {
     const { collar, shoulder } = this.shrug(chest, wrist, forward, up);
-    const limb = this.bend(shoulder, wrist, elbow);
+    const limb = this.bend(shoulder, wrist, hand);
     // Ni le bras ni l'avant-bras ne se tordent à l'épaule : le squelette n'a pas d'os pour
     // répartir une torsion, et la maille s'y pincerait. Le coude est une boule, il plie en tout sens.
     const upperRest = collar.turn.clone().multiply(this.upperBound);
     const upper = turnBone(this.upper, collar, swing(upperRest, limb.joint.clone().sub(limb.root)));
     const straight = swing(upper.turn, limb.end.clone().sub(limb.joint));
-    const hand = turn.clone().multiply(this.grasp);
+    const held = hand.turn.clone().multiply(this.grasp);
     // L'avant-bras prend une part de la torsion de la main : le poignet ne se tord pas seul.
-    const { y, w } = straight.clone().invert().multiply(hand);
+    const { y, w } = straight.clone().invert().multiply(held);
     const twist = MathUtils.euclideanModulo(2 * Math.atan2(y, w) + Math.PI, 2 * Math.PI) - Math.PI;
     const fore = turnBone(this.fore, upper, straight.multiply(around(Y, 0.6 * twist)));
-    const end = turnBone(this.hand, fore, hand);
+    const end = turnBone(this.hand, fore, held);
     this.frames.set(this.fore, fore).set(this.hand, end);
-    const tips = new Vector3(0, -0.02, -0.17).applyQuaternion(turn).add(end.at);
+    const tips = new Vector3(0, -0.02, -0.17).applyQuaternion(hand.turn).add(end.at);
     this.cover = {
       volumes: [volume(fore.at, end.at, 0.055), volume(end.at, tips, 0.04)],
       center: end.at,

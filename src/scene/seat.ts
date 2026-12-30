@@ -21,7 +21,7 @@ import { type Touched, type Trip, handOf, isClear, planTrip, stepsOf } from './t
 
 const SIDES = ['right', 'left'] as const;
 
-const LAID = { turn: turned(0, 0.08), flat: 1, fist: 0, open: 0.3, held: 0.008, chin: 0 };
+const LAID = { turn: turned(0, 0.08), flat: 1, fist: 0, open: 0.3, held: 0.008, behind: 0, chin: 0 };
 /** Où attendent les mains : les avant-bras au bord de la table, devant l'échiquier. */
 export const REST: Record<Side, HandPosture> = {
   right: { ...LAID, grip: new Vector3(0.085, 0.7532, 0.352), turn: turned(1.3, 0.08), elbow: -0.65 },
@@ -30,7 +30,7 @@ export const REST: Record<Side, HandPosture> = {
 /** Où une main s'appuie quand le corps se penche au-dessus de la table, ou qu'elle gêne l'autre. */
 export const SUPPORT: Record<Side, HandPosture> = {
   right: { ...REST.right, grip: new Vector3(0.17, 0.7532, 0.335), turn: turned(1, 0.08), elbow: -0.3 },
-  left: { ...LAID, grip: new Vector3(-0.335, 0.7532, 0.29), elbow: -0.1 },
+  left: { ...LAID, grip: new Vector3(-0.335, 0.7532, 0.29), elbow: -0.4, behind: 0.8 },
 };
 // Comment se tourne la main gauche sous le menton : les doigts vers la droite et vers le haut, penchée
 // vers le petit doigt. Tournée autrement, elle entrait dans la poitrine.
@@ -47,7 +47,7 @@ export const CHIN_REST: HandPosture = {
   chin: 1,
 };
 /** La main gauche posée à côté de l'échiquier, l'avant-bras sur la table. */
-export const SIDE_REST: HandPosture = { ...LAID, grip: new Vector3(-0.31, 0.7532, 0.29), turn: turned(-0.3, 0.08), elbow: -0.75 };
+export const SIDE_REST: HandPosture = { ...LAID, grip: new Vector3(-0.31, 0.7532, 0.29), turn: turned(-0.3, 0.08), elbow: -0.75, behind: 0.8 };
 /** Où va la main gauche, selon l'habitude du moment. */
 const PLACES: Record<Place, HandPosture> = { edge: REST.left, side: SIDE_REST, chin: CHIN_REST };
 /** Où se retire une main quand l'autre joueur vient prendre une pièce juste devant elle. */

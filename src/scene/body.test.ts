@@ -7,7 +7,7 @@ import { BOARD, BOARD_SIDE } from './board';
 import { Body, MOST_LEAN, type Posture } from './body';
 import { createChair } from './chair';
 import { EASY, handAt } from './grasp';
-import { CHIN_REST, REST, SUPPORT } from './seat';
+import { CHIN_REST, REST, SIDE_REST, SUPPORT } from './seat';
 import { TABLE } from './table';
 
 const SIDES = ['right', 'left'] as const;
@@ -113,6 +113,27 @@ describe('Body', () => {
     for (const side of SIDES) {
       // Le joueur regarde vers les z négatifs : derrière lui, z grandit.
       expect(boneAt(body, `forearm${MARK[side]}`).z).toBeLessThan(boneAt(body, 'spine003').z);
+    }
+  });
+
+  it('garde le coude gauche derrière, au-dessus de la table, quand le dos se penche sur une main posée', () => {
+    const body = seated();
+    for (const left of [SIDE_REST, SUPPORT.left]) {
+      let before: Vector3 | undefined;
+      // Du repos au plus loin où il se penche, par quarts de degré : moins qu'il n'en passe en une image.
+      for (let lean = 10; lean <= 50; lean += 0.25) {
+        body.pose(posture({ left, lean }));
+        const elbow = boneAt(body, 'forearmL');
+        // À un centimètre près, le coude suit : il ne bascule jamais d'un côté à l'autre du bras.
+        if (before) expect(elbow.distanceTo(before), `le dos à ${String(lean)} degrés`).toBeLessThan(0.01);
+        before = elbow;
+        let through = 0;
+        body.feel('left', ({ x, y, z }) => {
+          const within = Math.min(TABLE.width / 2 - Math.abs(x), TABLE.depth / 2 - Math.abs(z));
+          through = Math.max(through, Math.min(within, TABLE.height - y, y - TABLE.height + TABLE.topThickness));
+        });
+        expect(through, `le dos à ${String(lean)} degrés`).toBeLessThan(0.003);
+      }
     }
   });
 
