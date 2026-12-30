@@ -7,3 +7,9 @@ Ce qu'il faut avant de redonner un lien à Théo : ce qu'il vient de voir, la ma
 
 L'ordre : la commande de mesure d'abord, T-0041, pour qu'elle juge les trois suivantes, T-0039, T-0040, puis T-0042, qui touchent la main, le bras et les mêmes tests de parties entières. T-0043 ne touche que l'essai en direct de la CI, et se
 fait à part, en parallèle si l'agent le veut. À la fin, Théo a le lien, avec 4. fxg7 et la main posée à revoir, et la question du niveau 2.
+
+## Revues
+
+### Passe 1 — 2026-12-30
+
+Commits : 3a846da..bf96f76

@@ -12,10 +12,11 @@ import { launchChromium } from '../chromium.ts';
 import { serveSite } from './site.ts';
 
 /**
- * Huit secondes, et six dixièmes par coup : une cadence que la page n'offre pas, pour finir vite. Dessiner les
- * joueurs sans carte graphique prend du temps au moteur : plus court, la partie finirait à la pendule.
+ * Cinq secondes, et une et demie par coup : une cadence que la page n'offre pas, pour finir vite. Le moteur prend au plus
+ * la moitié de ce qui lui reste, et la page, sans carte graphique, un à trois dixièmes de seconde de plus. Il ne perd donc
+ * pas au temps tant que ce surplus tient deux fois dans ce que rend un coup : à six dixièmes, il n'y tenait plus toujours.
  */
-const QUICK = '8000 600';
+const QUICK = '5000 1500';
 
 /** Ce que la page montrait à un instant : les pièces, écrites comme dans une FEN, et le dernier coup. */
 interface Shown {
@@ -115,8 +116,9 @@ async function start(page: Page, home: string) {
 }
 
 async function playsGame(browser: Browser, home: string, worker: string, options: BrowserContextOptions) {
-  // Petite, l'image se dessine vite sans carte graphique.
-  const context = await browser.newContext({ viewport: { width: 320, height: 480 }, ...options });
+  // Sans carte graphique, une image prend du temps au moteur, et sa pendule tourne : petite, et d'un point sur seize, elle
+  // lui en prend moins.
+  const context = await browser.newContext({ viewport: { width: 320, height: 480 }, deviceScaleFactor: 0.25, ...options });
   const page = await context.newPage();
   let error: Error | undefined;
   const broken = new Promise<void>((resolve) => {
@@ -129,8 +131,8 @@ async function playsGame(browser: Browser, home: string, worker: string, options
   await start(page, home);
   const notice = page.locator('#notice');
   // Une page qui casse ne finira pas sa partie : ce qu'elle montrait dit déjà où. Une nulle vient parfois tard : la plus
-  // longue vue ici, 425 demi-coups, a pris près de six minutes.
-  await Promise.race([notice.waitFor({ timeout: 900_000 }), broken]);
+  // longue vue ici, 425 demi-coups, prendrait près de douze minutes.
+  await Promise.race([notice.waitFor({ timeout: 1_200_000 }), broken]);
 
   const { moves, workers, last } = await page.evaluate(() => {
     const { watch } = window as unknown as Watched;

@@ -5,7 +5,7 @@ Réécrit au fil du travail et borné. Ce qui en sort s'archive dans le journal.
 
 ## En cours
 
-L-0017, dans la pull request 25 : ses cinq tâches sont faites et closes, et Théo a accepté la ligne de test changée (D-0022). Il n'est ni relu, ni clos, ni fusionné.
+L-0017, dans la pull request 25 : ses cinq tâches sont faites et closes, et Théo a accepté la ligne de test changée (D-0022). Il n'est ni relu, ni clos, ni fusionné. L'essai en direct y échouait à la pendule en CI : sa cadence vient de changer (J-2026-12-30-AE), et la CI doit le confirmer.
 
 ## Prochaines étapes
 
