@@ -13,3 +13,7 @@ fait à part, en parallèle si l'agent le veut. À la fin, Théo a le lien, avec
 ### Passe 1 — 2026-12-30
 
 Commits : 3a846da..bf96f76
+- Bloquant : le pouce entre dans le roi quand un fou sort et que la main gauche était au menton
+- Bloquant : la main droite des noirs s'appuie dans les pièces prises, à partir de la quatorzième
+- Bloquant : l'essai en direct finit au temps en CI
+- Ouvre : rien

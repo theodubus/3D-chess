@@ -39,10 +39,11 @@ export const REST: Record<Side, HandPosture> = {
 };
 /**
  * Où une main s'appuie quand le corps se penche au-dessus de la table, ou qu'elle gêne l'autre : assez loin devant pour que
- * le coude reste plus bas que l'épaule. À droite, elle passe les pièces prises, rangées au bord de l'échiquier.
+ * le coude reste plus bas que l'épaule. À droite, elle passe les pièces prises, jusqu'à la quinzième, et s'ouvre un peu : tout
+ * droit, si loin de côté, le poignet se casserait.
  */
 export const SUPPORT: Record<Side, HandPosture> = {
-  right: { ...LAID, grip: new Vector3(0.42, 0.7532, 0.25), turn: laidTurn('right', 0), elbow: -0.6, behind: 0.8 },
+  right: { ...LAID, grip: new Vector3(0.45, 0.7532, 0.25), turn: laidTurn('right', -0.1), elbow: -0.6, behind: 0.8 },
   left: { ...LAID, grip: new Vector3(-0.335, 0.7532, 0.17), turn: laidTurn('left', 0), elbow: -0.6, behind: 0.8 },
 };
 // Comment se tourne la main gauche sous le menton : les doigts vers la droite et vers le haut, penchée
@@ -208,13 +209,17 @@ export class Seat {
    */
   *seek(side: Side, mesh: PieceMesh, left?: PieceMesh): Search<Hold> {
     const hold = yield* this.holdFor(side, mesh);
-    const other = this.trips[otherSide(side)];
-    const least = other?.from.chin ? DOWN * (other.steps - other.step) : 0;
     const to = this.holdOn(side, mesh, mesh.position, hold, 0);
-    yield* this.goTo(side, to, left ? [mesh, left] : [mesh], least);
+    yield* this.goTo(side, to, left ? [mesh, left] : [mesh], this.delayOf(side));
     // L'autre, qui part au même instant, ne savait pas encore que le dos se pencherait ainsi.
     if (yield* this.review(otherSide(side))) yield* this.review(side);
     return hold;
+  }
+
+  /** Combien de pas cette main attend avant de partir : que l'autre ait quitté le menton. */
+  private delayOf(side: Side): number {
+    const other = this.trips[otherSide(side)];
+    return other?.from.chin ? DOWN * (other.steps - other.step) : 0;
   }
 
   /** Tient la pièce ainsi, là où elle est. */
@@ -378,7 +383,7 @@ export class Seat {
     const around = this.watch(side);
     const solids = pieces.solids(MARGIN, pieces.inAir);
     const easy = this.handOn(side, mesh, mesh.position, EASY);
-    const reaching = stepsOf(this.leaving(side), easy, 0.05, this.leanFor(side, easy));
+    const reaching = this.delayOf(side) + stepsOf(this.leaving(side), easy, 0.05, this.leanFor(side, easy));
     const sparse = pieces.momentsOf(mesh, 13);
     const longest = Math.max(...sparse.map(({ at }, index) => at.distanceTo(sparse[index - 1]?.at ?? at)));
     const finer = Math.max(1, Math.ceil(longest / STRIDE));
