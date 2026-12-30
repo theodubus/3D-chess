@@ -1,7 +1,7 @@
 <!-- socle: couche=backlog zone=publique -->
 # L-0017 — Lot de la main qui prend et de la main posée, mesurées avant le prochain lien
 
-> statut : ouvert · origine : J-2026-12-30-X · lu : backlog@26898039 · après : T-0041, T-0039, T-0040, T-0042, T-0043
+> statut : en cours · origine : J-2026-12-30-X · lu : backlog@26898039 · après : T-0041, T-0039, T-0040, T-0042, T-0043 · utilisation-début : 3 % @ 2026-12-30T20:20:00Z, 47 % @ 2027-01-04T14:00:00Z
 
 Ce qu'il faut avant de redonner un lien à Théo : ce qu'il vient de voir, la main qui recule pendant la prise, les pouces et les doigts de la main posée, et les deux premières suggestions qu'il a retenues (D-0021).
 
