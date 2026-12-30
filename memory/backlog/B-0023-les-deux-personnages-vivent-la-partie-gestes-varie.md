@@ -29,7 +29,11 @@ avant la partie et à la fin ; la pendule se frappe de la main qui a joué ; les
 
 Une règle à garder : un geste ne retarde jamais un coup plus qu'aujourd'hui. Il se joue pendant une attente, et s'interrompt quand le coup est prêt.
 
+**Quand une étape est finie** (D-0021) : avant d'ouvrir le jalon, écrire avec Théo, pour chaque idée, ce qu'il veut voir pour passer à la suivante, et si une retouche bloque la suite ou rejoint le lot d'après.
+Le cadrage dit ce niveau « sans plafond net », et au niveau 2 deux lots de retouches ont suivi les critères cochés (J-2026-12-30-T).
+
 ## Satisfait quand
 
 - [x] Théo a choisi ce qu'il veut parmi ces idées, et leur ordre
+- [ ] pour chaque idée, Théo a dit ce qu'il veut voir pour passer à la suivante
 - [ ] le jalon du niveau 3 est ouvert, et chacune y a son besoin
