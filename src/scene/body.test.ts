@@ -2,13 +2,14 @@ import { MathUtils, Quaternion, Vector3 } from 'three';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
 import { describe, expect, it } from 'vitest';
 import { foldsOf } from '../../test/motion';
-import { boneAt, loadPlayerModel, seeSkin, wristAt } from '../../test/player-model';
+import { boneAt, boneOf, loadPlayerModel, seeSkin, wristAt } from '../../test/player-model';
 import { type HandPosture, type Side, wristOf } from './arm';
 import { BOARD, BOARD_SIDE } from './board';
 import { Body, MOST_LEAN, type Posture } from './body';
 import { createChair } from './chair';
 import { EASY, HOLDS, handAt } from './grasp';
 import { CHIN_REST, REST, RETREAT, SIDE_REST, SUPPORT } from './seat';
+import { isSkinned } from './skeleton';
 import { TABLE } from './table';
 
 const SIDES = ['right', 'left'] as const;
@@ -264,6 +265,58 @@ describe('Body', () => {
             expect(fold, `${place}, ${side}, ${finger}, ${String(joint)}`).toBeLessThan(limits[joint] ?? 0);
           });
         }
+      }
+    }
+  });
+
+  it('tourne le pouce d’une main posée vers les autres doigts, et l’en écarte : sa pulpe ne regarde pas la table comme la leur', () => {
+    // Dans la pose du modèle, la pulpe du pouce est à soixante-dix-huit degrés de celle des doigts, et une vraie en est à
+    // quatre-vingt-dix quand le pouce reste dans le plan de la paume (Bunnell, lu par un résumé de recherche). Avant T-0044 :
+    // trente-sept à trente-neuf, écarté de vingt-six, et Théo y voyait un doigt.
+    const body = seated();
+    for (const [place, hands] of Object.entries({ REST, SUPPORT, SIDE_REST: { ...REST, left: SIDE_REST }, RETREAT })) {
+      body.pose(posture(hands));
+      body.updateMatrixWorld(true);
+      for (const side of SIDES) {
+        const axis = (bone: string, column: number) => new Vector3().setFromMatrixColumn(boneOf(body, `${bone}${MARK[side]}`).matrixWorld, column);
+        for (const bone of ['thumb01', 'thumb02', 'thumb03']) {
+          // La pulpe est du côté des z positifs d'un os ; vue le long du pouce, contre celle du majeur.
+          const [thumb, finger] = [axis(bone, 2), axis('f_middle01', 2)].map((pulp) => pulp.projectOnPlane(axis(bone, 1)));
+          const turned = MathUtils.radToDeg(thumb?.angleTo(finger ?? thumb) ?? NaN);
+          expect(turned, `${place}, ${side}, ${bone}`).toBeGreaterThan(50);
+          expect(turned, `${place}, ${side}, ${bone}`).toBeLessThan(90);
+        }
+        expect(foldsOf(body, 'thumb', side)[0], `${place}, ${side}`).toBeGreaterThan(30);
+      }
+    }
+  });
+
+  it('a des pouces plus larges d’un cinquième au moins que chacun de ses doigts, au bout', () => {
+    // Sur de vraies mains, un quart environ de plus que l'index à la dernière articulation. Le modèle d'origine donnait au
+    // pouce la largeur du majeur.
+    const body = seated();
+    const widths = new Map<string, [least: number, most: number]>();
+    body.traverse((part) => {
+      if (!isSkinned(part)) return;
+      const { position, skinIndex, skinWeight } = part.geometry.attributes;
+      if (!position || !skinIndex || !skinWeight) throw new Error('maille sans squelette');
+      for (let vertex = 0; vertex < position.count; vertex += 1) {
+        // Au bout d'un doigt, un seul os mène la peau.
+        const index = skinIndex.getX(vertex);
+        const [bone, inverse] = [part.skeleton.bones[index], part.skeleton.boneInverses[index]];
+        if (!bone || !inverse || skinWeight.getX(vertex) < 0.99) continue;
+        const { x } = new Vector3().fromBufferAttribute(position, vertex).applyMatrix4(inverse);
+        const [least, most] = widths.get(bone.name) ?? [Infinity, -Infinity];
+        widths.set(bone.name, [Math.min(least, x), Math.max(most, x)]);
+      }
+    });
+    const widthOf = (bone: string) => {
+      const [least, most] = widths.get(`DEF-${bone}`) ?? [NaN, NaN];
+      return 1000 * (most - least);
+    };
+    for (const mark of Object.values(MARK)) {
+      for (const finger of ['f_index', 'f_middle', 'f_ring', 'f_pinky']) {
+        expect(widthOf(`thumb03${mark}`) / widthOf(`${finger}03${mark}`), `${finger}, ${mark}`).toBeGreaterThan(1.2);
       }
     }
   });

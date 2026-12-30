@@ -12,7 +12,9 @@
   l'animation `Sitting_Idle_Loop`, écrite comme pose des os. Le reste des 46 animations et les coordonnées de texture,
   qu'aucune texture n'utilise, sont jetés ; normales et poids passent sur un octet, les positions s'arrondissent au
   seizième de millimètre, et tout est réduit de 8 %, à la taille d'un joueur d'un mètre soixante-huit.
+- **Ce qui en est changé** : les deux phalanges de chaque pouce, élargies du côté du dos de la main et de l'ongle, et aplaties
+  au bout (ADR-0031). Le modèle leur donnait la largeur d'un doigt.
 - **Poids** : 278 308 octets, au lieu de 6 671 104.
 - **Le refaire**, à l'octet près : `node scripts/models/player.ts <AnimationLibrary_Godot_Standard.glb>`, qui refuse une autre
-  source que celle-ci. Son empreinte : SHA-256 `973d6174410db1eddec5e25b4d4b78066ad7c9d0ed1447527b61a50809e31bdd`.
+  source que celle-ci. Son empreinte : SHA-256 `13152b5d31d67e86c910d98c4f99abfe9c80213cd3f5565cb62aa44645ed38c2`.
 - Ses couleurs se choisissent dans `src/scene/players.ts`, pas dans le fichier.

@@ -79,7 +79,7 @@ type Triple = readonly [number, number, number];
 // entre le pouce et l'index, sous la main.
 const PINCH = {
   grab: new Vector3(-0.028, -0.082, -0.132),
-  flat: new Vector3(-0.03, -0.037, -0.12),
+  flat: new Vector3(-0.03, -0.036, -0.12),
   fist: new Vector3(-0.03, -0.042, -0.12),
 } as const;
 // Où va le bout de chaque doigt : replié sous la paume, `tucked`, ou posé quand la main est à plat,
@@ -87,16 +87,17 @@ const PINCH = {
 // pièce, `pinch`. Les deux derniers ne pincent pas : ils restent repliés. `hook` est le pli de la
 // dernière phalange.
 const FINGERS: readonly { name: string; tucked: Triple; laid: Triple; pinch?: Pair; hook: number }[] = [
-  { name: 'f_index', tucked: [-0.03, -0.05, -0.1], laid: [-0.0336, -0.0423, -0.1901], pinch: [-0.004, 1], hook: 0.3 },
-  { name: 'f_middle', tucked: [-0.006, -0.052, -0.102], laid: [-0.0064, -0.0377, -0.1928], pinch: [0.016, 1], hook: 0.3 },
-  { name: 'f_ring', tucked: [0.016, -0.05, -0.098], laid: [0.02, -0.0392, -0.1857], hook: 0.5 },
-  { name: 'f_pinky', tucked: [0.036, -0.046, -0.088], laid: [0.048, -0.0388, -0.17], hook: 0.5 },
-  { name: 'thumb', tucked: [-0.054, -0.045, -0.112], laid: [-0.0709, -0.0435, -0.1346], pinch: [-0.006, -1], hook: 0.15 },
+  { name: 'f_index', tucked: [-0.03, -0.05, -0.1], laid: [-0.0336, -0.0413, -0.1901], pinch: [-0.004, 1], hook: 0.3 },
+  { name: 'f_middle', tucked: [-0.006, -0.052, -0.102], laid: [-0.0064, -0.0367, -0.1928], pinch: [0.016, 1], hook: 0.3 },
+  { name: 'f_ring', tucked: [0.016, -0.05, -0.098], laid: [0.02, -0.0382, -0.1857], hook: 0.5 },
+  { name: 'f_pinky', tucked: [0.036, -0.046, -0.088], laid: [0.048, -0.0378, -0.17], hook: 0.5 },
+  { name: 'thumb', tucked: [-0.054, -0.045, -0.112], laid: [-0.0783, -0.0422, -0.1316], pinch: [-0.006, -1], hook: 0.15 },
 ];
 // Le pli de la dernière phalange quand la main est posée ; celui du pouce, quand elle se ferme.
 const HOOKS = { laid: 0.3, thumbInFist: 0.9 };
-// Vers où se plient les doigts ; un pouce posé se cambre vers le haut, pour ne pas s'écraser sur la table.
-const POLES = { finger: new Vector3(0, 0.8, -1), thumb: new Vector3(-1, -0.4, 0.5), laidThumb: new Vector3(-1, 1.5, 0.5) };
+// Vers où se plient les doigts. Un pouce posé se cambre surtout vers le dehors : sa pulpe regarde les doigts, comme dans la
+// pose du modèle, et non la table comme la leur ; il passait sinon pour un doigt de plus.
+const POLES = { finger: new Vector3(0, 0.8, -1), thumb: new Vector3(-1, -0.4, 0.5), laidThumb: new Vector3(-1, 0.5, 0.3) };
 // L'épaisseur du coude, en mètres : de combien il reste au-dessus de la table.
 const ELBOW = 0.06;
 /** La moitié de l'épaisseur de la pulpe des doigts, en mètres. */
