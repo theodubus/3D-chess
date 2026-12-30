@@ -12,11 +12,13 @@ import { launchChromium } from '../chromium.ts';
 import { serveSite } from './site.ts';
 
 /**
- * Cinq secondes, et une et demie par coup : une cadence que la page n'offre pas, pour finir vite. Le moteur prend au plus
+ * Quinze secondes, et une et demie par coup : une cadence que la page n'offre pas, pour finir vite. Le moteur prend au plus
  * la moitié de ce qui lui reste, et la page, sans carte graphique, un à trois dixièmes de seconde de plus. Il ne perd donc
  * pas au temps tant que ce surplus tient deux fois dans ce que rend un coup : à six dixièmes, il n'y tenait plus toujours.
+ * Le premier coup coûte bien plus, le temps que la page se mette en route : jusqu'à cinq secondes et demie sur une machine
+ * lente, et cinq au départ n'y suffisaient pas.
  */
-const QUICK = '5000 1500';
+const QUICK = '15000 1500';
 
 /** Ce que la page montrait à un instant : les pièces, écrites comme dans une FEN, et le dernier coup. */
 interface Shown {
