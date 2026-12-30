@@ -1,5 +1,5 @@
-// Une partie en direct va-t-elle au bout dans la page construite, sans que la scène, chess.js et le
-// moteur se séparent ? Par le moteur à fils, puis par le repli : `npm run check:game`, après
+// Une partie en direct va-t-elle jusqu'au mat, au pat ou à la nulle dans la page construite, sans que la scène,
+// chess.js et le moteur se séparent ? Par le moteur à fils, puis par le repli : `npm run check:game`, après
 // `npm run engine`.
 //
 // Rien n'est changé à la page : on y clique comme un visiteur. Elle est écoutée de dehors, à chaque
@@ -89,14 +89,14 @@ function expected(chess: Chess): Shown {
   };
 }
 
-/** Comment la page doit annoncer cette fin. */
-function ending(chess: Chess): string {
+/** Comment la page doit annoncer cette fin ; rien si la partie n'est pas finie. */
+function ending(chess: Chess): string | undefined {
   if (chess.isCheckmate()) return `Échec et mat : les ${chess.turn() === 'w' ? 'noirs' : 'blancs'} gagnent.`;
   if (chess.isStalemate()) return 'Pat : partie nulle.';
   if (chess.isInsufficientMaterial()) return 'Plus assez de pièces pour mater : partie nulle.';
   if (chess.isThreefoldRepetition()) return 'Même position pour la troisième fois : partie nulle.';
   if (chess.isDrawByFiftyMoves()) return 'Cinquante coups sans prise ni coup de pion : partie nulle.';
-  return 'Temps écoulé';
+  return undefined;
 }
 
 async function start(page: Page, home: string) {
@@ -128,8 +128,9 @@ async function playsGame(browser: Browser, home: string, worker: string, options
   const began = Date.now();
   await start(page, home);
   const notice = page.locator('#notice');
-  // Une page qui casse ne finira pas sa partie : ce qu'elle montrait dit déjà où.
-  await Promise.race([notice.waitFor({ timeout: 480_000 }), broken]);
+  // Une page qui casse ne finira pas sa partie : ce qu'elle montrait dit déjà où. Une nulle vient parfois tard : la plus
+  // longue vue ici, 425 demi-coups, a pris près de six minutes.
+  await Promise.race([notice.waitFor({ timeout: 900_000 }), broken]);
 
   const { moves, workers, last } = await page.evaluate(() => {
     const { watch } = window as unknown as Watched;
@@ -143,23 +144,24 @@ async function playsGame(browser: Browser, home: string, worker: string, options
   }
   assert.ifError(error);
   const said = (await notice.textContent()) ?? '';
-  // Rendu trop tard, le dernier coup n'a pas été joué.
-  if (said.startsWith('Temps écoulé') && last.pieces !== expected(chess).pieces) chess.undo();
-  assert.deepEqual(last, expected(chess), 'à la fin');
-  assert.ok(said.startsWith(ending(chess)), `${said} — ${chess.fen()}`);
-  await context.close();
   const seconds = Math.round((Date.now() - began) / 1000);
-  console.log(`${worker} : ${String(chess.history().length)} demi-coups en ${String(seconds)} s. ${said}`);
+  const played = `${worker} : ${String(chess.history().length)} demi-coups en ${String(seconds)} s. ${said}`;
+  // Une partie finie à la pendule n'a rien dit de la suite : ni du milieu, ni de la fin.
+  assert.ok(!said.startsWith('Temps écoulé'), played);
+  assert.deepEqual(last, expected(chess), 'à la fin');
+  const end = ending(chess);
+  assert.ok(end !== undefined && said.startsWith(end), `${played} — ${chess.fen()}`);
+  await context.close();
+  console.log(played);
 }
 
 const site = await serveSite();
 const browser = await launchChromium();
 try {
-  await Promise.all([
-    playsGame(browser, site.home, 'threadWorker', {}),
-    // Sans service worker, la page n'est pas isolée : le moteur n'y a qu'un fil.
-    playsGame(browser, site.home, 'worker', { serviceWorkers: 'block' }),
-  ]);
+  // L'une après l'autre : ensemble, elles se disputaient le processeur, et deux sur trois finissaient à la pendule.
+  await playsGame(browser, site.home, 'threadWorker', {});
+  // Sans service worker, la page n'est pas isolée : le moteur n'y a qu'un fil.
+  await playsGame(browser, site.home, 'worker', { serviceWorkers: 'block' });
 } finally {
   await browser.close();
   site.close();
