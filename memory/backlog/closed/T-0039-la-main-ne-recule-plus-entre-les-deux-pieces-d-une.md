@@ -8,7 +8,7 @@ puis recule le bras (???), puis réavance le bras pour prendre la pièce prise d
 
 Mesuré sur 370e046, au poignet de la main qui joue : une fois son pion lâché, la main recule de 52 millimètres et monte de 36, puis réavance de 77, en 0,4 seconde. C'est le détour que le dos suivait avant ADR-0026@50eedd80 : le
 coude l'absorbe, donc il se voit au bras. Sur 47 prises mesurées des cinq parties, trois font ainsi un recul puis une avance de plus d'un centimètre : 4. fxg7, 16… Nxb8 de l'Opéra (71 puis 18) et 20. Rxe7+ de la Toujours verte (11 puis
-133). Dans les autres, la main va d'un trait vers la pièce prise. Le côté n'a pas été mesuré. mesures-des-mains.patch, gardé dans l’historique de git refait ces mesures.
+133). Dans les autres, la main va d'un trait vers la pièce prise. Le côté n'a pas été mesuré. `memory/passation/mesures-des-mains.patch` refait ces mesures.
 
 Le détour vient du trajet choisi dans `src/scene/trip.ts`, lancé par `seek` de `src/scene/seat.ts` : la main contourne la pièce qu'elle vient de poser. ADR-0026@50eedd80 a déjà écarté de monter au lieu de reculer, à 4. fxg7 : la main
 toucherait les pions voisins. Restent à essayer, au choix de l'agent : pousser la pièce prise là où la main passera sans reculer ; changer la prise de l'une ou de l'autre ; ne poser son pion qu'en saisissant déjà l'autre du bout des doigts ;
