@@ -1,7 +1,7 @@
 <!-- socle: couche=backlog zone=publique -->
 # B-0021 — Le rappel du contexte trop lourd n'arrive qu'à la fin d'un tour : un tour long le franchit sans le savoir
 
-> statut : ouvert · origine : J-2026-12-29-CA · pour : socle · lu : backlog@aacc2da4
+> statut : fait · origine : J-2026-12-29-CA · pour : socle · lu : backlog@aacc2da4 · ref : ce commit
 
 Le projet menait un lot en session cloud de Claude Code. L'agent a fini un premier lot de code au milieu d'un tour, à 617 000 jetons de
 contexte, et a commencé la tâche suivante sans faire le calcul que demande `socle-batch`, « La consommation ». C'est l'oubli de l'agent.
@@ -18,4 +18,4 @@ Vu avec le socle 0.7.0.
 
 ## Satisfait quand
 
-- [ ] l'humain a envoyé l'issue
+- [x] l'humain a envoyé l'issue
