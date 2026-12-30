@@ -5,11 +5,12 @@ Réécrit au fil du travail et borné. Ce qui en sort s'archive dans le journal.
 
 ## En cours
 
-Aucun lot commencé. Théo trouve le rendu très bien, accepte l'ordre de la suite (D-0019), et a vu trois choses à reprendre avant de clore le niveau 2 : L-0015.
+L-0015. T-0032 est faite, la pendule au milieu, poussée mais pas relue. Restent T-0033, le poignet, puis T-0034, la pièce prise, dans cet ordre : la seconde dépend des prises de
+la première. `memory/passation/` porte leurs mesures et leur conception ; rien n'en est codé.
 
 ## Prochaines étapes
 
-1. L-0015 : la pendule au milieu (T-0032), le poignet moins cassé (T-0033), la pièce prise qui se pousse sans sauter (T-0034). Puis le lien à Théo, sur les coups
-   qu'il a cités, et le niveau 2 se clôt sur sa réponse (B-0004, JA-0002).
-2. Le niveau 3 : ouvrir son jalon et découper B-0023, dans l'ordre choisi. Les personnalités se font valider par lui avant de commencer (C-0001).
-3. Les plafonds de mutation des quatorze modules neufs restent à mesurer.
+1. T-0033, puis T-0034. Une relecture sans contexte du lot entier, pendule comprise. La pull request, la fusion, la page en ligne ouverte par l'agent.
+2. Le lien à Théo : la pendule, et 7. Be2, 8. O-O et 4. fxg7 de la partie des coups spéciaux. Le niveau 2 se clôt sur sa réponse (B-0004, JA-0002).
+3. Le niveau 3 : ouvrir son jalon et découper B-0023, dans l'ordre choisi (D-0019). Les personnalités se font valider par lui avant de commencer (C-0001).
+4. Les plafonds de mutation des quatorze modules neufs restent à mesurer.
