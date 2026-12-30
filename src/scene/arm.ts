@@ -66,6 +66,12 @@ function volume(from: Vector3, to: Vector3, thickness: number): Volume {
   return { from, along, length: along.length(), thickness };
 }
 
+/** Où est à peu près le poignet d'une main qui pince ainsi, sans fermer ses doigts. */
+export function wristOf(side: Side, { grip, turn }: HandPosture): Vector3 {
+  const { x, y, z } = PINCH.grab;
+  return new Vector3(side === 'right' ? x : -x, y, z).applyQuaternion(turn).negate().add(grip);
+}
+
 type Pair = readonly [number, number];
 type Triple = readonly [number, number, number];
 

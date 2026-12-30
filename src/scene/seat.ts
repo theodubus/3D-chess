@@ -1,6 +1,6 @@
 import type { Color } from 'chess.js';
 import { MathUtils, type Quaternion, Vector3 } from 'three';
-import { type Cover, type HandPosture, type Side, depthUnder } from './arm';
+import { type Cover, type HandPosture, type Side, depthUnder, wristOf } from './arm';
 import { type Body, CHIN, type Posture } from './body';
 import {
   type Around,
@@ -101,6 +101,12 @@ function barrierOf(cover: () => Cover, seen: (at: Vector3) => Vector3): Barrier 
     near: (center, radius) => depthUnder(cover(), seen(center), radius) > 0,
     depth: (at) => depthUnder(cover(), seen(at)),
   };
+}
+
+/** De combien ce chemin, vu d'en haut, est plus long que la ligne droite. */
+function strayOf(path: readonly Vector3[]): number {
+  const apart = (one = new Vector3(), other = one) => Math.hypot(one.x - other.x, one.z - other.z);
+  return path.reduce((sum, at, index) => sum + apart(at, path[index - 1]), 0) - apart(path[0], path.at(-1));
 }
 
 /** L'autre main. */
@@ -395,7 +401,14 @@ export class Seat {
         },
       };
     });
-    if (!pieces.pushing) return leaned(yield* seekHold(places));
+    const route = sparse.map(({ at }) => at);
+    const straying = strayOf(route);
+    // Une pièce fait parfois un détour, comme la tour autour du roi : la main n'y est pour rien.
+    const loopOf = (hold: Hold) => {
+      const wrists = route.map((at, place) => wristOf(side, this.holdOn(side, mesh, at, hold, place / (route.length - 1))));
+      return Math.max(0, strayOf(wrists) - straying);
+    };
+    if (!pieces.pushing) return leaned(yield* seekHold(places, undefined, loopOf));
 
     // Une prise : l'autre pièce s'écarte de cette main, et cela dépend de comment elle tient.
     const plans = new Map<Hold, Sidestep>();
@@ -407,7 +420,7 @@ export class Seat {
     };
     const chosen = yield* seekHold(places, function* (hold) {
       return (yield* planFor(hold)).left;
-    });
+    }, loopOf);
     pieces.stepAside(yield* planFor(chosen));
     return leaned(chosen);
   }

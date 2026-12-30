@@ -183,6 +183,9 @@ describe('planTrip', () => {
     expect(over).toMatchObject({ across: 0, aside: 0, open: 1 });
     expect(over.high).toBeCloseTo(0.055, 9);
     expect([round, over].every((trip) => isClear(trip, post))).toBe(true);
+    // Un écart d'un centimètre et demi de chaque côté ne vaut pas de rester six centimètres plus bas.
+    const slim: Touched = ({ grip }) => (Math.hypot(grip.x - 0.15, grip.z - 0.1) < 0.018 && grip.y < 0.87 ? 0.01 : 0);
+    expect(planTrip(FROM, TO, slim, { straight: true })).toMatchObject({ across: 0, aside: 0 });
     // Trop haute, elle se contourne quand même.
     const column: Touched = ({ grip }) => (Math.hypot(grip.x - 0.15, grip.z - 0.1) < 0.02 ? 0.01 : 0);
     expect(planTrip(FROM, TO, column, { straight: true }).high).toBe(0.01);

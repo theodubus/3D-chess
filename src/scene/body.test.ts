@@ -3,7 +3,7 @@ import { clone } from 'three/addons/utils/SkeletonUtils.js';
 import { describe, expect, it } from 'vitest';
 import { foldsOf } from '../../test/motion';
 import { boneAt, loadPlayerModel, seeSkin, wristAt } from '../../test/player-model';
-import type { HandPosture, Side } from './arm';
+import { type HandPosture, type Side, wristOf } from './arm';
 import { BOARD, BOARD_SIDE } from './board';
 import { Body, MOST_LEAN, type Posture } from './body';
 import { createChair } from './chair';
@@ -45,6 +45,17 @@ describe('Body', () => {
         const hand = onSquare(side, square % 8, Math.floor(square / 8));
         body.pose(posture({ [side]: hand }));
         expect(pinchOf(body, side).distanceTo(hand.grip)).toBeLessThan(1e-6);
+      }
+    }
+  });
+
+  it('dit où sera le poignet d’une main qui pince, à un demi-centimètre près, sans la poser', () => {
+    const body = seated();
+    for (const side of SIDES) {
+      for (const grasp of [EASY, { dive: 0.25, yaw: 1.1, elbow: 0 }, { dive: 1.2, yaw: -0.7, elbow: 0 }]) {
+        const hand = handAt(side, new Vector3(0.05, 0.8, 0.05), grasp, 0.01);
+        body.pose(posture({ [side]: hand }));
+        expect(wristOf(side, hand).distanceTo(boneAt(body, `hand${MARK[side]}`))).toBeLessThan(0.0055);
       }
     }
   });

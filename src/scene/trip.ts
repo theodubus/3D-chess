@@ -52,8 +52,8 @@ const OPENS = [1, 0.5, 0.2];
 // Ce que gêne le reste, en mètres de plus au-dessus de la ligne droite : une seconde d'attente, et des doigts qui ne
 // s'ouvrent pas.
 const COST = { wait: 0.2, shut: 0.02 };
-// Ce que gêne un mètre d'écart : autant qu'un mètre de hauteur, et deux fois plus quand la main doit aller droit.
-const ASIDE_COST = { free: 1, straight: 2 };
+// Ce que gêne un mètre d'écart : autant qu'un mètre de hauteur, et trois fois plus quand la main doit aller droit.
+const ASIDE_COST = { free: 1, straight: 3 };
 // De combien une main avance, en mètres, entre deux endroits de son trajet où l'on regarde si elle touche
 // quelque chose : moins que l'épaisseur d'un doigt.
 const STRIDE = 0.008;

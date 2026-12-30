@@ -41,18 +41,20 @@ const RELAXED = 0.7;
 // Ce que coûte une tenue. Jusqu'à vingt-cinq degrés, un poignet est à son aise, et le coude le plus bas l'emporte ;
 // au-delà, chaque degré coûte plus que le précédent : à trente-cinq, autant que de lever le coude de vingt degrés, à
 // quarante-cinq, autant que de le lever tout en haut. Traverser quelque chose de sept millimètres coûte autant qu'un
-// poignet cassé à près de soixante.
+// poignet cassé à près de soixante ; une boucle du poignet de trois centimètres, autant que de lever le coude d'un cran et demi.
 const EASE = MathUtils.degToRad(25);
-const COST = { bent: 3, strain: 0.15, elbow: 0.25, dive: 0.15, yaw: 0.1, turning: 0.1, touching: 150 };
+const COST = { bent: 3, strain: 0.15, elbow: 0.25, dive: 0.15, yaw: 0.1, turning: 0.1, loop: 10, touching: 150 };
 /** L'angle à partir duquel on cherche encore mieux, en radians : la plupart des gestes de tous les jours n'en demandent pas plus. */
 const FIRM = MathUtils.degToRad(42);
+/** La boucle du poignet à partir de laquelle on cherche encore mieux, en mètres : plus courte, elle ne se remarque pas. */
+const SHORT = 0.02;
 // Ce qu'on tient pour rien, en mètres : bien moins que l'air que laisse la main autour d'elle.
 const CLEAR = 0.0005;
 
 // La main tourne d'abord pendant que la pièce est en l'air ; sinon dès qu'elle la soulève, ou jusqu'à la poser.
 const TURNINGS: readonly Turning[] = [[0.25, 0.75], [0.04, 0.5], [0.5, 0.96]];
-/** Combien de prises se gardent à chaque bout. */
-const KEPT = 3;
+/** Combien de prises se gardent à chaque bout : assez pour en trouver deux qui se ressemblent. */
+const KEPT = 4;
 // Après tant de tours, ou tant d'essais, on garde la moins mauvaise : une pièce portée tout contre un roi n'en laisse
 // parfois passer aucune, et le jeu attend pendant qu'on cherche.
 const ROUNDS = 3;
@@ -87,10 +89,15 @@ function apart(one: Grasp, other: Grasp): number {
 
 /**
  * Comment tenir une pièce de bout en bout de son trajet : le poignet le plus droit et le coude le plus bas qui ne
- * traversent rien, ou presque. `last` dit ce qu'une tenue traverse encore, une fois qu'elle passe partout.
+ * traversent rien, ou presque. `last` dit ce qu'une tenue traverse encore, une fois qu'elle passe partout ; `loopOf`, de
+ * combien le poignet y allonge le chemin de la pièce, en mètres : une main qui tourne sur quelques centimètres fait une boucle.
  */
-export function* seekHold(places: readonly Place[], last?: (hold: Hold) => Search<number>): Search<Hold> {
-  const search = new HoldSearch(places, last);
+export function* seekHold(
+  places: readonly Place[],
+  last?: (hold: Hold) => Search<number>,
+  loopOf: (hold: Hold) => number = () => 0,
+): Search<Hold> {
+  const search = new HoldSearch(places, last, loopOf);
   for (let round = 0; round < ROUNDS; round += 1) {
     // Au tour suivant, chaque prise passe aussi là où les tenues d'avant ont buté, et la main tourne d'abord comme dans
     // la moins mauvaise.
@@ -98,7 +105,7 @@ export function* seekHold(places: readonly Place[], last?: (hold: Hold) => Searc
     const { turning: likely } = search.hold;
     for (const turning of [...TURNINGS].sort((one, other) => Number(other === likely) - Number(one === likely))) {
       yield* search.pairUp(turning, blocked);
-      if (search.settles(FIRM)) return search.hold;
+      if (search.settles(FIRM, SHORT)) return search.hold;
     }
     if (search.settles()) break;
   }
@@ -107,7 +114,7 @@ export function* seekHold(places: readonly Place[], last?: (hold: Hold) => Searc
 
 /** Ce qu'une recherche a appris jusqu'ici, et la meilleure tenue. */
 class HoldSearch {
-  private best: (Felt & { hold: Hold; score: number; free: boolean }) | undefined;
+  private best: (Felt & { hold: Hold; loop: number; score: number; free: boolean }) | undefined;
   /** Où une tenue a traversé quelque chose, entre les deux bouts. */
   readonly blocked = new Set<Place>();
   private tries = 0;
@@ -117,6 +124,7 @@ class HoldSearch {
   constructor(
     private readonly places: readonly Place[],
     private readonly last: ((hold: Hold) => Search<number>) | undefined,
+    private readonly loopOf: (hold: Hold) => number,
   ) {}
 
   get hold(): Hold {
@@ -124,12 +132,12 @@ class HoldSearch {
   }
 
   /**
-   * Vrai s'il n'y a plus à chercher : la meilleure ne traverse rien en chemin et casse le poignet de moins que cela, ou
-   * on a assez essayé. Aux deux bouts, aucune autre ne ferait mieux.
+   * Vrai s'il n'y a plus à chercher : la meilleure ne traverse rien en chemin, et casse le poignet et lui fait faire une
+   * boucle de moins que cela, ou on a assez essayé. Aux deux bouts, aucune autre ne ferait mieux.
    */
-  settles(strain = Infinity): boolean {
+  settles(strain = Infinity, loop = Infinity): boolean {
     if (this.tries > TRIES) return true;
-    return this.best !== undefined && this.best.free && this.best.strain < strain;
+    return this.best !== undefined && this.best.free && this.best.strain < strain && this.best.loop < loop;
   }
 
   /**
@@ -148,19 +156,20 @@ class HoldSearch {
       ...main.filter((place) => !start.includes(place) && !end.includes(place)),
       ...this.places.filter((place) => !place.main),
     ];
-    const pairs = takes
-      .flatMap((take) =>
-        puts.map((put) => ({
-          hold: { take: take.grasp, put: put.grasp, turning },
-          sum: take.sum + put.sum,
-          strain: Math.max(take.strain, put.strain),
-          cost: take.cost + put.cost + COST.turning * apart(take.grasp, put.grasp),
-        })),
-      )
-      .sort((one, other) => one.cost - other.cost);
-    for (const { hold, sum, strain, cost } of pairs) {
+    const pairs: (Felt & { hold: Hold; loop: number; cost: number })[] = [];
+    for (const take of takes) {
+      yield;
+      for (const put of puts) {
+        const hold = { take: take.grasp, put: put.grasp, turning };
+        const loop = this.loopOf(hold);
+        const cost = take.cost + put.cost + COST.turning * apart(take.grasp, put.grasp) + COST.loop * loop;
+        pairs.push({ hold, loop, sum: take.sum + put.sum, strain: Math.max(take.strain, put.strain), cost });
+      }
+    }
+    pairs.sort((one, other) => one.cost - other.cost);
+    for (const { hold, loop, sum, strain, cost } of pairs) {
       if (cost >= this.most) break;
-      yield* this.weigh(hold, { sum, strain }, cost, rest);
+      yield* this.weigh(hold, loop, { sum, strain }, cost, rest);
     }
   }
 
@@ -170,7 +179,7 @@ class HoldSearch {
   }
 
   /** Essaie cette tenue entre les deux bouts, déjà regardés, et la garde si elle vaut mieux que la meilleure. */
-  private *weigh(hold: Hold, ends: Felt, cost: number, places: readonly Place[]): Search<void> {
+  private *weigh(hold: Hold, loop: number, ends: Felt, cost: number, places: readonly Place[]): Search<void> {
     const { most } = this;
     let [sum, strain] = [0, 0];
     let free = true;
@@ -193,7 +202,7 @@ class HoldSearch {
       free &&= left < CLEAR;
     }
     if (score() >= most) return;
-    this.best = { hold, sum: ends.sum + sum, strain: Math.max(ends.strain, strain), score: score(), free };
+    this.best = { hold, loop, sum: ends.sum + sum, strain: Math.max(ends.strain, strain), score: score(), free };
   }
 
   /** Les meilleures prises à ce bout du trajet, le bout d'abord, et là où elles doivent passer aussi. */
@@ -202,6 +211,8 @@ class HoldSearch {
     for (const { grasp, strain: known, cost: easy } of yield* this.rank(places)) {
       const most = best[KEPT - 1]?.cost ?? Infinity;
       if (easy >= most) break;
+      // La même main, le coude plus haut, ne ferait que prendre la place d'une autre.
+      if (best.some((one) => one.sum < CLEAR && one.grasp.dive === grasp.dive && one.grasp.yaw === grasp.yaw)) continue;
       let [sum, strain] = [0, known];
       const cost = () => easy + COST.touching * sum + bending(strain) - bending(known);
       for (const place of [...places, ...blocked]) {

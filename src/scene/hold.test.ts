@@ -69,6 +69,40 @@ describe('seekHold', () => {
     expect(turning).toEqual([0.25, 0.75]);
   });
 
+  /** Une seule plongée passe ; au départ, le poignet préfère une main tournée, et à l'arrivée, une main droit devant. */
+  const undecided = (start: Record<number, number>) =>
+    route({
+      touch: ({ dive }) => (dive === 0.8 ? 0 : 0.02),
+      strain: ({ yaw }, share) => (share < 0.5 ? (start[yaw] ?? 2) : yaw === 0 ? 0 : 2),
+    });
+
+  it('ne tourne pas la main au prix d’une grande boucle du poignet', () => {
+    const places = undecided({ 0.7: 0, 0: 0.6 });
+    /** Tourner autant ferait faire au poignet une boucle de tant de mètres. */
+    const yaws = (loop: number) => {
+      const { take, put } = finish(seekHold(places, undefined, ({ take: one, put: other }) => loop * Math.abs(one.yaw - other.yaw)));
+      return [take.yaw, put.yaw];
+    };
+    expect(yaws(0)).toEqual([0.7, 0]);
+    // Un centimètre ne se remarque pas ; pour six, elle garde la même prise, le poignet un peu plus plié.
+    expect(yaws(0.01 / 0.7)).toEqual([0.7, 0]);
+    expect(yaws(0.06 / 0.7)).toEqual([0, 0]);
+  });
+
+  it('cherche une autre façon de tourner quand la première fait une boucle, même si rien ne la gêne', () => {
+    const places = route({ strain: ({ yaw }, share) => (share % 1 === 0 ? 2 * Math.abs(yaw - (share ? -1.1 : 1.1)) : 0) });
+    expect(finish(seekHold(places)).turning).toEqual([0.25, 0.75]);
+    const loopOf = ({ turning: [from] }: Hold) => (from === 0.5 ? 0.01 : 0.06);
+    expect(finish(seekHold(places, undefined, loopOf)).turning).toEqual([0.5, 0.96]);
+  });
+
+  it('garde à chaque bout des mains différentes, plutôt que la même, le coude plus haut', () => {
+    // Droit devant, elle n'est que la quatrième au départ, mais la seule à ne pas faire de boucle.
+    const loopOf = ({ take: one, put: other }: Hold) => 0.05 * Math.abs(one.yaw - other.yaw);
+    const { take, put } = finish(seekHold(undecided({ 0.7: 0, 0.35: 0.56, [-0.35]: 0.58, 0: 0.64 }), undefined, loopOf));
+    expect([take.yaw, put.yaw]).toEqual([0, 0]);
+  });
+
   it('compte l’angle du poignet en chemin aussi, pas seulement aux deux bouts', () => {
     // La main la plus simple se casse au milieu.
     const strain = ({ yaw }: Grasp, share: number) => (yaw === 0 && Math.abs(share - 0.5) < 0.2 ? 1.2 : 0);
