@@ -137,6 +137,27 @@ describe('SeatedPlay', () => {
     expect(pieces.aside.children).toEqual([taken]);
   });
 
+  it('garde le dos penché pendant que la main contourne la pièce posée pour reprendre l’autre', () => {
+    // 4. fxg7 des coups spéciaux, où Théo a vu le balancement (T-0035) : la main recule de deux centimètres.
+    const { chess, play, bodies } = sit('r1bqkbnr/ppp1p1pp/2n2P2/3p4/8/8/PPPP1PPP/RNBQKBNR w KQkq - 1 4');
+    const seen: { held: string | undefined; lean: number; hand: number }[] = [];
+    perform(play, gesturesOf(chess.move('fxg7')), () => {
+      const posture = play.postureOf('w');
+      if (!posture) return;
+      seen.push({ held: play.leading?.holding?.name, lean: bodies.w?.leanOf(posture) ?? NaN, hand: -posture.right.grip.z });
+    });
+
+    const [put, taken] = [seen.findLastIndex(({ held }) => held === 'white-pawn'), seen.findIndex(({ held }) => held === 'black-pawn')];
+    const [from, to] = [seen[put]?.lean ?? NaN, seen[taken]?.lean ?? NaN];
+    const between = seen.slice(put, taken);
+    expect(between.length).toBeGreaterThan(50);
+    expect(Math.min(...between.map(({ hand }) => hand))).toBeLessThan((seen[put]?.hand ?? NaN) - 0.02);
+    // D'un dixième de degré près, il va tout droit de l'une à l'autre.
+    expect(from).toBeGreaterThan(20);
+    expect(Math.min(...between.map(({ lean }) => lean))).toBeGreaterThan(Math.min(from, to) - 0.1);
+    expect(Math.max(...between.map(({ lean }) => lean))).toBeLessThan(Math.max(from, to) + 0.5);
+  });
+
   it('roque d’une seule main, le roi puis la tour', () => {
     const { chess, pieces, play } = sit('4k3/8/8/8/8/8/8/4K2R w K - 0 1');
     const [king, rook] = [on(pieces, 'e1'), on(pieces, 'h1')];

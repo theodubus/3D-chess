@@ -146,6 +146,23 @@ export function startPage(
     if (!drawing) requestAnimationFrame(draw);
     drawing = true;
   };
+
+  // Cachée, la page ne reçoit plus d'images, mais une réflexion se compte au temps vrai : la partie en direct se met en
+  // pause d'elle-même, pendule comprise, et repart au retour, sauf si on l'avait arrêtée avant de partir.
+  let halted: LiveGame | undefined;
+  const heedAbsence = () => {
+    if (document.hidden) {
+      if (!live || live.leader.paused) return;
+      halted = live.leader;
+      halted.pause();
+    } else if (halted) {
+      halted.resume();
+      halted = undefined;
+      wake();
+    }
+  };
+  document.addEventListener('visibilitychange', heedAbsence);
+
   const onClick = (button: HTMLButtonElement, act: () => void) => {
     button.addEventListener('click', () => {
       act();
@@ -219,6 +236,8 @@ export function startPage(
       clock.visible = true;
       live = { leader: new LiveGame(stage, player, chosen), player };
       setSpeed();
+      // Le moteur a pu arriver pendant qu'on regardait ailleurs.
+      heedAbsence();
       wake();
       // Le bouton qui vient d'ouvrir le volet s'efface : le clavier passe à la commande d'après.
       play.focus();

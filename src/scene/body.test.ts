@@ -7,7 +7,7 @@ import { BOARD, BOARD_SIDE } from './board';
 import { Body, MOST_LEAN, type Posture } from './body';
 import { createChair } from './chair';
 import { EASY, handAt } from './grasp';
-import { CHIN_REST, REST, SIDE_REST, SUPPORT } from './seat';
+import { CHIN_REST, REST, RETREAT, SIDE_REST, SUPPORT } from './seat';
 import { TABLE } from './table';
 
 const SIDES = ['right', 'left'] as const;
@@ -79,6 +79,18 @@ describe('Body', () => {
     const seat = boneAt(body, 'hips');
     body.pose(posture({ right: onSquare('right', 3, 7) }));
     expect(boneAt(body, 'hips').y).toBeGreaterThan(seat.y + 0.04);
+  });
+
+  it('reste penché autant qu’une main le demande, et plus si l’autre va plus loin', () => {
+    const body = seated();
+    const near = onSquare('right', 4, 1);
+    const alone = body.leanOf(posture({ right: near }));
+    expect(alone).toBeLessThan(20);
+    expect(body.leanOf(posture({ right: { ...near, lean: 26 } }))).toBe(26);
+    expect(body.leanOf(posture({ right: near, left: { ...REST.left, lean: 26 } }))).toBe(26);
+    expect(body.leanOf(posture({ right: { ...near, lean: 5 } }))).toBe(alone);
+    const far = onSquare('right', 3, 7);
+    expect(body.leanOf(posture({ right: far, left: { ...REST.left, lean: 26 } }))).toBe(body.leanOf(posture({ right: far })));
   });
 
   it('ne tord pas le bras à l’épaule : il tourne au plus court depuis la pose du modèle', () => {
@@ -164,6 +176,39 @@ describe('Body', () => {
       const chair = createChair().children[0];
       if (index === 0) expect(Math.abs(seat - (chair?.position.y ?? 0) - 0.0175)).toBeLessThan(0.006);
     });
+  });
+
+  it('pose ses mains sur le bas de la paume et le bout des doigts, sans que le creux touche', () => {
+    const body = seated();
+    for (const [place, hands] of Object.entries({ REST, SUPPORT, SIDE_REST: { ...REST, left: SIDE_REST }, RETREAT })) {
+      body.pose(posture(hands));
+      for (const side of SIDES) {
+        const wrist = boneAt(body, `hand${MARK[side]}`);
+        const ahead = new Vector3(0, 0, -1).applyQuaternion(hands[side].turn).setY(0).normalize();
+        /** À quelle hauteur au-dessus de la table descend chaque part de la main, en millimètres. */
+        const low = new Map<string, number>();
+        seeSkin(body, (at, bone) => {
+          const part = /^(hand|thumb|f_[a-z]+)(\d*)([LR])$/.exec(bone);
+          if (part?.[3] !== MARK[side]) return;
+          // Au-delà du bord, il n'y a pas de bois à toucher.
+          if (Math.abs(at.x) > TABLE.width / 2 || Math.abs(at.z) > TABLE.depth / 2) return;
+          const along = at.clone().sub(wrist).dot(ahead);
+          // La paume commence au poignet, et finit neuf centimètres plus loin, où commencent les doigts.
+          const palm = along < 0.052 ? 'bas de la paume' : along < 0.09 ? 'creux' : 'jointures';
+          const name = part[1] === 'hand' || bone.startsWith('thumb01') ? palm : `${part[1] ?? ''}${part[2] ?? ''}`;
+          low.set(name, Math.min(low.get(name) ?? Infinity, 1000 * (at.y - TABLE.height)));
+        });
+
+        // Rien n'entre dans la table, au dixième de millimètre près.
+        for (const [name, height] of low) expect(height, `${place}, ${side}, ${name}`).toBeGreaterThan(-0.1);
+        // La main qui se retire n'a plus le pouce au-dessus de la table.
+        const thumb = place === 'RETREAT' ? [] : ['thumb03'];
+        for (const name of ['bas de la paume', ...thumb, 'f_index03', 'f_middle03', 'f_ring03', 'f_pinky03']) {
+          expect(low.get(name), `${place}, ${side}, ${name}`).toBeLessThan(2);
+        }
+        expect(low.get('creux'), `${place}, ${side}`).toBeGreaterThan(5);
+      }
+    }
   });
 
   it('respire : la tête et les épaules montent de quelques millimètres, les mains ne bougent pas', () => {

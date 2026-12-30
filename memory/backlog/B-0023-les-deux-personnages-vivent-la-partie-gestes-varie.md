@@ -13,6 +13,8 @@ Les idées de Théo, son texte exact au journal (J-2026-12-30-L). À découper e
 - **L'arrivée** : marcher vers la table, s'asseoir, se serrer la main avant la partie, et à la fin. À pouvoir passer.
 - **Une pendule qu'on frappe**, de la main qui a joué ; avec T-0032.
 - **Des feuilles de partie**, pour les parties longues seulement : chacun note les deux coups.
+- **Le décor et l'habillage** (J-2026-12-30-S) : la scène autour de la table, des vêtements pour les personnages, et une pendule plus belle : « La pendule est pas ouf niveau style, mais comme c'est du decor ça va
+  niveau 3 ». Pas encore placé dans l'ordre : à lui demander à l'ouverture du niveau 3.
 
 **L'ordre choisi** (D-0019), une fois le niveau 2 clos : les réactions et les nouveaux gestes, ensemble ; les personnalités, qu'il valide avant qu'on les commence
 (C-0001@1a45c10f) ; la frappe de la pendule ; l'arrivée et la poignée de main ; les feuilles de partie. Le son peut venir avec la frappe : à lui redemander.

@@ -1,5 +1,5 @@
 import type { Color } from 'chess.js';
-import { MathUtils, Vector3 } from 'three';
+import { MathUtils, type Quaternion, Vector3 } from 'three';
 import { type Cover, type HandPosture, type Side, depthUnder } from './arm';
 import { type Body, CHIN, type Posture } from './body';
 import {
@@ -24,16 +24,23 @@ import { type Touched, type Trip, checkTrip, handOf, seekTrip, stepsOf } from '.
 
 const SIDES = ['right', 'left'] as const;
 
-const LAID = { turn: turned(0, 0.08), flat: 1, fist: 0, open: 0.3, held: 0.008, behind: 0, chin: 0 };
+const LAID = { flat: 1, fist: 0, open: 0.3, held: 0.008, behind: 0, chin: 0, lean: 0 };
+/**
+ * Comment se tourne une main posée, de tant vers la gauche. Elle penche un peu vers le petit doigt : à plat, la racine du
+ * pouce descend plus bas que la paume, et la porterait seule.
+ */
+function laidTurn(side: Side, yaw: number): Quaternion {
+  return turned(yaw, 0.08, side === 'right' ? -0.06 : 0.06);
+}
 /** Où attendent les mains : les avant-bras au bord de la table, devant l'échiquier. */
 export const REST: Record<Side, HandPosture> = {
-  right: { ...LAID, grip: new Vector3(0.085, 0.7532, 0.352), turn: turned(1.3, 0.08), elbow: -0.65 },
-  left: { ...LAID, grip: new Vector3(-0.085, 0.7532, 0.358), turn: turned(-1.25, 0.08), elbow: -0.7 },
+  right: { ...LAID, grip: new Vector3(0.085, 0.7532, 0.352), turn: laidTurn('right', 1.3), elbow: -0.65 },
+  left: { ...LAID, grip: new Vector3(-0.085, 0.7532, 0.358), turn: laidTurn('left', -1.25), elbow: -0.7 },
 };
 /** Où une main s'appuie quand le corps se penche au-dessus de la table, ou qu'elle gêne l'autre. */
 export const SUPPORT: Record<Side, HandPosture> = {
-  right: { ...REST.right, grip: new Vector3(0.17, 0.7532, 0.335), turn: turned(1, 0.08), elbow: -0.3 },
-  left: { ...LAID, grip: new Vector3(-0.335, 0.7532, 0.29), elbow: -0.4, behind: 0.8 },
+  right: { ...REST.right, grip: new Vector3(0.17, 0.7532, 0.335), turn: laidTurn('right', 1), elbow: -0.3 },
+  left: { ...LAID, grip: new Vector3(-0.335, 0.7532, 0.29), turn: laidTurn('left', 0), elbow: -0.4, behind: 0.8 },
 };
 // Comment se tourne la main gauche sous le menton : les doigts vers la droite et vers le haut, penchée
 // vers le petit doigt. Tournée autrement, elle entrait dans la poitrine.
@@ -50,10 +57,13 @@ export const CHIN_REST: HandPosture = {
   chin: 1,
 };
 /** La main gauche posée à côté de l'échiquier, l'avant-bras sur la table. */
-export const SIDE_REST: HandPosture = { ...LAID, grip: new Vector3(-0.31, 0.7532, 0.29), turn: turned(-0.3, 0.08), elbow: -0.75, behind: 0.8 };
+export const SIDE_REST: HandPosture = { ...LAID, grip: new Vector3(-0.31, 0.7532, 0.29), turn: laidTurn('left', -0.3), elbow: -0.75, behind: 0.8 };
 /** Où va la main gauche, selon l'habitude du moment. */
 const PLACES: Record<Place, HandPosture> = { edge: REST.left, side: SIDE_REST, chin: CHIN_REST };
-/** Où se retire une main quand l'autre joueur vient prendre une pièce juste devant elle. */
+/**
+ * Où se retire une main, le temps que l'autre joueur prenne une pièce juste devant elle : la paume s'appuie au bord de la
+ * table, et le pouce le dépasse.
+ */
 export const RETREAT: Record<Side, HandPosture> = {
   right: { ...REST.right, grip: REST.right.grip.clone().setZ(0.4) },
   left: { ...REST.left, grip: REST.left.grip.clone().setZ(0.4) },
@@ -189,7 +199,9 @@ export class Seat {
     const hold = yield* this.holdFor(side, mesh);
     const other = this.trips[otherSide(side)];
     const least = other?.from.chin ? DOWN * (other.steps - other.step) : 0;
-    yield* this.goTo(side, this.handOn(side, mesh, mesh.position, hold.take), left ? [mesh, left] : [mesh], least);
+    const to = this.handOn(side, mesh, mesh.position, hold.take);
+    // D'une pièce à l'autre, la main recule un instant pour contourner la première : le dos, lui, ne se redresse pas.
+    yield* this.goTo(side, left ? this.bent(side, to) : to, left ? [mesh, left] : [mesh], least);
     // L'autre, qui part au même instant, ne savait pas encore que le dos se pencherait ainsi.
     if (yield* this.review(otherSide(side))) yield* this.review(side);
     return hold;
@@ -275,6 +287,11 @@ export class Seat {
 
   private put(side: Side, hand: HandPosture): void {
     this.posture = leaning({ ...this.posture, [side]: hand });
+  }
+
+  /** Cette main, et le dos penché comme elle le demande : entre deux postures ainsi, il va tout droit de l'une à l'autre. */
+  private bent(side: Side, hand: HandPosture): HandPosture {
+    return { ...hand, lean: this.body.leanOf({ ...this.posture, [side]: hand }) };
   }
 
   /** La main sur cette pièce, son pied posé là, dans le repère de la scène. */
@@ -409,7 +426,8 @@ export class Seat {
    */
   private *goTo(side: Side, to: HandPosture, pinched: readonly PieceMesh[] = [], least = 0): Search<void> {
     const waits = this.trips[otherSide(side)] !== undefined || this.rival?.moving === true;
-    const from = this.posture[side];
+    const { [side]: hand } = this.posture;
+    const from = to.lean > 0 ? this.bent(side, hand) : hand;
     const ahead = from.chin === to.chin ? 0 : AROUND;
     this.trips[side] = yield* seekTrip(from, to, this.touchedBy(side, pinched), { least, ahead, waits });
     this.pinched[side] = pinched;

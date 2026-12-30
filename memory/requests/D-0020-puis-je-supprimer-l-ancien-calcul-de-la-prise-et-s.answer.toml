@@ -1,0 +1,10 @@
+# Réponse humaine donnée dans la conversation, consignée par l'agent avec
+# le texte exact de l'humain (`citation`). Relue avec le diff.
+# Elle porte sur le texte exact de D-0020-puis-je-supprimer-l-ancien-calcul-de-la-prise-et-s.md, dont l'empreinte suit.
+reponse = "valider"
+texte = ""
+par = "Théo"
+date = "2026-12-30"
+canal = "conversation"
+citation = "Oui tu peux supprimer l'ancien calcul de prise et ses 11 tests"
+empreinte = "sha256:71773971a83304bdd28f7e3e7c6ba23d105d37d11dacdafaea3fa4e7c1435cd5"
