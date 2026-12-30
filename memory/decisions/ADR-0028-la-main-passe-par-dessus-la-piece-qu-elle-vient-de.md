@@ -5,7 +5,7 @@
 
 ## Contexte
 
-T-0039@54e852a8 : à 4. fxg7, Théo voit le bras avancer, reculer, puis réavancer entre le pion que la main vient de poser et celui qu'elle va prendre. ADR-0026@50eedd80 avait caché ce détour au dos sans l'ôter à la main, et noté qu'aucun
+T-0039@8575eb18 : à 4. fxg7, Théo voit le bras avancer, reculer, puis réavancer entre le pion que la main vient de poser et celui qu'elle va prendre. ADR-0026@50eedd80 avait caché ce détour au dos sans l'ôter à la main, et noté qu'aucun
 trajet plus haut ne passait. La mesure de tous les mouvements en montre d'autres : 144 millimètres de trop à 20… Nxe7 de la Toujours verte, contre 99 à 4. fxg7.
 
 Sondé sur les 54 trajets d'une pièce à l'autre des cinq parties, ce n'est pas la hauteur qui manquait. Neuf reculaient ou s'écartaient. La main s'y ouvrait toujours en grand, neuf millimètres de chaque côté, et ses doigts butaient sur les voisines ; ou elle échouait

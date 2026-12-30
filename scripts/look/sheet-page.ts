@@ -84,7 +84,11 @@ const begin = () => {
 };
 begin();
 let steps = 0;
-for (; playback.moving && playback.ply === game.plies[ply - 1]; steps += 1) step();
+// Le demi-coup ne commence qu'au premier pas.
+do {
+  step();
+  steps += 1;
+} while (playback.moving && playback.ply === game.plies[ply - 1]);
 
 begin();
 // `--after 1` : la planche va une seconde plus loin, le temps que les mains rentrent.
@@ -99,6 +103,7 @@ for (let tile = 0, done = 0; tile < tiles; tile += 1) {
   renderer.render(scene, camera);
 }
 
-const { number: move, color, san } = playback.ply ?? { number: 0, color: 'w', san: '' };
+// Le dernier pas peut déjà commencer le demi-coup suivant.
+const { number: move, color, san } = game.plies[ply - 1] ?? { number: 0, color: 'w', san: '' };
 const seconds = (steps * STEP_SECONDS).toFixed(2);
 canvas.dataset.ready = `${String(move)}${color === 'w' ? '.' : '…'} ${san}, ${seconds} s`;
