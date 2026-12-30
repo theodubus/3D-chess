@@ -37,10 +37,13 @@ export const REST: Record<Side, HandPosture> = {
   right: { ...LAID, grip: new Vector3(0.085, 0.7532, 0.352), turn: laidTurn('right', 1.3), elbow: -0.65 },
   left: { ...LAID, grip: new Vector3(-0.085, 0.7532, 0.358), turn: laidTurn('left', -1.25), elbow: -0.7 },
 };
-/** Où une main s'appuie quand le corps se penche au-dessus de la table, ou qu'elle gêne l'autre. */
+/**
+ * Où une main s'appuie quand le corps se penche au-dessus de la table, ou qu'elle gêne l'autre : assez loin devant pour que
+ * le coude reste plus bas que l'épaule. À droite, elle passe les pièces prises, rangées au bord de l'échiquier.
+ */
 export const SUPPORT: Record<Side, HandPosture> = {
-  right: { ...REST.right, grip: new Vector3(0.17, 0.7532, 0.352), turn: laidTurn('right', 1), elbow: -0.3 },
-  left: { ...LAID, grip: new Vector3(-0.335, 0.7532, 0.29), turn: laidTurn('left', 0), elbow: -0.4, behind: 0.8 },
+  right: { ...LAID, grip: new Vector3(0.42, 0.7532, 0.25), turn: laidTurn('right', 0), elbow: -0.6, behind: 0.8 },
+  left: { ...LAID, grip: new Vector3(-0.335, 0.7532, 0.17), turn: laidTurn('left', 0), elbow: -0.6, behind: 0.8 },
 };
 // Comment se tourne la main gauche sous le menton : les doigts vers la droite et vers le haut, penchée
 // vers le petit doigt. Tournée autrement, elle entrait dans la poitrine.

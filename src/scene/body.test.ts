@@ -162,6 +162,20 @@ describe('Body', () => {
     }
   });
 
+  it('garde le coude d’une main posée plus bas que son épaule, et son poignet droit, où que joue l’autre', () => {
+    // Avant T-0042, la main s'appuyait trop près du corps : penché au-dessus d'elle, il avait le coude jusqu'à sept
+    // centimètres plus haut que l'épaule, et le poignet cassé à soixante-sept degrés.
+    const body = seated();
+    for (const [side, other] of [['left', 'right'], ['right', 'left']] as const) {
+      for (let square = 0; square < 64; square += 1) {
+        body.pose(posture({ [other]: onSquare(other, square % 8, Math.floor(square / 8)), [side]: SUPPORT[side] }));
+        const [shoulder, elbow] = ['upper_arm', 'forearm'].map((bone) => boneAt(body, `${bone}${MARK[side]}`));
+        expect(elbow?.y, `${side}, ${String(square)}`).toBeLessThan((shoulder?.y ?? 0) - 0.02);
+        expect(wristAt(body, side), `${side}, ${String(square)}`).toBeLessThan(45);
+      }
+    }
+  });
+
   it('est assis sur la chaise, les pieds au sol, et ne traverse ni la table, ni l’échiquier', () => {
     const body = seated();
     const postures = [
