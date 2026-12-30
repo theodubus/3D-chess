@@ -15,3 +15,7 @@ Commits : 43a2e92..816d6f8
 - Bloquant : la pièce visée et la pièce prise ne comptent ni pour le chemin de la main ni pour le test ; des doigts y entrent de 8,7 mm
 - Bloquant : aucun test ne dit que les vues montrent les deux joueurs, et « Près » leur coupe la tête sur un téléphone (T-0027)
 - Ouvre : rien
+
+### Passe 2 — 2026-12-30
+
+Commits : efe9415..2690abe
