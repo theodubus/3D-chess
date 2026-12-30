@@ -1,6 +1,6 @@
 import { MathUtils, Vector3 } from 'three';
 import { expect } from 'vitest';
-import { type Instant, detourOf, tripsOf } from '../scripts/look/motion';
+import { type Instant, MEASURES, detourOf, findingsIn, tripsOf } from '../scripts/look/motion';
 import { type Game, type Ply, positionAfter } from '../src/game/pgn';
 import { STEP_SECONDS } from '../src/game/steps';
 import { PieceMesh, type PieceSet, createPieces } from '../src/scene/pieces';
@@ -290,6 +290,18 @@ function goesStraight(instants: readonly Instant[]): void {
   expect(between).toBeGreaterThan(3);
 }
 
+/**
+ * Vérifie que rien ne passe les limites de `npm run look:motion` : aucune tête ne se balance ni ne part d'un coup, aucun bras
+ * posé ne lève le coude, aucune main ne fait de boucle avec sa pièce. Sauf l'autre main, qui revient parfois sur ses pas pour
+ * laisser passer le joueur d'en face (ADR-0029).
+ */
+function staysWithin(instants: readonly Instant[]): void {
+  for (const { measure, at, who, amount, detail } of findingsIn(instants)) {
+    if (measure === 'L’autre main fait un détour') continue;
+    expect(amount, `${measure} : ${at}, ${who}, ${detail}`).toBeLessThanOrEqual(MEASURES[measure].most);
+  }
+}
+
 /** Vérifie qu'aucun poignet ne se casse, que le dos ne se balance pas, et que chaque pièce poussée glisse devant ce qui la pousse. */
 export function playsNaturally({ plies, wrists, nods, pushes, instants }: Played): void {
   expect(wrists.size).toBe(plies);
@@ -297,6 +309,7 @@ export function playsNaturally({ plies, wrists, nods, pushes, instants }: Played
   expect(nods.size).toBe(plies);
   for (const [at, { gone, called }] of nods) expect(gone, `la tête se balance : ${at}`).toBeLessThanOrEqual(called);
   goesStraight(instants);
+  staysWithin(instants);
   for (const { at, lifted, astray, ahead } of pushes) {
     expect(lifted, `quitte l'échiquier : ${at}`).toBeLessThan(1e-9);
     expect(astray, `s'écarte du coup : ${at}`).toBeLessThan(60);

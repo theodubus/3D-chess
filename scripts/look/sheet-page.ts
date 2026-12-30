@@ -70,6 +70,13 @@ const step = () => {
   stage.live(STEP_SECONDS);
 };
 const begin = () => {
+  // `--played` : la partie se joue depuis le début, comme la mesure la joue ; les mains sont alors où elle les a vues.
+  if (query.has('played')) {
+    playback.goTo(0);
+    playback.play();
+    while (playback.moving && playback.ply !== game.plies[ply - 1]) step();
+    return;
+  }
   playback.goTo(ply - 1);
   // `--before 19` : les joueurs attendent d'abord, et leur main gauche change de place.
   for (let waited = 0; waited < number('before', 0); waited += STEP_SECONDS) stage.live(STEP_SECONDS);
@@ -77,7 +84,7 @@ const begin = () => {
 };
 begin();
 let steps = 0;
-for (; playback.moving; steps += 1) step();
+for (; playback.moving && playback.ply === game.plies[ply - 1]; steps += 1) step();
 
 begin();
 // `--after 1` : la planche va une seconde plus loin, le temps que les mains rentrent.

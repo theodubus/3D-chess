@@ -17,7 +17,8 @@ npm run -s look:motion
 
 Elle joue les parties d'exemple sans les dessiner et nomme, pour chaque mesure, les demi-coups qui passent sa limite : une
 tête, un dos ou une main qui revient sur ses pas, trop de vitesse, un coude levé, un poignet ou un doigt cassé. Chaque
-ligne finit par les options de la planche à demander. `--most 30` en écrit trente par mesure au lieu de huit, `--game 4`
+ligne finit par les options de la planche à demander ; `--played` en plus la montre comme la mesure l'a vue, la partie
+jouée depuis le début, les mains là où elles étaient. `--most 30` en écrit trente par mesure au lieu de huit, `--game 4`
 ne joue que celle-là. Les mesures et leurs limites sont dans `scripts/look/motion.ts`.
 
 Aucun lien ne part à Théo tant qu'un demi-coup nommé n'est ni corrigé, ni regardé en planche et écarté au journal, avec sa

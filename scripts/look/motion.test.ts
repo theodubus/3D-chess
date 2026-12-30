@@ -1,6 +1,6 @@
 import { Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
-import { type ArmAt, type BodyAt, type GameMotion, type Instant, detourOf, dipOf, findingsIn, reportOf, tripsOf, wobbles } from './motion';
+import { type ArmAt, type BodyAt, type GameMotion, type Instant, detourOf, dipOf, findingsIn, lostOn, reportOf, tripsOf, wobbles } from './motion';
 
 const IMAGE = 1 / 60;
 
@@ -63,6 +63,11 @@ describe('wobbles', () => {
     expect(wobbles([], [], 20)).toEqual([]);
   });
 
+  it('laisse un retour au repos, même vif, si le geste suivant ne vient que plus tard', () => {
+    expect(seen([0, 0], [0.4, 100], [0.7, 0], [1.4, 0], [1.8, 100])).toEqual([]);
+    expect(seen([0, 0], [0.4, 100], [0.7, 0], [0.9, 0], [1.3, 100])).toHaveLength(1);
+  });
+
   it('compte chaque recul d’un tremblement', () => {
     expect(seen([0, 0], [0.4, 50], [0.8, 0], [1.2, 50], [1.6, 0], [2, 50])).toHaveLength(3);
   });
@@ -83,6 +88,23 @@ describe('detourOf', () => {
   it('ne trouve rien à redire à une ligne droite, si haut qu’elle passe, ni à un chemin vide', () => {
     expect(detourOf([new Vector3(), new Vector3(0.1, 0.5, 0.1), new Vector3(0.2, 0, 0.2)]).more).toBeCloseTo(0, 9);
     expect(detourOf([])).toEqual({ more: 0, back: 0 });
+  });
+});
+
+describe('lostOn', () => {
+  it('compte ce qu’un chemin s’éloigne de son arrivée, vu d’en haut, et autant pour en revenir', () => {
+    // Un aller et retour de dix centimètres, pour finir où il a commencé.
+    expect(lostOn([new Vector3(), new Vector3(0.1, 0, 0), new Vector3()])).toBeCloseTo(0.2, 9);
+    // Un pas en arrière, puis tout droit.
+    expect(lostOn([new Vector3(), new Vector3(0, 0, 0.02), new Vector3(0, 0, -0.1)])).toBeCloseTo(0.04, 9);
+  });
+
+  it('laisse un arc, si large qu’il soit, tant qu’il se rapproche', () => {
+    const arc = Array.from({ length: 31 }, (_, step) => new Vector3(-Math.cos((Math.PI * step) / 30), 0.3, Math.sin((Math.PI * step) / 30)));
+    expect(detourOf(arc).more).toBeGreaterThan(1);
+    expect(lostOn(arc)).toBeCloseTo(0, 9);
+    expect(lostOn([new Vector3(), new Vector3(0, 1, 0)])).toBe(0);
+    expect(lostOn([])).toBe(0);
   });
 });
 
@@ -152,6 +174,18 @@ describe('findingsIn', () => {
     expect(finding?.detail).toBe('main gauche, au retour, dont 100 d’avant en arrière, en 1.00 s');
   });
 
+  it('ne compte à la main que ce qu’elle ajoute au chemin de la pièce qu’elle tient', () => {
+    // La tour contourne le roi, et la main la suit, quatre centimètres plus près de soi ; puis la même, qui recule seule.
+    const round = (at: number) => new Vector3(0.1 * at, 0.8, through([0, 0], [0.5, 0.1], [1, 0])(at));
+    const amount = (piece: (at: number) => Vector3) => {
+      const moves = (at: number) => ({ right: arm({ hand: round(at).add(new Vector3(0, 0, 0.04)) }) });
+      const found = amounts(film(1, moves, (at) => ({ color: 'w', side: 'right', holding: 'white-rook', piece: piece(at) })));
+      return found['La main qui joue fait un détour, blancs'] ?? 0;
+    };
+    expect(amount(round)).toBeCloseTo(0, 6);
+    expect(amount((at) => new Vector3(0.1 * at, 0.8, 0))).toBeGreaterThan(100);
+  });
+
   it('voit la main qui redescend avant de remonter', () => {
     const dips = (at: number) => ({ right: arm({ hand: new Vector3(0.3 * at, through([0, 0.8], [0.4, 0.9], [0.6, 0.87], [1, 0.95])(at), 0) }) });
     expect(amounts(film(1, dips))['Une main redescend en chemin, blancs']).toBeCloseTo(30, 0);
@@ -176,6 +210,16 @@ describe('findingsIn', () => {
     expect(amounts(played)['Un bras qui ne joue pas lève le coude, blancs']).toBeUndefined();
     const other = film(1, raised, () => ({ color: 'w', side: 'right', holding: undefined }));
     expect(amounts(other)['Un bras qui ne joue pas lève le coude, blancs']).toBeCloseTo(0.5, 1);
+  });
+
+  it('laisse la main qui vient de jouer finir son geste, le coude encore haut, jusqu’à ce qu’elle soit rentrée', () => {
+    const lead = (at: number) => (at < 0.3 ? ({ color: 'w', side: 'left', holding: 'white-pawn' } as const) : undefined);
+    const home = (until: number) => (at: number) => ({
+      left: arm({ elbow: new Vector3(0.2, at < until ? 1.01 : 0.9, 0.4), hand: new Vector3(0, 0.8, through([0, 0], [0.7, 0.3], [2, 0.3])(at)) }),
+    });
+    expect(amounts(film(2, home(0.6), lead))['Un bras qui ne joue pas lève le coude, blancs']).toBeUndefined();
+    // Rentrée, elle ne joue plus : le coude qui reste levé se compte.
+    expect(amounts(film(2, home(1.5), lead))['Un bras qui ne joue pas lève le coude, blancs']).toBeCloseTo(0.7, 1);
   });
 
   it('dit le pire angle d’un poignet, et de combien un doigt passe ce que plie une vraie main', () => {

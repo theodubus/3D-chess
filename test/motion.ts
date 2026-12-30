@@ -8,11 +8,12 @@ const FINGERS = ['thumb', 'f_index', 'f_middle', 'f_ring', 'f_pinky'];
 
 /** Les deux joueurs tels que three.js les place à cet instant ; `at` nomme le demi-coup. */
 export function instantOf(table: SeatedTable, seconds: number, at: string): Instant {
+  const { leading } = table.play;
   return {
     seconds,
     at,
     bodies: { w: bodyAt(table.white, 1), b: bodyAt(table.black, -1) },
-    playing: table.play.leading && { ...table.play.leading, holding: table.play.leading.holding?.name },
+    playing: leading && { ...leading, holding: leading.holding?.name, piece: leading.holding?.position.clone() },
   };
 }
 

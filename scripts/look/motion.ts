@@ -27,8 +27,8 @@ export interface Instant {
   /** Le demi-coup qui se joue, ou qui vient de se jouer. */
   at: string;
   bodies: Record<Color, BodyAt>;
-  /** La main qui joue, et la pièce qu'elle tient. */
-  playing: { color: Color; side: Side; holding: string | undefined } | undefined;
+  /** La main qui joue, la pièce qu'elle tient, et où est cette pièce. */
+  playing: { color: Color; side: Side; holding: string | undefined; piece?: Vector3 | undefined } | undefined;
 }
 
 /**
@@ -36,17 +36,20 @@ export interface Instant {
  * ce qui se regarde en planche.
  */
 export const MEASURES = {
-  // En moins d'une demi-seconde, et plus que n'en fait une respiration.
+  // Un recul de moins d'une demi-seconde, aussitôt repris, et plus que n'en fait une respiration.
   'La tête va et vient': { most: 20, unit: 'mm' },
   'Le dos va et vient': { most: 20, unit: 'mm' },
   // Neuf trajets sur dix font moins de huit millimètres de détour ; Théo en a vu un de cent, à 4. fxg7.
+  // La pièce qu'elle tient peut en faire un, comme la tour qui contourne le roi : seul compte ce que la main y ajoute.
   'La main qui joue fait un détour': { most: 25, unit: 'mm' },
+  // Ce qu'elle perd à s'éloigner de là où elle va : un arc qui s'en rapproche toujours, comme vers le menton, n'en est pas un.
   'L’autre main fait un détour': { most: 25, unit: 'mm' },
   'Une main redescend en chemin': { most: 25, unit: 'mm' },
   // Neuf fois sur dix, la tête va à moins de quarante centimètres par seconde (J-2026-12-30-T).
   'La tête va vite': { most: 100, unit: 'cm/s' },
   'Une main va vite': { most: 200, unit: 'cm/s' },
   'Un coude va vite': { most: 200, unit: 'cm/s' },
+  // Une main qui vient de jouer finit son geste en rentrant : son coude ne compte qu'une fois qu'elle est arrivée.
   'Un bras qui ne joue pas lève le coude': { most: 0.2, unit: 's' },
   // Autant que le demandent, au plus, les gestes de tous les jours (Ryu et al., 1991).
   'Un poignet se casse': { most: 60, unit: '°' },
@@ -85,7 +88,8 @@ const FINGERS = [
 ] as const;
 const JOINTS = ['à la base', 'au premier pli', 'au second pli'];
 
-// Un aller et retour plus long que cela, en secondes, est un geste voulu : se pencher, puis revenir.
+// Un aller et retour plus long que cela, en secondes, est un geste voulu : se pencher, puis revenir. Et qui repart plus tard
+// que cela s'est arrêté : c'est un autre geste.
 const BRIEF = 0.5;
 // Une vitesse se lit sur trois images ; plus écartées que cela, en secondes, les deux joueurs ne faisaient que respirer.
 const SPAN = { images: 3, longest: 0.1 };
@@ -100,9 +104,13 @@ export interface Wobble {
   again: number;
 }
 
-/** Les allers et retours d'une valeur, de `least` au moins à chaque fois, et dont le recul prend moins d'une demi-seconde. */
+/**
+ * Les allers et retours d'une valeur, de `least` au moins à chaque fois : le recul prend moins d'une demi-seconde, et elle
+ * repart d'autant en moins d'une demi-seconde.
+ */
 export function wobbles(values: readonly number[], seconds: readonly number[], least: number): Wobble[] {
   const valueAt = (index: number) => values[index] ?? 0;
+  const secondsBetween = (from: number, to: number) => (seconds[to] ?? 0) - (seconds[from] ?? 0);
   // Où elle fait demi-tour, une fois qu'elle s'en est assez éloignée.
   const turns: number[] = [];
   let [way, edge] = [0, 0];
@@ -119,7 +127,8 @@ export function wobbles(values: readonly number[], seconds: readonly number[], l
   // Le premier « demi-tour » est le départ, et le dernier l'arrivée.
   for (let turn = 1; turn < turns.length - 2; turn += 1) {
     const [from = 0, to = 0, next = 0] = turns.slice(turn, turn + 3);
-    if ((seconds[to] ?? 0) - (seconds[from] ?? 0) >= BRIEF) continue;
+    const again = values.findIndex((value, index) => index > to && Math.abs(value - valueAt(to)) >= least);
+    if (secondsBetween(from, to) >= BRIEF || secondsBetween(to, again) >= BRIEF) continue;
     found.push({ start: from, back: Math.abs(valueAt(to) - valueAt(from)), again: Math.abs(valueAt(next) - valueAt(to)) });
   }
   return found;
@@ -136,6 +145,14 @@ export function detourOf(path: readonly Vector3[]): { more: number; back: number
     along += Math.abs(z - before.z);
   }
   return { more: length - Math.hypot(last.x - first.x, last.z - first.z), back: (along - Math.abs(last.z - first.z)) / 2 };
+}
+
+/** Ce qu'un chemin, vu d'en haut, perd à s'éloigner de son arrivée : ce qu'il s'en éloigne, et autant pour en revenir. */
+export function lostOn(path: readonly Vector3[]): number {
+  const last = path.at(-1);
+  if (!last) return 0;
+  const left = path.map(({ x, z }) => Math.hypot(last.x - x, last.z - z));
+  return left.reduce((lost, distance, index) => lost + 2 * Math.max(0, distance - (left[index - 1] ?? distance)), 0);
 }
 
 /** De combien une hauteur redescend avant de remonter ; 0 si elle ne fait que monter, puis descendre. */
@@ -215,9 +232,14 @@ function noteArm(instants: readonly Instant[], [color, who]: Player, [side, name
   noteSpeed(instants, 'Une main va vite', who, name, ({ bodies }) => bodies[color][side].hand, note);
   noteSpeed(instants, 'Un coude va vite', who, name, ({ bodies }) => bodies[color][side].elbow, note);
 
+  // Les instants où elle joue, et ceux où elle rentre juste après.
+  const gestures = new Set<Instant>();
+  let played = false;
   for (const { playing, instants: trip } of tripsOf(instants, color, side)) {
     const [first, last] = [trip[0], trip.at(-1)];
     if (!first || !last) continue;
+    if (playing || played) for (const instant of trip) gestures.add(instant);
+    played = playing;
     const path = trip.map(({ bodies }) => bodies[color][side].hand);
     const { more, back } = detourOf(path);
     const lasted = `en ${(last.seconds - first.seconds).toFixed(2)} s`;
@@ -225,13 +247,15 @@ function noteArm(instants: readonly Instant[], [color, who]: Player, [side, name
     const doing = !playing ? '' : holding ? ', une pièce en main' : last.playing?.holding ? ', vers une pièce' : ', au retour';
     const measure = playing ? 'La main qui joue fait un détour' : 'L’autre main fait un détour';
     const detail = `${name}${doing}, dont ${(2000 * back).toFixed(0)} d’avant en arrière, ${lasted}`;
-    note({ measure, at: first.at, who, amount: 1000 * more, detail });
+    const piece = holding ? detourOf(trip.flatMap(({ playing: now }) => now?.piece ?? [])).more : 0;
+    note({ measure, at: first.at, who, amount: 1000 * (playing ? more - piece : lostOn(path)), detail });
     const dip = 1000 * dipOf(path.map(({ y }) => y));
     note({ measure: 'Une main redescend en chemin', at: first.at, who, amount: dip, detail: `${name}${doing}, ${lasted}` });
   }
 
   const raised = new Map<string, number>();
-  instants.forEach(({ seconds, at, bodies, playing }, index) => {
+  instants.forEach((instant, index) => {
+    const { seconds, at, bodies } = instant;
     const { elbow, shoulder, wrist, fingers } = bodies[color][side];
     note({ measure: 'Un poignet se casse', at, who, amount: wrist, detail: name });
     fingers.forEach((folds, finger) => {
@@ -240,7 +264,7 @@ function noteArm(instants: readonly Instant[], [color, who]: Player, [side, name
         note({ measure: 'Un doigt se plie trop', at, who, amount: fold - (FINGERS[finger]?.most[joint] ?? 0), detail });
       });
     });
-    if (elbow.y <= shoulder.y || (playing?.color === color && playing.side === side)) return;
+    if (elbow.y <= shoulder.y || gestures.has(instant)) return;
     raised.set(at, (raised.get(at) ?? 0) + seconds - (instants[index - 1]?.seconds ?? seconds));
   });
   for (const [at, amount] of raised) note({ measure: 'Un bras qui ne joue pas lève le coude', at, who, amount, detail: name });
