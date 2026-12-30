@@ -1,14 +1,18 @@
 // La page que `sheet.ts` photographie : les images d'un demi-coup, à pas fixe, côte à côte.
 // Ses options arrivent dans l'adresse, et ce qu'on n'y dit pas vaut ce que vaut la page.
 import { WebGLRenderer } from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { EXAMPLES } from '../../src/game/examples';
 import { readPgn } from '../../src/game/pgn';
 import { Playback } from '../../src/game/playback';
 import { STEP_SECONDS } from '../../src/game/steps';
+import playerModel from '../../src/scene/assets/player.glb?url';
 import { TableCamera } from '../../src/scene/camera';
 import { TableClock } from '../../src/scene/clock';
 import { createPieces } from '../../src/scene/pieces';
+import { seatPlayers } from '../../src/scene/players';
 import { createScene } from '../../src/scene/scene';
+import { SeatedPlay } from '../../src/scene/seated-play';
 import { SETTINGS } from '../../src/scene/settings';
 import { elementOf } from '../../src/ui/element';
 
@@ -39,7 +43,10 @@ clock.show(
   running === 'w' || running === 'b' ? running : null,
 );
 const scene = createScene(pieces, SETTINGS.light, clock);
-const playback = new Playback(pieces, game);
+const stage = new SeatedPlay(pieces);
+// `--alone` : personne à table, les pièces se déplacent seules.
+if (!query.has('alone')) scene.add(seatPlayers((await new GLTFLoader().loadAsync(playerModel)).scene, stage));
+const playback = new Playback(stage, game);
 
 const view = query.get('view') === 'far' ? SETTINGS.far : SETTINGS.near;
 const camera = new TableCamera({
@@ -57,18 +64,27 @@ renderer.shadowMap.enabled = true;
 renderer.setSize(width * columns, height * rows);
 renderer.setScissorTest(true);
 
+/** Un pas de tout ce qui bouge : la partie, et ce que font les joueurs entre deux gestes. */
+const step = () => {
+  playback.advance(STEP_SECONDS);
+  stage.live(STEP_SECONDS);
+};
 const begin = () => {
   playback.goTo(ply - 1);
+  // `--before 19` : les joueurs attendent d'abord, et leur main gauche change de place.
+  for (let waited = 0; waited < number('before', 0); waited += STEP_SECONDS) stage.live(STEP_SECONDS);
   playback.next();
 };
 begin();
 let steps = 0;
-for (; playback.moving; steps += 1) playback.advance(STEP_SECONDS);
+for (; playback.moving; steps += 1) step();
 
 begin();
-const every = steps / Math.max(1, tiles - 1);
-for (let tile = 0, step = 0; tile < tiles; tile += 1) {
-  for (; step < Math.round(tile * every); step += 1) playback.advance(STEP_SECONDS);
+// `--after 1` : la planche va une seconde plus loin, le temps que les mains rentrent.
+const every = (steps + number('after', 0) / STEP_SECONDS) / Math.max(1, tiles - 1);
+for (let tile = 0, done = 0; tile < tiles; tile += 1) {
+  for (; done < Math.round(tile * every); done += 1) step();
+  stage.pose();
   const x = (tile % columns) * width;
   const y = (rows - 1 - Math.floor(tile / columns)) * height;
   renderer.setViewport(x, y, width, height);

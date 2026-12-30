@@ -305,4 +305,49 @@ describe('Playback', () => {
     playback.next();
     expect(playback.moving).toBe(false);
   });
+
+  it('dit à qui de jouer, et si la partie continue : oui pour le coup suivant, non pour un saut', () => {
+    const shown: [turn: string, follows: boolean | undefined][] = [];
+    const stage = new FakeStage();
+    const show = stage.show.bind(stage);
+    stage.show = (position: Position, _?: Aside, turn?: string, follows?: boolean) => {
+      show(position);
+      shown.push([turn ?? '', follows]);
+    };
+    const playback = new Playback(stage, opening);
+    playback.goTo(1);
+    playback.next();
+    playback.advance(5 * STEP_SECONDS);
+    playback.next();
+    playback.goTo(3);
+    playback.previous();
+    playback.load(readPgn('*'));
+
+    expect(shown).toEqual([
+      ['w', false],
+      ['b', false],
+      ['b', true],
+      ['w', true],
+      ['b', false],
+      ['w', false],
+      ['w', false],
+    ]);
+  });
+
+  it('prend la suite d’une partie qu’on vient de voir : à sa fin, sans saut, et prête à revenir', () => {
+    const { stage, playback } = setup();
+    const follows: (boolean | undefined)[] = [];
+    const show = stage.show.bind(stage);
+    stage.show = (position: Position, _?: Aside, __?: string, follow?: boolean) => {
+      show(position);
+      follows.push(follow);
+    };
+    playback.adopt(opening);
+
+    expect(follows).toEqual([true]);
+    expect(stage.shown.at(-1)).toEqual(positionAfter(opening, 3));
+    expect([playback.atEnd, playback.moving]).toEqual([true, false]);
+    playback.previous();
+    expect(playback.ply?.san).toBe('d5');
+  });
 });

@@ -8,13 +8,14 @@ import { servePage } from './serve.ts';
 
 const NUMBERS = [
   'game', 'ply', 'tiles', 'columns', 'width', 'height',
-  'azimuth', 'elevation', 'radius', 'x', 'z',
+  'azimuth', 'elevation', 'radius', 'x', 'z', 'before', 'after',
 ] as const;
 const { values } = parseArgs({
   options: {
     ...Object.fromEntries(NUMBERS.map((name) => [name, { type: 'string' as const }])),
     view: { type: 'string' },
     clock: { type: 'string' },
+    alone: { type: 'boolean' },
     pgn: { type: 'string' },
     out: { type: 'string', default: 'captures/planche.png' },
   },

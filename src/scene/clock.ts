@@ -2,6 +2,7 @@ import type { Color } from 'chess.js';
 import {
   ExtrudeGeometry,
   Group,
+  MathUtils,
   Mesh,
   MeshBasicMaterial,
   MeshStandardMaterial,
@@ -149,10 +150,27 @@ export class TableClock extends Group implements Obstacle {
     return changes.includes(true);
   }
 
-  topUnder({ x, z }: Vector3, radius: number): number {
-    const beside = Math.max(Math.abs(x - CLOCK.x) - CLOCK.width / 2, 0);
-    const before = Math.max(Math.abs(z - CLOCK.z) - CLOCK.depth / 2, 0);
+  topUnder(at: Vector3, radius: number): number {
+    const { x, z } = this.seen(at);
+    const beside = Math.max(Math.abs(x) - CLOCK.width / 2, 0);
+    const before = Math.max(Math.abs(z) - CLOCK.depth / 2, 0);
     return this.visible && Math.hypot(beside, before) < radius ? CLOCK.height : 0;
+  }
+
+  depthAt(at: Vector3, margin: number): number {
+    const { y } = at;
+    if (!this.visible || y < 0) return 0;
+    const { x, z } = this.seen(at);
+    // Ses pans se rejoignent vers le haut.
+    const half = MathUtils.lerp(CLOCK.depth, CLOCK.ridge, Math.min(1, y / CLOCK.height)) / 2;
+    return Math.max(0, margin + Math.min(CLOCK.width / 2 - Math.abs(x), half - Math.abs(z), CLOCK.height - y));
+  }
+
+  /** Un point de la table, vu de dessus et de la pendule, qui est tournée vers qui la lit. */
+  private seen({ x, z }: Vector3): { x: number; z: number } {
+    const [cos, sin] = [Math.cos(this.rotation.y), Math.sin(this.rotation.y)];
+    const [right, front] = [x - CLOCK.x, z - CLOCK.z];
+    return { x: cos * right - sin * front, z: sin * right + cos * front };
   }
 }
 

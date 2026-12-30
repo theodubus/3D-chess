@@ -20,6 +20,9 @@ let threadsMissing = false;
 const NEWER = '2999-01-01T00:00:00.000Z';
 
 function alter(url: string, body: Body): Body {
+  // Sans carte graphique, dessiner les joueurs ralentit tout dix fois, et cet essai ne les regarde pas : `game.ts`
+  // joue avec eux.
+  if (url.endsWith('.glb')) return undefined;
   if (url.endsWith('.wasm')) modules.push(url.slice(url.lastIndexOf('/') + 1));
   if (url === '/chess/')
     return `<!doctype html><script>${readFileSync(path('../../vendor/shallowred/pages/register-coi-sw.js'), 'utf8')}</script>`;

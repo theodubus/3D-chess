@@ -181,3 +181,16 @@ spec_paths = ["memory/decisions/**"]
 "src/ui/pgn-panel.ts" = { max = 2, reason = "mesuré le 2026-12-29 : 2 survivants, un champ de fichier sans liste, que seul le type prévoit, et une erreur inattendue laissée à la console" }
 "src/ui/settings-panel.ts" = { max = 0 }
 "src/ui/version.ts" = { max = 0 }
+"src/scene/arm.ts" = { pending = true }
+"src/scene/body.ts" = { pending = true }
+"src/scene/chair.ts" = { pending = true }
+"src/scene/grasp.ts" = { pending = true }
+"src/scene/habits.ts" = { pending = true }
+"src/scene/limb.ts" = { pending = true }
+"src/scene/players.ts" = { pending = true }
+"src/scene/profile.ts" = { pending = true }
+"src/scene/seat.ts" = { pending = true }
+"src/scene/seated-play.ts" = { pending = true }
+"src/scene/skeleton.ts" = { pending = true }
+"src/scene/trip.ts" = { pending = true }
+"src/scene/trunk.ts" = { pending = true }

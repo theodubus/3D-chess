@@ -20,4 +20,16 @@ describe('StepClock', () => {
       expect(Math.abs(steps - seconds / STEP_SECONDS), String(slices)).toBeLessThanOrEqual(1);
     }
   });
+
+  it('fait passer le temps pas à pas, le même nombre de pas quelle que soit la cadence des images', () => {
+    const passed = (images: number) => {
+      const clock = new StepClock();
+      const steps: number[] = [];
+      for (let image = 0; image < images; image += 1) clock.each(1.0001 / images, (seconds) => steps.push(seconds));
+      return steps;
+    };
+
+    expect(passed(30)).toEqual(Array.from({ length: 1 / STEP_SECONDS }, () => STEP_SECONDS));
+    expect(passed(144)).toEqual(passed(30));
+  });
 });

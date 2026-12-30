@@ -1,6 +1,7 @@
 import type { Color } from 'chess.js';
 import {
   Box3,
+  MathUtils,
   type Mesh,
   type MeshBasicMaterial,
   type Object3D,
@@ -285,5 +286,61 @@ describe('topUnder', () => {
       expect(queen.position.y).toBeGreaterThanOrEqual(top);
     }
     expect(crossed).toBeGreaterThan(0);
+  });
+});
+
+describe('la pendule dans la scène', () => {
+  const clock = new TableClock();
+  createScene(createPieces(new Map()), undefined, clock).updateMatrixWorld();
+
+  it('se tient là où elle dit être : un point y est enfoncé si le bois l’entoure', () => {
+    const wood = new Box3().setFromObject(mesh(clock, 'clock-body'));
+    const size = wood.getSize(new Vector3());
+    // Tournée d'un quart de tour, elle est plus profonde vers l'échiquier que large le long de lui.
+    expect(size.x).toBeCloseTo(CLOCK.depth, 6);
+    expect(size.z).toBeCloseTo(CLOCK.width, 6);
+    for (const [x, z] of [[0.05, 0.03], [-0.05, -0.03]] as const) {
+      expect(clock.depthAt(new Vector3(CLOCK.x + x, 0.001, CLOCK.z + z), 0)).toBeGreaterThan(0);
+      expect(clock.depthAt(new Vector3(CLOCK.x + z * 1.7, 0.001, CLOCK.z + x), 0)).toBe(0);
+      expect(clock.topUnder(new Vector3(CLOCK.x + x, 0, CLOCK.z), 0.001)).toBe(CLOCK.height);
+      expect(clock.topUnder(new Vector3(CLOCK.x, 0, CLOCK.z + x), 0.0005)).toBe(0);
+    }
+  });
+
+  it('montre un pan vers l’échiquier, que chaque joueur voit de sa place', () => {
+    const dial = dialsOf(clock, 'w')[0] as Object3D;
+    const at = dial.getWorldPosition(new Vector3());
+    const normal = new Vector3(0, 0, 1).transformDirection(dial.matrixWorld);
+    expect(normal.x).toBeGreaterThan(0.8);
+    for (const head of [new Vector3(0, 1.1, 0.42), new Vector3(0, 1.1, -0.42)]) {
+      expect(normal.angleTo(head.sub(at))).toBeLessThan(MathUtils.degToRad(65));
+    }
+  });
+});
+
+describe('depthAt', () => {
+  const clock = new TableClock();
+  const depth = (x: number, y: number, z: number, margin = 0) =>
+    clock.depthAt(new Vector3(CLOCK.x + x, y, CLOCK.z + z), margin);
+
+  it('mesure jusqu’au bord le plus proche, et suit la pente de ses pans', () => {
+    expect(depth(CLOCK.width / 2 - 0.002, 0.04, 0)).toBeCloseTo(0.002, 9);
+    expect(depth(0.002 - CLOCK.width / 2, 0.04, 0)).toBeCloseTo(0.002, 9);
+    expect(depth(0, CLOCK.height - 0.003, 0)).toBeCloseTo(0.003, 9);
+    expect(depth(0, 0, CLOCK.depth / 2 - 0.004)).toBeCloseTo(0.004, 9);
+    expect(depth(0, 0, 0.004 - CLOCK.depth / 2)).toBeCloseTo(0.004, 9);
+    // À mi-hauteur, les deux pans se sont rapprochés d'autant.
+    expect(depth(0, CLOCK.height / 2, (CLOCK.depth + CLOCK.ridge) / 4 - 0.001)).toBeCloseTo(0.001, 9);
+    expect(depth(0, CLOCK.height / 2, (CLOCK.depth + CLOCK.ridge) / 4 + 0.001)).toBe(0);
+  });
+
+  it('rend 0 dehors, la grossit de la marge, et ne sent plus rien une fois masquée', () => {
+    expect(depth(CLOCK.width / 2 + 0.002, 0.04, 0)).toBe(0);
+    expect(depth(CLOCK.width / 2 + 0.002, 0.04, 0, 0.005)).toBeCloseTo(0.003, 9);
+    expect(depth(0, CLOCK.height + 0.002, 0, 0.005)).toBeCloseTo(0.003, 9);
+    expect(depth(0, -0.001, 0, 0.005)).toBe(0);
+    clock.visible = false;
+    expect(depth(0, 0.04, 0)).toBe(0);
+    clock.visible = true;
   });
 });
