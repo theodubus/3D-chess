@@ -65,9 +65,9 @@ renderer.setSize(width * columns, height * rows);
 renderer.setScissorTest(true);
 
 
-playback.goTo(ply - 1);
+if (query.has('played')) { playback.goTo(0); playback.play(); while (playback.moving && playback.ply !== game.plies[ply - 1]) { playback.advance(STEP_SECONDS); stage.live(STEP_SECONDS); } } else playback.goTo(ply - 1);
 for (let waited = 0; waited < number('before', 0); waited += STEP_SECONDS) stage.live(STEP_SECONDS);
-playback.play();
+if (!query.has('played')) playback.play();
 renderer.setScissorTest(false);
 (window as any).film = (frames: number, last: number) => {
   const out: string[] = [];
