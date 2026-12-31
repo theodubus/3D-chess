@@ -159,7 +159,7 @@ describe('seekHold', () => {
     });
     for (const help of ['bow', 'twist', 'roll'] as const) {
       const { take, put } = seek(route(eased(help, 50)));
-      expect(take[help]).not.toBe(0);
+      expect(take[help] ?? 0).not.toBe(0);
       expect(take).toEqual(put);
       expect(helped(seek(route(eased(help, 40))).take)).toBe(false);
     }
@@ -173,7 +173,7 @@ describe('seekHold', () => {
 
   it('fait aussi aider une main qui frôle trop ses voisines, mais pas celle qui les effleure', () => {
     const grazing = (depth: number) => ({ touch: ({ roll = 0 }: Grasp) => (roll === 0 ? depth : 0) });
-    expect(seek(route(grazing(0.003))).take.roll).not.toBe(0);
+    expect(seek(route(grazing(0.003))).take.roll ?? 0).not.toBe(0);
     expect(helped(seek(route(grazing(0.001))).take)).toBe(false);
   });
 

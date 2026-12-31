@@ -10,3 +10,4 @@ Les deux tâches viennent du même film et du même correctif, `git show 538898d
 ### Passe 1 — 2026-12-31
 
 Commits : 538898d..c0f6c9c
+- Ouvre : rien
