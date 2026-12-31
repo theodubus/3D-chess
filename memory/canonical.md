@@ -111,3 +111,11 @@ aussi depuis le commit:f60dcac. Il ne demande donc jamais à Théo de la fusionn
 
 Il succède à F-0005@8bf6c3d2, qui remettait ce choix à la vue du niveau 2. L'ordre des étapes du niveau 3 est celui de
 D-0019 ; avant d'ouvrir son jalon, Théo dit pour chacune ce qu'il veut voir (D-0021, B-0023).
+
+## F-0014 — Le niveau 3 se fait en quatre blocs, une étape à la fois, et ce qui s'ouvre aux autres vient après
+
+> statut : validé · validation : D-0029 · date : 2026-12-31
+
+Un premier décor (JA-0003), un premier personnage (JA-0004), la mise en scène (JA-0005), la variété (JA-0006) ; à part et
+plus tard, les moteurs des autres et Lichess (JA-0007). Cet ordre remplace celui que dit F-0013@07563a71, tiré de D-0019.
+Un décor et un personnage sont chacun une description que la scène lit.
