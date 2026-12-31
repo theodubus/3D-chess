@@ -12,3 +12,9 @@ l'humain, une demande qu'il a validée, lève une consigne.
 > statut : en vigueur · source : D-0019 · date : 2026-12-30
 
 > « juste pour les personnalités tu me feras valider ce que tu imagines avant de commencer »
+
+## C-0002 — Montrer un aperçu à Théo avant d'implémenter une retouche visuelle
+
+> statut : en vigueur · source : J-2026-12-31-A · date : 2026-12-31
+
+> « Aussi, c'est pas un peu lourd d'implementer tout avec plein de revues etc pendant 1h après chaque retouche comme ça au lieu de juste me faire valider un appercu pour voir si ça vaut le coup d'implementer et potentiellement corriger direct »
