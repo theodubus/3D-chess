@@ -19,6 +19,6 @@ T-0047@6938aa0e : Théo trouvait la main peu naturelle, les doigts presque égau
 
 ## Conséquences
 
-Les cinq parties passent, et la mesure des mouvements ne nomme toujours que 4… Be6 ; le pire poignet est à 59 degrés, contre 58. **Ces gestes tiennent à peu** : déplacer le point pincé d'un millimètre faisait faire à 9… fxe6 un détour de cinq centimètres, ou entrer le pouce dans un pion à 15. Bxf4 de l'Immortelle. Toute retouche de la main se remesure donc sur les parties entières, comme le disait déjà ADR-0032@61051c97.
+Les cinq parties passent, et la mesure des mouvements ne nomme toujours que 4… Be6, dont le détour passe de 27 à 30 centimètres. Un tiers des demi-coups prennent ou posent la pièce autrement, et le poignet de 9… fxe6 passe de 34 à 59 degrés : le journal en donne la liste. **Ces gestes tiennent à peu** : déplacer le point pincé d'un millimètre faisait faire à 9… fxe6 un détour de cinq centimètres, ou entrer le pouce dans un pion à 15. Bxf4 de l'Immortelle. Toute retouche de la main se remesure donc sur les parties entières, comme le disait déjà ADR-0032@61051c97.
 
 Le modèle pèse 388 Ko au lieu de 278. Les nombres `root` et `reach` de `THUMB`, dans `src/scene/arm.ts`, sont lus sur lui : un test échoue s'ils ne lui vont plus. Pour revenir en arrière : `git revert` du commit, qui rend le modèle et les gestes d'avant.
