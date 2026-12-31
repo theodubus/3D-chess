@@ -32,6 +32,19 @@ const FASTEST_ELBOW = 0.045;
 export const MOST_BENT = 60;
 
 /**
+ * Jusqu'où il se plie dans les parties d'exemple, où le corps aide la main, en degrés (T-0048). Mesuré : 41 au pire ; avant,
+ * 59 à 9… fxe6. À 20… Nxe7, Théo préfère l'ancien geste, à 48, au coude levé plus haut que l'épaule (D-0025).
+ */
+const HELPED = 45;
+const SPARED: Record<string, number> = { '20b Nxe7': 50 };
+
+/**
+ * De combien une pièce emportée va plus vite en pointe qu'en moyenne : d'un seul élan, jamais deux fois (T-0049). Mesuré :
+ * 1,56 ; avant, 2,4 à 20… Nxe7, où elle bondissait, s'arrêtait presque, puis repartait.
+ */
+const RUSH = 1.7;
+
+/**
  * De combien la tête avance ou recule, en mètres, pour que cela compte comme un trajet : plus que ne fait une respiration,
  * deux centimètres au plus. Avant T-0035, à 4. fxg7, elle reculait de quarante-cinq millimètres puis avançait de soixante.
  */
@@ -73,6 +86,8 @@ interface Played {
   /** Les pièces prises qu'on a poussées, et les demi-coups où la main a emporté l'autre d'abord. */
   pushes: Push[];
   takenFirst: string[];
+  /** Les pièces prises qu'une main a emportées. */
+  rides: Ride[];
   /** Où étaient les deux corps, à chaque mesure. */
   instants: Instant[];
 }
@@ -86,6 +101,42 @@ interface Push {
   astray: number;
   /** L'écart, quand elle part, avec la pièce ou la main qui vient la pousser, en mètres. */
   ahead: number;
+}
+
+/** Le voyage d'une pièce prise, de sa case à la table. */
+interface Ride {
+  at: string;
+  mesh: PieceMesh;
+  steps: number;
+  /** Ce qu'elle a fait en tout, et au plus en un pas, en mètres. */
+  gone: number;
+  fastest: number;
+}
+
+/** Suit les pièces prises qu'une main emporte, pas à pas. */
+class Rides {
+  readonly seen: Ride[] = [];
+  private readonly last = new Vector3();
+
+  constructor(private readonly table: SeatedTable) {}
+
+  look(at: string): void {
+    const { leading } = this.table.play;
+    const mesh = leading?.holding;
+    if (!mesh || mesh.piece.color === leading.color) return;
+    let ride = this.seen.at(-1);
+    if (ride?.mesh !== mesh) {
+      this.last.copy(mesh.position);
+      ride = { at, mesh, steps: 0, gone: 0, fastest: 0 };
+      this.seen.push(ride);
+      return;
+    }
+    const by = this.last.distanceTo(mesh.position);
+    ride.steps += 1;
+    ride.gone += by;
+    ride.fastest = Math.max(ride.fastest, by);
+    this.last.copy(mesh.position);
+  }
 }
 
 /** Combien de fois, dans un demi-coup, la tête de qui joue va vers l'échiquier, et combien de fois sa main l'y appelle. */
@@ -223,6 +274,7 @@ export async function playThrough(
   const elbows = { jump: 0, at: '' };
   let bent: { step: number; at: Vector3[] } | undefined;
   const captures = new Captures(table);
+  const rides = new Rides(table);
   const nods = new Nods(table);
   const wrists = new Map<string, number>();
   const instants: Instant[] = [];
@@ -239,6 +291,7 @@ export async function playThrough(
       captures.begin(ply, nameOf(ply));
     }
     captures.look();
+    if (ply) rides.look(nameOf(ply));
     if (play.leading?.holding) led += 1;
     if (step % (play.busy ? EVERY.busy : EVERY.quiet) > 0) continue;
     const at = ply ? nameOf(ply) : 'départ';
@@ -259,7 +312,7 @@ export async function playThrough(
   }
   captures.end();
   const { pushes, takenFirst } = captures;
-  return { plies, led, heads, elbows, wrists, nods: nods.seen, pushes, takenFirst, instants };
+  return { plies, led, heads, elbows, wrists, nods: nods.seen, pushes, takenFirst, rides: rides.seen, instants };
 }
 
 /** Le nom d'un demi-coup dans les mesures. */
@@ -300,6 +353,13 @@ function staysWithin(instants: readonly Instant[]): void {
     if (measure === 'L’autre main fait un détour') continue;
     expect(amount, `${measure} : ${at}, ${who}, ${detail}`).toBeLessThanOrEqual(MEASURES[measure].most);
   }
+}
+
+/** Vérifie qu'aucun poignet n'en demande trop au corps, et que chaque pièce prise s'emporte d'un seul élan. */
+export function playsSmoothly({ wrists, rides }: Played): void {
+  for (const [at, angle] of wrists) expect(angle, `poignet : ${at}`).toBeLessThan(SPARED[at] ?? HELPED);
+  expect(rides.length).toBeGreaterThan(3);
+  for (const { at, steps, gone, fastest } of rides) expect((fastest * steps) / gone, `bondit : ${at}`).toBeLessThan(RUSH);
 }
 
 /** Vérifie qu'aucun poignet ne se casse, que le dos ne se balance pas, et que chaque pièce poussée glisse devant ce qui la pousse. */

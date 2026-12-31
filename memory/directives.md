@@ -12,3 +12,15 @@ l'humain, une demande qu'il a validée, lève une consigne.
 > statut : en vigueur · source : D-0019 · date : 2026-12-30
 
 > « juste pour les personnalités tu me feras valider ce que tu imagines avant de commencer »
+
+## C-0002 — Montrer un aperçu à Théo avant d'implémenter une retouche visuelle
+
+> statut : en vigueur · source : J-2026-12-31-A · date : 2026-12-31
+
+> « Aussi, c'est pas un peu lourd d'implementer tout avec plein de revues etc pendant 1h après chaque retouche comme ça au lieu de juste me faire valider un appercu pour voir si ça vaut le coup d'implementer et potentiellement corriger direct »
+
+## C-0003 — Chercher ce qui existe déjà avant de fabriquer ou de tâtonner
+
+> statut : en vigueur · source : J-2026-12-31-B · date : 2026-12-31
+
+> « Puis en vrai au dela de ça, au lieu de tâtonner autant, y'a pas des meilleures façons ou theorie/assets/choses connues/connaissances qu'on pourrait réutiliser pour faire bien direct ? On doit pas être les premiers à chercher à faire une main réaliste en 3D J'ai l'impression qu'on réinvente la roue par tatonnement »

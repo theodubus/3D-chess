@@ -28,6 +28,8 @@ export interface HandPosture {
   chin: number;
   /** De combien le dos reste penché au moins, en degrés, où que soit la main : 0 s'il ne fait que la suivre. */
   lean: number;
+  /** De combien le buste se tourne de plus vers la gauche pour elle, en radians : pas du tout, sinon. */
+  twist?: number;
 }
 
 /** Une part du bras, arrondie aux deux bouts : d'un point à un autre, et son épaisseur. */
@@ -67,9 +69,9 @@ function volume(from: Vector3, to: Vector3, thickness: number): Volume {
 }
 
 /** Où est à peu près le poignet d'une main qui pince ainsi, sans fermer ses doigts. */
-export function wristOf(side: Side, { grip, turn }: HandPosture): Vector3 {
-  const { x, y, z } = PINCH.grab;
-  return new Vector3(side === 'right' ? x : -x, y, z).applyQuaternion(turn).negate().add(grip);
+export function wristOf(side: Side, hand: HandPosture): Vector3 {
+  const { x, y, z } = pinchOf(hand, aheadOf(side, hand)).at;
+  return new Vector3(side === 'right' ? x : -x, y, z).applyQuaternion(hand.turn).negate().add(hand.grip);
 }
 
 type Pair = readonly [number, number];
@@ -78,20 +80,29 @@ type Triple = readonly [number, number, number];
 // Le point que pincent les doigts, vu du poignet d'une main droite ; posée à plat ou fermée, un point
 // entre le pouce et l'index, sous la main.
 const PINCH = {
-  grab: new Vector3(-0.028, -0.082, -0.132),
-  flat: new Vector3(-0.03, -0.036, -0.12),
+  grab: new Vector3(-0.028, -0.084, -0.132),
+  flat: new Vector3(-0.03, -0.0386, -0.12),
   fist: new Vector3(-0.03, -0.042, -0.12),
 } as const;
+/**
+ * Le pouce d'une main droite : d'où il part, vu du poignet, et jusqu'où va son bout sans qu'il se tende tout à fait, lus sur
+ * le modèle, en mètres ; et où il va quand la main pince.
+ */
+const THUMB: { root: Vector3; reach: number; pinch: Pair } = {
+  root: new Vector3(-0.0349, -0.024, -0.0351),
+  reach: 0.0998,
+  pinch: [-0.005, -1],
+};
 // Où va le bout de chaque doigt : replié sous la paume, `tucked`, ou posé quand la main est à plat,
 // `laid`, vus du poignet ; et quand la main pince, à côté du point pincé, et devant ou derrière la
 // pièce, `pinch`. Les deux derniers ne pincent pas : ils restent repliés. `hook` est le pli de la
 // dernière phalange.
 const FINGERS: readonly { name: string; tucked: Triple; laid: Triple; pinch?: Pair; hook: number }[] = [
-  { name: 'f_index', tucked: [-0.03, -0.05, -0.1], laid: [-0.0336, -0.0413, -0.1901], pinch: [-0.004, 1], hook: 0.3 },
-  { name: 'f_middle', tucked: [-0.006, -0.052, -0.102], laid: [-0.0064, -0.0367, -0.1928], pinch: [0.016, 1], hook: 0.3 },
-  { name: 'f_ring', tucked: [0.016, -0.05, -0.098], laid: [0.02, -0.0382, -0.1857], hook: 0.5 },
-  { name: 'f_pinky', tucked: [0.036, -0.046, -0.088], laid: [0.048, -0.0378, -0.17], hook: 0.5 },
-  { name: 'thumb', tucked: [-0.054, -0.045, -0.112], laid: [-0.0783, -0.0422, -0.1316], pinch: [-0.006, -1], hook: 0.15 },
+  { name: 'f_index', tucked: [-0.03, -0.05, -0.1], laid: [-0.0341, -0.0441, -0.181], pinch: [-0.005, 1], hook: 0.3 },
+  { name: 'f_middle', tucked: [-0.006, -0.052, -0.102], laid: [-0.0064, -0.0394, -0.1938], pinch: [0.016, 1], hook: 0.3 },
+  { name: 'f_ring', tucked: [0.016, -0.05, -0.098], laid: [0.0219, -0.0407, -0.1788], hook: 0.5 },
+  { name: 'f_pinky', tucked: [0.036, -0.046, -0.088], laid: [0.0488, -0.042, -0.1475], hook: 0.5 },
+  { name: 'thumb', tucked: [-0.054, -0.045, -0.112], laid: [-0.074, -0.0444, -0.125], pinch: THUMB.pinch, hook: 0.15 },
 ];
 // Le pli de la dernière phalange quand la main est posée ; celui du pouce, quand elle se ferme.
 const HOOKS = { laid: 0.3, thumbInFist: 0.9 };
@@ -111,6 +122,28 @@ const turning = new Quaternion();
 const [along, axis, toward] = [new Vector3(), new Vector3(), new Vector3()];
 
 type Finger = readonly [Object3D, Object3D, Object3D, Object3D];
+
+/** L'horizontale vers l'avant, vue d'une main droite : le pouce et l'index s'y font face, si fort que plonge la main. */
+function aheadOf(side: Side, { turn }: HandPosture): Vector3 {
+  const ahead = new Vector3(0, 0, -1).applyQuaternion(turn).setY(0).normalize();
+  ahead.applyQuaternion(turn.clone().invert());
+  return side === 'right' ? ahead : ahead.setX(-ahead.x);
+}
+
+/** Où pincent les doigts, vu du poignet d'une main droite, et où va le bout de chacun : à côté, et devant ou derrière. */
+function pinchOf({ turn, open, held }: HandPosture, ahead: Vector3): { at: Vector3; tipOf: (pinch: Pair) => Vector3 } {
+  // Une main plus plate, ou plus raide, présente un doigt par sa phalange : il s'écarte d'autant.
+  const dive = Math.asin(-new Vector3(0, 0, -1).applyQuaternion(turn).y);
+  const aside = ([beside, before]: Pair) => {
+    const gap = held + PULP + 0.009 * open + Math.max(0, before > 0 ? 0.008 * (0.7 - dive) : 0.0095 * (dive - 0.8));
+    return new Vector3(beside, 0.004 * open, 0).addScaledVector(ahead, before * gap);
+  };
+  const at = PINCH.grab.clone();
+  // Le pouce est le plus court : le point pincé s'en rapproche de ce qui lui manque, et les autres doigts se plient d'autant.
+  const thumb = aside(THUMB.pinch).add(at).sub(THUMB.root);
+  at.addScaledVector(thumb, Math.min(0, THUMB.reach / thumb.length() - 1));
+  return { at, tipOf: (pinch) => aside(pinch).add(at) };
+}
 
 /** Un bras du squelette et sa main ; `sign` vaut 1 à droite, -1 à gauche. */
 export class Arm {
@@ -171,9 +204,10 @@ export class Arm {
 
   /**
    * Montre des points de la peau de l'avant-bras et de la main, vus du joueur, tant que `seen` ne rend pas
-   * vrai. `near` dit, d'une boule qui contient la peau d'un os, s'il faut la regarder.
+   * vrai. `near` dit, d'une boule qui contient la peau d'un os, s'il faut la regarder ; `fore`, si c'est l'avant-bras, qui
+   * passe en dernier.
    */
-  feel(seen: (at: Vector3) => unknown, near: (center: Vector3, radius: number) => boolean = () => true): void {
+  feel(seen: (at: Vector3) => unknown, near: (center: Vector3, radius: number, fore: boolean) => boolean = () => true): void {
     const hand = this.frames.get(this.hand);
     if (!hand) return;
     // Les doigts se connaissent dans la main posée à plat : ce qui la tourne les tourne.
@@ -182,33 +216,23 @@ export class Arm {
     for (const { bone, points, ball } of this.skin) {
       const inPalm = this.palm.get(bone);
       const frame = this.frames.get(bone) ?? (inPalm && placed(inPalm, { at: hand.at, turn }));
-      if (!frame || !near(at.copy(ball.center).applyQuaternion(frame.turn).add(frame.at), ball.radius)) continue;
+      if (!frame || !near(at.copy(ball.center).applyQuaternion(frame.turn).add(frame.at), ball.radius, bone === this.fore)) continue;
       for (const point of points) {
         if (seen(at.copy(point).applyQuaternion(frame.turn).add(frame.at)) === true) return;
       }
     }
   }
 
-  /** Ferme les doigts, et rend le point qu'ils pincent, vu d'une main à la paume en bas. */
-  close({ turn, flat, fist, open, held }: HandPosture): Vector3 {
-    const pinch = PINCH.grab;
-    // Le pouce et l'index se font face à la même hauteur, si fort que plonge la main.
-    const ahead = new Vector3(0, 0, -1).applyQuaternion(turn).setY(0).normalize();
-    ahead.applyQuaternion(turn.clone().invert());
-    ahead.x *= this.sign;
+  /** Ferme les doigts sur le point qu'ils pincent. */
+  close(hand: HandPosture): void {
+    const { flat, fist } = hand;
+    const { tipOf } = pinchOf(hand, aheadOf(this.sign > 0 ? 'right' : 'left', hand));
     const palm: Frame = { at: new Vector3(), turn: this.grasp };
-    // Une main plus plate, ou plus raide, présente un doigt par sa phalange : il s'écarte d'autant.
-    const dive = Math.asin(-new Vector3(0, 0, -1).applyQuaternion(turn).y);
-    FINGERS.forEach(({ name, tucked, laid: down, pinch: around, hook }, index) => {
+    FINGERS.forEach(({ name, tucked, laid: down, pinch, hook }, index) => {
       const bones = this.fingers[index];
       if (!bones) throw new Error(`doigt absent : ${name}`);
       const target = new Vector3(...tucked);
-      if (around) {
-        const [beside, before] = around;
-        const gap = held + PULP + 0.009 * open + Math.max(0, before > 0 ? 0.008 * (0.7 - dive) : 0.0095 * (dive - 0.8));
-        const pinching = pinch.clone().add(new Vector3(beside, 0.004 * open, 0)).addScaledVector(ahead, before * gap);
-        target.lerp(pinching, 1 - fist);
-      }
+      if (pinch) target.lerp(tipOf(pinch), 1 - fist);
       const rest = flat * (1 - fist);
       target.lerp(new Vector3(...down), rest);
       const pole = name === 'thumb' ? POLES.thumb.clone().lerp(POLES.laidThumb, rest) : POLES.finger.clone();
@@ -217,8 +241,14 @@ export class Arm {
       const bent = name === 'thumb' ? MathUtils.lerp(hook, HOOKS.thumbInFist, fist) : MathUtils.lerp(hook, HOOKS.laid, rest);
       curl(bones, palm, target, bent, pole, this.palm);
     });
+  }
+
+  /** Le point que pinceraient les doigts, vu d'une main à la paume en bas, sans les fermer. */
+  pinched(hand: HandPosture): Vector3 {
+    const { flat, fist, open } = hand;
+    const { at } = pinchOf(hand, aheadOf(this.sign > 0 ? 'right' : 'left', hand));
     // Le milieu entre le bout du pouce et celui de l'index.
-    const at = pinch.clone().add(new Vector3(-0.005, 0.004 * open, 0)).lerp(PINCH.fist, fist).lerp(PINCH.flat, flat * (1 - fist));
+    at.add(new Vector3(-0.005, 0.004 * open, 0)).lerp(PINCH.fist, fist).lerp(PINCH.flat, flat * (1 - fist));
     at.x *= this.sign;
     return at;
   }
@@ -252,6 +282,19 @@ export class Arm {
     const [fore, hand] = [this.frames.get(this.fore), this.frames.get(this.hand)];
     if (!fore || !hand) return 0;
     return along.copy(Y).applyQuaternion(fore.turn).angleTo(axis.copy(Y).applyQuaternion(hand.turn));
+  }
+
+  /**
+   * De combien se casserait le poignet, en radians, pour chacune de ces hauteurs du coude, la main tournée comme dans cette
+   * posture : le même angle que `strain`, sans rien bouger.
+   */
+  strainsFor(chest: Frame, forward: number, wrist: Vector3, hand: HandPosture, elbows: readonly number[]): number[] {
+    const shoulder = this.shoulderFor(chest, wrist, forward);
+    const pointed = Y.clone().applyQuaternion(hand.turn.clone().multiply(this.grasp));
+    return elbows.map((elbow) => {
+      const { joint, end } = this.bend(shoulder, wrist, { ...hand, elbow });
+      return end.clone().sub(joint).angleTo(pointed);
+    });
   }
 
   /** Plie le bras, le coude levé d'autant, ou d'un peu plus s'il passerait à travers la table. */

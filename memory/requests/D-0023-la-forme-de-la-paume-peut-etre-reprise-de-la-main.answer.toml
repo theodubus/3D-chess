@@ -1,0 +1,10 @@
+# Réponse humaine donnée dans la conversation, consignée par l'agent avec
+# le texte exact de l'humain (`citation`). Relue avec le diff.
+# Elle porte sur le texte exact de D-0023-la-forme-de-la-paume-peut-etre-reprise-de-la-main.md, dont l'empreinte suit.
+reponse = "valider"
+texte = ""
+par = "Théo"
+date = "2026-12-31"
+canal = "conversation"
+citation = "Ok pour la licence MIT"
+empreinte = "sha256:0119ec6928ab8ead14fa372cc6b44a1c838d3fd01f9c27336a37c0a9eec949c1"

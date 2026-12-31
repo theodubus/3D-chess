@@ -1,0 +1,80 @@
+// La page que `sheet.ts` photographie : les images d'un demi-coup, à pas fixe, côte à côte.
+// Ses options arrivent dans l'adresse, et ce qu'on n'y dit pas vaut ce que vaut la page.
+import { WebGLRenderer } from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { EXAMPLES } from '../../src/game/examples';
+import { readPgn } from '../../src/game/pgn';
+import { Playback } from '../../src/game/playback';
+import { STEP_SECONDS } from '../../src/game/steps';
+import playerModel from '../../src/scene/assets/player.glb?url';
+import { TableCamera } from '../../src/scene/camera';
+import { TableClock } from '../../src/scene/clock';
+import { createPieces } from '../../src/scene/pieces';
+import { seatPlayers } from '../../src/scene/players';
+import { createScene } from '../../src/scene/scene';
+import { SeatedPlay } from '../../src/scene/seated-play';
+import { SETTINGS } from '../../src/scene/settings';
+import { elementOf } from '../../src/ui/element';
+
+const query = new URLSearchParams(location.search);
+const number = (name: string, otherwise: number) => {
+  const value = Number(query.get(name) ?? otherwise);
+  if (Number.isNaN(value)) throw new Error(`--${name} attend un nombre`);
+  return value;
+};
+
+const [width, height] = [number('width', 480), number('height', 360)];
+const [tiles, columns] = [number('tiles', 12), number('columns', 4)];
+const rows = Math.ceil(tiles / columns);
+const ply = number('ply', 1);
+
+const pgn = query.get('pgn') ?? EXAMPLES[number('game', 0)]?.pgn;
+if (pgn === undefined) throw new Error(`--game va de 0 à ${String(EXAMPLES.length - 1)}`);
+const game = readPgn(pgn);
+if (ply < 1 || ply > game.plies.length) throw new Error(`--ply va de 1 à ${String(game.plies.length)}`);
+
+const pieces = createPieces(game.start);
+// `--clock 299,754,b` : 4:59 aux blancs, 12:34 aux noirs, et c'est aux noirs de jouer.
+const [white, black, running] = (query.get('clock') ?? '').split(',');
+const clock = new TableClock();
+clock.visible = query.has('clock');
+clock.show(
+  { w: (Number(white) || 0) * 1000, b: (Number(black) || 0) * 1000 },
+  running === 'w' || running === 'b' ? running : null,
+);
+const scene = createScene(pieces, SETTINGS.light, clock);
+const stage = new SeatedPlay(pieces);
+// `--alone` : personne à table, les pièces se déplacent seules.
+if (!query.has('alone')) scene.add(seatPlayers((await new GLTFLoader().loadAsync(playerModel)).scene, stage));
+const playback = new Playback(stage, game);
+
+const view = query.get('view') === 'far' ? SETTINGS.far : SETTINGS.near;
+const camera = new TableCamera({
+  azimuth: number('azimuth', view.azimuth),
+  elevation: number('elevation', view.elevation),
+  radius: number('radius', view.radius),
+  x: number('x', view.x),
+  z: number('z', view.z),
+});
+camera.resize(width / height);
+
+const canvas = elementOf('#sheet', HTMLCanvasElement);
+const renderer = new WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+renderer.shadowMap.enabled = true;
+renderer.setSize(width * columns, height * rows);
+renderer.setScissorTest(true);
+
+
+if (query.has('played')) { playback.goTo(0); playback.play(); while (playback.moving && playback.ply !== game.plies[ply - 1]) { playback.advance(STEP_SECONDS); stage.live(STEP_SECONDS); } } else playback.goTo(ply - 1);
+for (let waited = 0; waited < number('before', 0); waited += STEP_SECONDS) stage.live(STEP_SECONDS);
+if (!query.has('played')) playback.play();
+renderer.setScissorTest(false);
+(window as any).film = (frames: number, last: number) => {
+  const out: string[] = [];
+  for (let k = 0; k < frames; k += 1) {
+    for (let s = 0; s < 6; s += 1) { playback.advance(STEP_SECONDS); stage.live(STEP_SECONDS); }
+    stage.pose(); renderer.render(scene, camera); out.push(canvas.toDataURL('image/jpeg', 0.92));
+  }
+  return out;
+};
+canvas.dataset.ready = 'film';

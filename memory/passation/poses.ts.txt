@@ -1,0 +1,5 @@
+import { mkdirSync, writeFileSync } from 'node:fs'; import { launchChromium } from '../chromium.ts'; import { servePage } from './serve.ts';
+const [out, query = '', frames] = process.argv.slice(2) as [string, string, string?]; const s = await servePage(); const b = await launchChromium();
+try { const p = await b.newPage({ viewport: { width: 1440, height: 1440 } }); p.on('pageerror', (e) => { console.error(String(e)); }); await p.goto(`${s.url}scripts/look/poses.html?${query}`); await p.locator('body[data-ready]').waitFor({ timeout: 40000 });
+  if (frames) { mkdirSync(out, { recursive: true }); for (let n = 0; n < Number(frames); n += 1) writeFileSync(`${out}/${String(n).padStart(4, '0')}.jpg`, Buffer.from(((await p.evaluate(([n, f]) => (window as any).turn(n, f), [n, Number(frames)])) as string).split(',')[1]!, 'base64')); }
+  else await p.locator('#c').screenshot({ path: out }); } finally { await b.close(); await s.close(); }

@@ -2,7 +2,7 @@ import { Quaternion, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
 import { loadPlayerModel } from '../../test/player-model';
 import { Body, type Posture } from './body';
-import { EASY, HOLDS, between, handAt, touch, turned } from './grasp';
+import { type Depth, EASY, HOLDS, between, deepest, handAt, touch, touchOf, turned } from './grasp';
 import { createPieceGeometry } from './piece-shapes';
 import { depthIn, profileOf } from './profile';
 import { REST } from './seat';
@@ -47,6 +47,19 @@ describe('handAt', () => {
     expect(left.x).toBeCloseTo(-right.x, 12);
     expect(left.y).toBeCloseTo(right.y, 12);
     expect(right.y).toBeCloseTo(-Math.sin(0.9), 12);
+  });
+});
+
+describe('handAt, quand le corps aide', () => {
+  it('bascule la main vers son pouce, de chaque côté, et tourne le buste comme on le demande', () => {
+    const grasp = { dive: 0, yaw: 0, elbow: 0, roll: 0.4, bow: 12, twist: -0.3 };
+    const right = handAt('right', new Vector3(0.16, 0.8, 0), grasp, 0);
+    const left = handAt('left', new Vector3(-0.16, 0.8, 0), grasp, 0);
+    // Le dos de la main part du côté du pouce : à gauche pour la droite.
+    expect(axes(right.turn)[1].x).toBeCloseTo(-Math.sin(0.4), 12);
+    expect(axes(left.turn)[1].x).toBeCloseTo(Math.sin(0.4), 12);
+    expect([right.twist, left.twist]).toEqual([-0.3, -0.3]);
+    expect(handAt('right', GRIP, EASY, 0).twist).toBe(0);
   });
 });
 
@@ -112,6 +125,48 @@ describe('touch, avec ce qui n’est pas sur la table', () => {
   });
 });
 
+describe('touchOf', () => {
+  it('compte à part ce que la main traverse, où que soit le coude', () => {
+    const at = (elbow: number) => ({ ...posture, right: handAt('right', GRIP, { ...EASY, elbow }, 0.01) });
+    const everywhere: Depth = () => 0.001;
+    const [low, high] = [touchOf(body, at(-0.35), 'right', everywhere), touchOf(body, at(0.35), 'right', everywhere)];
+    expect(low.sum).toBeGreaterThan(low.hand);
+    expect(low.sum).toBe(touch(body, at(-0.35), 'right', everywhere));
+    // Le coude ne déplace que l'avant-bras.
+    expect(high.hand).toBeCloseTo(low.hand, 12);
+    expect(low.hand).toBeGreaterThan(0.05);
+  });
+
+  it('dit de la main ce qu’elle en sait, quand il y en a assez avant l’avant-bras', () => {
+    const { sum, hand } = touchOf(body, { ...posture, right: handAt('right', GRIP, EASY, 0.01) }, 'right', () => 0.001, 0.005);
+    expect(sum).toBeCloseTo(0.006, 9);
+    expect(hand).toBe(sum);
+  });
+
+  it('ne regarde pas la peau d’un os que ces choses disent loin d’elles', () => {
+    let asked = 0;
+    const far = Object.assign(() => (asked += 1), { near: () => false });
+    expect(touchOf(body, { ...posture, right: handAt('right', GRIP, EASY, 0.01) }, 'right', far)).toEqual({ sum: 0, hand: 0 });
+    expect(asked).toBe(0);
+  });
+});
+
+describe('deepest', () => {
+  const ball = new Vector3();
+  const thing = (depth: number, near?: boolean): Depth => Object.assign(() => depth, near === undefined ? {} : { near: () => near });
+
+  it('rend la plus profonde des choses, et rien s’il n’y en a pas', () => {
+    expect(deepest(thing(0.001), thing(0.004), thing(0.002))(ball)).toBe(0.004);
+    expect(deepest()(ball)).toBe(0);
+  });
+
+  it('touche peut-être une boule si l’une d’elles la touche peut-être, ou n’en dit rien', () => {
+    expect(deepest(thing(1, false), thing(1, false)).near?.(ball, 1)).toBe(false);
+    expect(deepest(thing(1, false), thing(1, true)).near?.(ball, 1)).toBe(true);
+    expect(deepest(thing(1, false), thing(1)).near?.(ball, 1)).toBe(true);
+  });
+});
+
 describe('between', () => {
   it('va d’une posture à l’autre, tout ensemble', () => {
     const from = handAt('right', new Vector3(0, 1, 0), { dive: 0, yaw: 0, elbow: -1 }, 0.01, 1);
@@ -122,5 +177,7 @@ describe('between', () => {
     expect(middle).toMatchObject({ flat: 0.25, open: 0.75, held: 0.0125, elbow: -0.75 });
     expect(middle.turn.angleTo(from.turn)).toBeCloseTo(0.25 * to.turn.angleTo(from.turn), 9);
     expect(from.grip.x).toBe(0);
+    // Une posture qui ne tourne pas le buste le laisse droit.
+    expect(between({ ...from, twist: 0.4 }, { ...to, twist: undefined }, 0.25).twist).toBeCloseTo(0.3, 12);
   });
 });

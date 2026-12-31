@@ -88,7 +88,7 @@ export class Body extends Group {
   /** Où sont les os du dos et de la tête dans la dernière posture. */
   private readonly frames = new Map<Object3D, Frame>();
   /** La dernière posture de chaque main, et où elle met le poignet : ses doigts y sont déjà fermés. */
-  private readonly closed: Partial<Record<Side, { posture: HandPosture; wrist: Vector3 }>> = {};
+  private readonly closed: Partial<Record<Side, { hand: HandPosture; wrist: Vector3 }>> = {};
   /** Le cou au repos, vu du joueur, puis vu de la poitrine. */
   private readonly neckRest: Quaternion;
   private readonly neckLocal: Quaternion;
@@ -155,8 +155,9 @@ export class Body extends Group {
    * `pose` remet tout en place.
    */
   attempt(posture: Posture): void {
+    this.closeFor(posture);
     const wrists = this.wristsFor(posture);
-    const yaw = clampSoft(this.yawFor(wrists));
+    const yaw = this.yawFor(wrists, posture);
     const lean = this.leanFor(wrists, yaw, posture);
     // Une inspiration redresse le dos d'un rien, et hausse les épaules.
     const chest = this.bendBack(lean, yaw, BREATH.back * posture.breath);
@@ -172,14 +173,15 @@ export class Body extends Group {
   /** De combien le dos se penche dans cette posture, en degrés. */
   leanOf(posture: Posture): number {
     const wrists = this.wristsFor(posture);
-    return this.leanFor(wrists, clampSoft(this.yawFor(wrists)), posture);
+    return this.leanFor(wrists, this.yawFor(wrists, posture), posture);
   }
 
   /**
    * Montre des points de la peau de cet avant-bras et de sa main, dans la dernière posture, tant que
-   * `seen` ne rend pas vrai. `near` dit, d'une boule qui en contient une part, s'il faut la regarder.
+   * `seen` ne rend pas vrai. `near` dit, d'une boule qui en contient une part, s'il faut la regarder ; `fore`, si c'est
+   * l'avant-bras, qui passe en dernier.
    */
-  feel(side: Side, seen: (at: Vector3) => unknown, near?: (center: Vector3, radius: number) => boolean): void {
+  feel(side: Side, seen: (at: Vector3) => unknown, near?: (center: Vector3, radius: number, fore: boolean) => boolean): void {
     this.arms[side].feel(seen, near);
   }
 
@@ -198,15 +200,10 @@ export class Body extends Group {
    * changent ni le dos ni les doigts, et s'essaient ainsi toutes d'un coup.
    */
   strainsFor(posture: Posture, side: Side, elbows: readonly number[]): number[] {
-    const { [side]: arm } = this.arms;
     const wrists = this.wristsFor(posture);
-    const yaw = clampSoft(this.yawFor(wrists));
+    const yaw = this.yawFor(wrists, posture);
     const lean = this.leanFor(wrists, yaw, posture);
-    const chest = this.bendBack(lean, yaw);
-    return elbows.map((elbow) => {
-      arm.reach(chest, shrugFor(lean), wrists[side], { ...posture[side], elbow });
-      return arm.strain;
-    });
+    return this.arms[side].strainsFor(this.chestFor(lean, yaw), shrugFor(lean), wrists[side], posture[side], elbows);
   }
 
   /** De combien un point est enfoncé dans cet avant-bras et sa main, dans la dernière posture. */
@@ -229,24 +226,34 @@ export class Body extends Group {
     return this.trunk.barriers(this.frames);
   }
 
-  /** Où vont les poignets pour que les doigts pincent les points demandés ; les doigts s'y ferment. */
+  /** Où vont les poignets pour que les doigts pincent les points demandés, sans que ceux-ci se ferment. */
   private wristsFor(posture: Posture): Record<Side, Vector3> {
     const wristFor = (side: Side) => {
+      const { [side]: hand } = posture;
       const last = this.closed[side];
-      // Chercher un chemin ne bouge qu'une main : l'autre n'a pas à se refermer à chaque essai.
-      if (last?.posture === posture[side]) return last.wrist.clone();
-      const pinch = this.arms[side].close(posture[side]).applyQuaternion(posture[side].turn);
-      const wrist = posture[side].grip.clone().sub(pinch);
-      this.closed[side] = { posture: posture[side], wrist };
-      return wrist.clone();
+      if (last?.hand === hand) return last.wrist.clone();
+      return hand.grip.clone().sub(this.arms[side].pinched(hand).applyQuaternion(hand.turn));
     };
     return { right: wristFor('right'), left: wristFor('left') };
   }
 
-  /** De combien le dos tourne, en radians : vers la gauche quand la main droite y va. */
-  private yawFor({ right, left }: Record<Side, Vector3>): number {
+  /** Ferme les doigts de chaque main sur le point qu'elle pince. */
+  private closeFor(posture: Posture): void {
+    const wrists = this.wristsFor(posture);
+    for (const side of ['right', 'left'] as const) {
+      const { [side]: hand } = posture;
+      // Chercher un chemin ne bouge qu'une main : l'autre n'a pas à se refermer à chaque essai.
+      if (this.closed[side]?.hand === hand) continue;
+      this.arms[side].close(hand);
+      this.closed[side] = { hand, wrist: wrists[side] };
+    }
+  }
+
+  /** De combien le dos tourne, en radians : vers la gauche quand la main droite y va, et de ce qu'une main demande de plus. */
+  private yawFor({ right, left }: Record<Side, Vector3>, posture: Posture): number {
     const toward = (x: number, z: number) => Math.max(0, Math.atan2(0.02 - x, HIPS.z + 0.05 - z));
-    return 0.75 * (toward(right.x, right.z) - toward(-left.x, left.z));
+    const followed = clampSoft(0.75 * (toward(right.x, right.z) - toward(-left.x, left.z)));
+    return followed + (posture.right.twist ?? 0) + (posture.left.twist ?? 0);
   }
 
   /** Assied le bassin, ou le soulève de cette part, et rend où il est. */

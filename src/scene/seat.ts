@@ -1,7 +1,7 @@
 import type { Color } from 'chess.js';
 import { MathUtils, type Quaternion, Vector3 } from 'three';
 import { type Cover, type HandPosture, type Side, depthUnder, wristOf } from './arm';
-import { type Body, CHIN, type Posture } from './body';
+import { type Body, CHIN, MOST_LEAN, type Posture } from './body';
 import {
   type Around,
   type Barrier,
@@ -10,8 +10,10 @@ import {
   type Grasp,
   HOLDS,
   between,
+  deepest,
   handAt,
   touch,
+  touchOf,
   turned,
 } from './grasp';
 import { type Hold, type Place as Along, seekHold, steady, turnedBy } from './hold';
@@ -26,8 +28,8 @@ const SIDES = ['right', 'left'] as const;
 
 const LAID = { flat: 1, fist: 0, open: 0.3, held: 0.008, behind: 0, chin: 0, lean: 0 };
 /**
- * Comment se tourne une main posée, de tant vers la gauche. Elle penche un peu vers le petit doigt : à plat, la racine du
- * pouce descend plus bas que la paume, et la porterait seule.
+ * Comment se tourne une main posée, de tant vers la gauche. Elle penche un peu vers le petit doigt : le coussinet du pouce,
+ * qui la porte, descend plus bas que l'autre bord de la paume.
  */
 function laidTurn(side: Side, yaw: number): Quaternion {
   return turned(yaw, 0, side === 'right' ? -0.06 : 0.06);
@@ -69,8 +71,8 @@ const PLACES: Record<Place, HandPosture> = { edge: REST.left, side: SIDE_REST, c
  * table, et le pouce le dépasse.
  */
 export const RETREAT: Record<Side, HandPosture> = {
-  right: { ...REST.right, grip: REST.right.grip.clone().setZ(0.395) },
-  left: { ...REST.left, grip: REST.left.grip.clone().setZ(0.389) },
+  right: { ...REST.right, grip: REST.right.grip.clone().setZ(0.381) },
+  left: { ...REST.left, grip: REST.left.grip.clone().setZ(0.374) },
 };
 // De combien le dos se penche au repos, puis sur sa main, en degrés, et à partir d'où il passe au-dessus
 // de l'autre main.
@@ -350,21 +352,24 @@ export class Seat {
       known.set(step, scene);
       return scene;
     };
+    /** Ce point, vu de la table. */
+    const onTable = (at: Vector3) => {
+      const point = this.see(at, seen);
+      point.y -= TABLE.height;
+      return point;
+    };
     return (steps, things) => ({
       ...sceneIn(still ? 0 : Math.round(steps)),
-      depth: (at) => {
-        const point = this.see(at, seen);
-        point.y -= TABLE.height;
-        return things(point);
-      },
+      depth: Object.assign((at: Vector3) => things(onTable(at)), {
+        near: (center: Vector3, radius: number) => things.near?.(onTable(center), radius) ?? true,
+      }),
     });
   }
 
   /** Ce qui est posé, et ces pièces que la main serre. */
   private thingsAround(pinched: readonly PieceMesh[]): Depth {
-    const solids = this.pieces.solids(MARGIN, pinched);
     const close = pinched.map((mesh) => this.pieces.solid(mesh, mesh.position, -PINCHED));
-    return (at) => close.reduce((depth, solid) => Math.max(depth, solid(at)), solids(at));
+    return deepest(this.pieces.solids(MARGIN, pinched), ...close);
   }
 
   /** La même main à cette part du trajet : elle passe d'une prise à l'autre pendant que la pièce est en l'air. */
@@ -392,17 +397,17 @@ export class Seat {
     const places = moments.map(({ after, at }, place): Along => {
       const share = place / (moments.length - 1);
       const hand = (hold: Hold) => this.holdOn(side, mesh, at, leaned(hold), share, share % 1 === 0 ? 1 : 0);
-      const held = pieces.solid(mesh, at, -PINCHED);
+      const things = deepest(solids, pieces.solid(mesh, at, -PINCHED));
       // Où seront alors les autres ne se calcule qu'à l'essai : tous d'un coup, ils arrêteraient l'image.
-      const scene = () => around(reaching + after, (point) => Math.max(solids(point), held(point)));
+      const scene = () => around(reaching + after, things);
       return {
         share,
         main: place % finer === 0,
         strains: (grasp, elbows) => body.strainsFor({ ...scene().posture, [side]: hand(steady(grasp)) }, side, elbows),
         attempt: (hold, enough) => {
           const { posture, depth, others } = scene();
-          const sum = touch(body, { ...posture, [side]: hand(hold) }, side, depth, enough, others);
-          return { sum, strain: body.strainOf(side) };
+          const touched = touchOf(body, { ...posture, [side]: hand(hold) }, side, depth, enough, others);
+          return { ...touched, strain: body.strainOf(side) };
         },
       };
     });
@@ -439,10 +444,10 @@ export class Seat {
     const now = this.body.leanOf(this.posture);
     // La hauteur du coude n'y change rien : la même main sert à toutes.
     const leanAt = (place: number, grasp: Grasp) => {
-      const key = [place, grasp.dive, grasp.yaw].join();
+      const key = [place, grasp.dive, grasp.yaw, grasp.roll, grasp.twist].join();
       const lean = known.get(key) ?? this.leanFor(side, this.handOn(side, mesh, moments.at(place)?.at ?? mesh.position, grasp));
       known.set(key, lean);
-      return lean;
+      return Math.min(MOST_LEAN, lean + (grasp.bow ?? 0));
     };
     return (hold) => {
       const [from, to] = [leanAt(0, hold.take), leanAt(-1, hold.put)];

@@ -71,7 +71,8 @@ export function boundTurns({ skeleton }: SkinnedMesh): Map<string, Quaternion> {
   });
   for (const [bone, turn] of world) {
     const parent = bone.parent && world.get(bone.parent);
-    if (parent) bound.set(bone.name, parent.clone().invert().multiply(turn));
+    // Lues sur des matrices arrondies, elles ne sont pas tout à fait unitaires : le bras viserait alors un rien à côté.
+    if (parent) bound.set(bone.name, parent.clone().invert().multiply(turn).normalize());
   }
   return bound;
 }

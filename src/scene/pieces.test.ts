@@ -1120,6 +1120,50 @@ describe('une main qui mène les pièces', () => {
     expect(depth(...at)).toBeGreaterThan(0.01);
   });
 
+  it('dit d’une boule si elle touche peut-être quelque chose, sans jamais en oublier', () => {
+    const game = readPgn(EXAMPLES[2]?.pgn ?? '');
+    const pieces = createPieces(positionAfter(game, 20), asideAfter(game, 20));
+    pieces.obstacle = new TableClock();
+    const [mesh] = pieces.children.filter((child) => child instanceof PieceMesh);
+    if (!mesh) throw new Error('aucune pièce');
+    const things = [pieces.solids(0.003), pieces.solid(mesh, mesh.position, -0.002)];
+    const kept = [0, 0];
+    // Des boules partout au-dessus de la table, de la taille d'une phalange ou d'une main.
+    for (let index = 0; index < 3000; index += 1) {
+      const some = (factor: number) => (index * factor) % 1;
+      const center = new Vector3(1.1 * (some(0.618034) - 0.5), 0.11 * some(0.414214), 0.9 * (some(0.732051) - 0.5));
+      const radius = 0.008 + 0.05 * some(0.236068);
+      things.forEach((thing, place) => {
+        if (thing.near?.(center, radius)) return;
+        kept[place] = (kept[place] ?? 0) + 1;
+        for (let point = 0; point < 40; point += 1) {
+          const at = new Vector3().setFromSphericalCoords(radius * ((point % 4) + 1) * 0.25, Math.PI * ((point * 0.381966) % 1), 2 * Math.PI * ((point * 0.618034) % 1));
+          expect(thing(at.add(center))).toBe(0);
+        }
+      });
+    }
+    // Assez souvent loin de tout pour que cela serve, et de cette pièce seule presque toujours.
+    expect(kept[0]).toBeGreaterThan(500);
+    expect(kept[1]).toBeGreaterThan(2500);
+    mesh.scale.setScalar(0);
+    expect(pieces.solid(mesh, mesh.position, 0).near?.(mesh.position, 1)).toBe(false);
+  });
+
+  it('emporte une pièce prise d’un seul élan, même serrée entre ses voisines', () => {
+    const pieces = createPieces(positionOf(new Chess()));
+    pieces.begin({ kind: 'remove', square: 'b8' });
+    const [knight] = pieces.inAir;
+    if (!knight) throw new Error('rien en l’air');
+    const strides: number[] = [];
+    for (let done = false; !done;) {
+      const before = knight.position.clone();
+      done = pieces.step();
+      strides.push(before.distanceTo(knight.position));
+    }
+    const mean = strides.reduce((sum, stride) => sum + stride, 0) / strides.length;
+    expect(Math.max(...strides) / mean).toBeLessThan(1.6);
+  });
+
   it('sent un cavalier là où il est, tourné comme il est', () => {
     const pieces = fenPieces('4k3/8/8/8/3N4/8/8/4K3 w - - 0 1');
     const knight = meshesOf(pieces).find(({ name }) => name === 'white-knight');

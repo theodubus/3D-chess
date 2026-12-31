@@ -149,6 +149,96 @@ describe('seekHold', () => {
     expect(tried).toBeLessThan(2500);
   });
 
+  /** Vrai d'une prise que le corps aide. */
+  const helped = ({ roll = 0, bow = 0, twist = 0 }: Grasp) => roll !== 0 || bow !== 0 || twist !== 0;
+
+  it('fait aider la main par le corps quand son poignet se casserait, et pas avant', () => {
+    /** Tel angle sans le corps, et vingt degrés avec le dos penché, le buste tourné ou la main basculée. */
+    const eased = (help: 'bow' | 'twist' | 'roll', degrees: number) => ({
+      strain: (grasp: Grasp) => MathUtils.degToRad((grasp[help] ?? 0) === 0 ? degrees : 20),
+    });
+    for (const help of ['bow', 'twist', 'roll'] as const) {
+      const { take, put } = seek(route(eased(help, 50)));
+      expect(take[help] ?? 0).not.toBe(0);
+      expect(take).toEqual(put);
+      expect(helped(seek(route(eased(help, 40))).take)).toBe(false);
+    }
+  });
+
+  it('garde la prise ordinaire si le corps ne redresse presque pas le poignet', () => {
+    const eased = (degrees: number) => ({ strain: ({ bow = 0 }: Grasp) => MathUtils.degToRad(bow > 0 ? degrees : 50) });
+    expect(helped(seek(route(eased(43))).take)).toBe(false);
+    expect(seek(route(eased(41))).take.bow).toBe(12);
+  });
+
+  it('fait aussi aider une main qui frôle trop ses voisines, mais pas celle qui les effleure', () => {
+    const grazing = (depth: number) => ({ touch: ({ roll = 0 }: Grasp) => (roll === 0 ? depth : 0) });
+    expect(seek(route(grazing(0.003))).take.roll ?? 0).not.toBe(0);
+    expect(helped(seek(route(grazing(0.001))).take)).toBe(false);
+  });
+
+  it('ne saisit jamais une pièce le coude plus haut que d’ordinaire, même s’il le faut pour la poser', () => {
+    // Une seule main ne casse pas le poignet, et son avant-bras frôle ce qu'il y a aux deux bouts, sauf le coude tout en haut.
+    const places = route({
+      strain: ({ dive, yaw }) => (dive === 0.8 && yaw === 0 ? 0 : 1.5),
+      touch: ({ elbow }, share) => (elbow < 0.5 && Math.abs(share - 0.5) > 0.3 ? 0.008 : 0),
+    });
+    const { take, put } = seek(places);
+    expect(take.elbow).toBeLessThanOrEqual(0.35);
+    expect(put.elbow).toBe(0.55);
+  });
+
+  /** Un trajet où l'on compte les essais, et ceux dont on savait déjà tout ; `known`, si l'on dit ce que traverse la main seule. */
+  function counted(touch: (grasp: Grasp) => number, known = false) {
+    let [tried, again] = [0, 0];
+    const whole = new Set<string>();
+    const places = route({ touch }).map((place): Place => ({
+      ...place,
+      attempt: (hold, enough) => {
+        const felt = place.attempt(hold, enough);
+        tried += 1;
+        if (hold.take === hold.put) {
+          const name = JSON.stringify([hold.take, place.share]);
+          again += Number(whole.has(name));
+          if (felt.sum <= enough) whole.add(name);
+        }
+        return known ? { ...felt, hand: felt.sum } : felt;
+      },
+    }));
+    return { hold: seek(places), tried, again };
+  }
+
+  it('n’essaie pas deux fois la même prise au même endroit', () => {
+    // Rien ne passe tout à fait : elle cherche toutes les façons de tourner, et le corps n'y a rien à faire.
+    const { tried, again } = counted(({ yaw }) => 0.001 + (yaw === 0 ? 0 : 0.001));
+    expect(tried).toBeGreaterThan(300);
+    expect(again).toBe(0);
+  });
+
+  it('regarde d’abord là où la prise d’avant a buté', () => {
+    // Un seul endroit, le dernier des quatre du départ, arrête toutes les mains sauf une.
+    const touch = ({ dive, yaw }: Grasp, share: number) => (Math.abs(share - 0.25) < 0.01 && !(dive === 0.8 && yaw === -0.7) ? 0.02 : 0);
+    let elsewhere = 0;
+    const places = route({ touch }).map((place): Place => ({
+      ...place,
+      attempt: (hold, enough) => {
+        elsewhere += Number(hold.take === hold.put && place.share < 0.24);
+        return place.attempt(hold, enough);
+      },
+    }));
+    expect(seek(places).take).toMatchObject({ dive: 0.8, yaw: -0.7 });
+    // Dans l'ordre du trajet, chaque main refusée se regarderait trois fois pour rien.
+    expect(elsewhere).toBeLessThan(40);
+  });
+
+  it('n’essaie plus, le coude ailleurs, une main dont les doigts butent où qu’il soit', () => {
+    const touch = ({ dive, yaw }: Grasp) => (dive === 0.8 && yaw === -0.7 ? 0 : 0.02);
+    const [blind, told] = [counted(touch), counted(touch, true)];
+    expect(told.hold).toEqual(blind.hold);
+    expect(told.hold.take).toMatchObject({ dive: 0.8, yaw: -0.7 });
+    expect(told.tried).toBeLessThan(0.5 * blind.tried);
+  });
+
   it('tient compte de ce que `last` dit qu’elle traverse encore', () => {
     const asked: Hold[] = [];
     const hold = finish(
