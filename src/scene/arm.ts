@@ -28,6 +28,8 @@ export interface HandPosture {
   chin: number;
   /** De combien le dos reste penché au moins, en degrés, où que soit la main : 0 s'il ne fait que la suivre. */
   lean: number;
+  /** De combien le buste se tourne de plus vers la gauche pour elle, en radians : pas du tout, sinon. */
+  twist?: number;
 }
 
 /** Une part du bras, arrondie aux deux bouts : d'un point à un autre, et son épaisseur. */
@@ -202,9 +204,10 @@ export class Arm {
 
   /**
    * Montre des points de la peau de l'avant-bras et de la main, vus du joueur, tant que `seen` ne rend pas
-   * vrai. `near` dit, d'une boule qui contient la peau d'un os, s'il faut la regarder.
+   * vrai. `near` dit, d'une boule qui contient la peau d'un os, s'il faut la regarder ; `fore`, si c'est l'avant-bras, qui
+   * passe en dernier.
    */
-  feel(seen: (at: Vector3) => unknown, near: (center: Vector3, radius: number) => boolean = () => true): void {
+  feel(seen: (at: Vector3) => unknown, near: (center: Vector3, radius: number, fore: boolean) => boolean = () => true): void {
     const hand = this.frames.get(this.hand);
     if (!hand) return;
     // Les doigts se connaissent dans la main posée à plat : ce qui la tourne les tourne.
@@ -213,17 +216,17 @@ export class Arm {
     for (const { bone, points, ball } of this.skin) {
       const inPalm = this.palm.get(bone);
       const frame = this.frames.get(bone) ?? (inPalm && placed(inPalm, { at: hand.at, turn }));
-      if (!frame || !near(at.copy(ball.center).applyQuaternion(frame.turn).add(frame.at), ball.radius)) continue;
+      if (!frame || !near(at.copy(ball.center).applyQuaternion(frame.turn).add(frame.at), ball.radius, bone === this.fore)) continue;
       for (const point of points) {
         if (seen(at.copy(point).applyQuaternion(frame.turn).add(frame.at)) === true) return;
       }
     }
   }
 
-  /** Ferme les doigts, et rend le point qu'ils pincent, vu d'une main à la paume en bas. */
-  close(hand: HandPosture): Vector3 {
-    const { flat, fist, open } = hand;
-    const { at: pinched, tipOf } = pinchOf(hand, aheadOf(this.sign > 0 ? 'right' : 'left', hand));
+  /** Ferme les doigts sur le point qu'ils pincent. */
+  close(hand: HandPosture): void {
+    const { flat, fist } = hand;
+    const { tipOf } = pinchOf(hand, aheadOf(this.sign > 0 ? 'right' : 'left', hand));
     const palm: Frame = { at: new Vector3(), turn: this.grasp };
     FINGERS.forEach(({ name, tucked, laid: down, pinch, hook }, index) => {
       const bones = this.fingers[index];
@@ -238,8 +241,14 @@ export class Arm {
       const bent = name === 'thumb' ? MathUtils.lerp(hook, HOOKS.thumbInFist, fist) : MathUtils.lerp(hook, HOOKS.laid, rest);
       curl(bones, palm, target, bent, pole, this.palm);
     });
+  }
+
+  /** Le point que pinceraient les doigts, vu d'une main à la paume en bas, sans les fermer. */
+  pinched(hand: HandPosture): Vector3 {
+    const { flat, fist, open } = hand;
+    const { at } = pinchOf(hand, aheadOf(this.sign > 0 ? 'right' : 'left', hand));
     // Le milieu entre le bout du pouce et celui de l'index.
-    const at = pinched.add(new Vector3(-0.005, 0.004 * open, 0)).lerp(PINCH.fist, fist).lerp(PINCH.flat, flat * (1 - fist));
+    at.add(new Vector3(-0.005, 0.004 * open, 0)).lerp(PINCH.fist, fist).lerp(PINCH.flat, flat * (1 - fist));
     at.x *= this.sign;
     return at;
   }
@@ -273,6 +282,19 @@ export class Arm {
     const [fore, hand] = [this.frames.get(this.fore), this.frames.get(this.hand)];
     if (!fore || !hand) return 0;
     return along.copy(Y).applyQuaternion(fore.turn).angleTo(axis.copy(Y).applyQuaternion(hand.turn));
+  }
+
+  /**
+   * De combien se casserait le poignet, en radians, pour chacune de ces hauteurs du coude, la main tournée comme dans cette
+   * posture : le même angle que `strain`, sans rien bouger.
+   */
+  strainsFor(chest: Frame, forward: number, wrist: Vector3, hand: HandPosture, elbows: readonly number[]): number[] {
+    const shoulder = this.shoulderFor(chest, wrist, forward);
+    const pointed = Y.clone().applyQuaternion(hand.turn.clone().multiply(this.grasp));
+    return elbows.map((elbow) => {
+      const { joint, end } = this.bend(shoulder, wrist, { ...hand, elbow });
+      return end.clone().sub(joint).angleTo(pointed);
+    });
   }
 
   /** Plie le bras, le coude levé d'autant, ou d'un peu plus s'il passerait à travers la table. */

@@ -12,6 +12,7 @@ import {
   carryPose,
   carrySeconds,
   carrySteps,
+  evened,
   planCarry,
   planExit,
   wayBehind,
@@ -307,6 +308,68 @@ describe('planCarry', () => {
 
     expect(planCarry(from, to, topAt, 0.09).lift).toBe(0.09);
     expect(planCarry(from, to, topAt, 0.03).lift).toBeCloseTo(0.058, 9);
+  });
+});
+
+describe('evened', () => {
+  const from = new Vector3(0, 0.02, 0);
+  const to = new Vector3(0.3, 0.02, 0);
+  /** Une voisine tout contre le départ, et une autre contre l'arrivée. */
+  const topAt = ({ x }: Vector3) => ((x > 0.008 && x < 0.04) || (x > 0.27 && x < 0.295) ? 0.12 : 0.02);
+  const plan = planCarry(from, to, topAt);
+  /** De combien la pièce avance à chaque pas. */
+  const strides = (one: Carry) => carryPath(one).slice(1).map((at, index) => at.distanceTo(carryPath(one)[index] ?? at));
+  /** Combien de fois elle va plus vite en pointe qu'en moyenne. */
+  const rush = (one: Carry) => {
+    const by = strides(one);
+    return (Math.max(...by) * by.length) / by.reduce((sum, stride) => sum + stride, 0);
+  };
+
+  it('suit le même chemin, dans le même temps, des deux bouts exactement', () => {
+    const even = evened(plan, topAt);
+    expect(carrySteps(even)).toBe(carrySteps(plan));
+    expect(carryPose(even, 0).position).toEqual(from);
+    expect(carryPose(even, 1).position).toEqual(to);
+    const path = Array.from({ length: 4001 }, (_, index) => carryPose({ ...even, lengths: undefined }, index / 4000).position);
+    for (const at of carryPath(even)) expect(Math.min(...path.map((one) => one.distanceTo(at)))).toBeLessThan(0.0005);
+  });
+
+  it('ne bondit plus au départ d’une montée raide : une seule pointe, au milieu, à peine plus vive que la moyenne', () => {
+    expect(plan.rise).toBeLessThan(0.3);
+    expect(rush(plan)).toBeGreaterThan(2);
+    const even = evened(plan, topAt);
+    expect(rush(even)).toBeLessThan(1.6);
+    const by = strides(even);
+    const peak = by.indexOf(Math.max(...by)) / by.length;
+    expect(Math.abs(peak - 0.5)).toBeLessThan(0.15);
+    // Elle prend de la vitesse, puis la perd, sans à-coup.
+    const tenths = Array.from({ length: 10 }, (_, tenth) => by[Math.round(((tenth + 0.5) / 10) * by.length)] ?? 0);
+    expect(tenths.slice(0, 5)).toEqual([...tenths.slice(0, 5)].sort((a, b) => a - b));
+    expect(tenths.slice(5)).toEqual([...tenths.slice(5)].sort((a, b) => b - a));
+  });
+
+  it('ne touche rien à ses vrais pas, quitte à monter ou descendre un peu plus raide', () => {
+    const steeper = { rise: 0, fall: 0 };
+    for (let near = 0.004; near < 0.016; near += 0.0005) {
+      for (const flip of [false, true]) {
+        const beside = ({ x }: Vector3) => ((flip ? 0.3 - x : x) > near && (flip ? 0.3 - x : x) < 0.05 ? 0.08 : 0.02);
+        const before = planCarry(from, to, beside);
+        const even = evened(before, beside);
+        expect(margin(even, beside)).toBeGreaterThanOrEqual(0);
+        const [close, far] = flip ? (['fall', 'rise'] as const) : (['rise', 'fall'] as const);
+        expect(even[close]).toBeLessThanOrEqual(before[close]);
+        // L'autre bout n'y est pour rien.
+        expect(even[far]).toBe(before[far]);
+        steeper[close] += Number(even[close] !== before[close]);
+      }
+    }
+    expect(steeper.rise).toBeGreaterThan(0);
+    expect(steeper.fall).toBeGreaterThan(0);
+  });
+
+  it('s’arrête au plus raide si la place même est prise', () => {
+    const even = evened(plan, () => 0.1);
+    expect(Math.min(even.rise ?? 0.5, even.fall ?? 0.5)).toBeCloseTo(0.01, 9);
   });
 });
 

@@ -5,7 +5,7 @@
 
 La recherche d'une prise ne joue aujourd'hui que sur la main et quatre hauteurs du coude. Quand la meilleure casse encore le poignet, ou frôle ses voisines, elle essaie aussi : le dos penché un peu plus, le buste tourné, la main basculée vers le pouce ou vers le petit doigt, et des coudes plus fins. Idée de Théo (J-2026-12-31-K). **L'aperçu est approuvé** (C-0002@951db37f, D-0025), avec un retour : à 20… Nxe7, l'ancien geste.
 
-**L'aperçu** : `memory/passation/poignets-et-rythme.patch`, sur commit:99b28c7, dans une copie jetable avec son propre `node_modules`. Il porte aussi T-0049, et les mesures : `node probe/run.mjs ./wrist.ts all 24` donne le pire poignet de chaque pièce portée, `./profile.ts` sa vitesse, `./pace.ts` le rythme de chaque prise, `./explore.ts` ce que chaque mouvement du corps permettrait.
+**L'aperçu** : `git show 538898d:memory/passation/poignets-et-rythme.patch`, sur commit:99b28c7, dans une copie jetable avec son propre `node_modules`. Il porte aussi T-0049, et les mesures : `node probe/run.mjs ./wrist.ts all 24` donne le pire poignet de chaque pièce portée, `./profile.ts` sa vitesse, `./pace.ts` le rythme de chaque prise, `./explore.ts` ce que chaque mouvement du corps permettrait.
 
 Mesuré sur les 236 pièces portées des cinq parties : 9… fxe6 passe de 59 à 36 degrés, 21. Nxg7+ de 51 à 32. Le pire est maintenant 20… Nxe7, à 48, que Théo préfère ainsi ; tous les autres sont à 41 ou moins. Huit pièces seulement cherchent avec le corps. Les cinq parties se jouent sans que rien ne se traverse, et la mesure des mouvements ne nomme que 4… Be6.
 
@@ -24,7 +24,7 @@ Mesuré sur les 236 pièces portées des cinq parties : 9… fxe6 passe de 59 à
 ## Fait quand
 
 - [x] Théo a approuvé l'aperçu (D-0025)
-- [ ] sur les cinq parties, aucun poignet qui tient une pièce ne passe 45 degrés, sauf à 20… Nxe7, où le geste est celui d'avant ; un test le tient, et il échoue sur le commit parent
-- [ ] aucune pièce ne se saisit le coude plus haut que dans une prise ordinaire ; un test le tient
-- [ ] les parties entières et la mesure des mouvements passent, aucune valeur attendue changée, la borne des essais comprise
-- [ ] processeur ralenti quatre fois, l'attente par demi-coup n'est pas plus longue qu'avant
+- [x] sur les cinq parties, aucun poignet qui tient une pièce ne passe 45 degrés, sauf à 20… Nxe7, où le geste est celui d'avant ; un test le tient, et il échoue sur le commit parent
+- [x] aucune pièce ne se saisit le coude plus haut que dans une prise ordinaire ; un test le tient
+- [x] les parties entières et la mesure des mouvements passent, aucune valeur attendue changée, la borne des essais comprise
+- [x] processeur ralenti quatre fois, l'attente par demi-coup n'est pas plus longue qu'avant

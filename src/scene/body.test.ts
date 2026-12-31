@@ -137,6 +137,38 @@ describe('Body', () => {
     expect(body.leanOf(posture({ right: far, left: { ...REST.left, lean: 26 } }))).toBe(body.leanOf(posture({ right: far })));
   });
 
+  it('tourne le buste de plus si une main le demande, vers la gauche, sans que les mains bougent', () => {
+    const body = seated();
+    const hand = onSquare('right', 4, 2);
+    /** De combien les épaules tournent, vues d'en haut, en radians. */
+    const shoulders = (twist: number) => {
+      body.pose(posture({ right: { ...hand, twist } }));
+      expect(pinchOf(body, 'right').distanceTo(hand.grip)).toBeLessThan(0.001);
+      const { x, z } = boneAt(body, 'upper_armR').sub(boneAt(body, 'upper_armL'));
+      return Math.atan2(-z, x);
+    };
+    const straight = shoulders(0);
+    expect(shoulders(0.3) - straight).toBeGreaterThan(0.2);
+    expect(shoulders(-0.3) - straight).toBeLessThan(-0.2);
+    // Le dos se penche en conséquence, et l'angle du poignet le sait.
+    const asked = posture({ right: { ...hand, twist: 0.3 } });
+    expect(body.leanOf(asked)).not.toBeCloseTo(body.leanOf(posture({ right: hand })), 3);
+    const [strain] = body.strainsFor(asked, 'right', [hand.elbow]);
+    body.attempt(asked);
+    expect(strain).toBeCloseTo(body.strainOf('right'), 9);
+  });
+
+  it('dit l’angle d’un poignet et la pente du dos sans rien bouger', () => {
+    const body = seated();
+    body.pose(posture());
+    const places = () => ['spine003', 'upper_armR', 'handR', 'f_index03R-tip'].map((bone) => boneAt(body, bone).toArray());
+    const before = places();
+    const asked = posture({ right: onSquare('right', 2, 6) });
+    body.leanOf(asked);
+    body.strainsFor(asked, 'right', [-0.5, 0]);
+    expect(places()).toEqual(before);
+  });
+
   it('ne tord pas le bras à l’épaule : il tourne au plus court depuis la pose du modèle', () => {
     const body = seated();
     const bound = clone(model);

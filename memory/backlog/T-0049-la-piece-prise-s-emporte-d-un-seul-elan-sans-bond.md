@@ -19,5 +19,5 @@ Seules les pièces qu'une main emporte hors de l'échiquier changent. Étendu à
 ## Fait quand
 
 - [x] Théo a approuvé l'aperçu (D-0025)
-- [ ] sur les cinq parties, aucune pièce emportée ne va plus de 1,7 fois plus vite en pointe qu'en moyenne ; un test le tient, et il échoue sur le commit parent
-- [ ] elle ne touche rien, à ses vrais pas ; aucune valeur attendue changée
+- [x] sur les cinq parties, aucune pièce emportée ne va plus de 1,7 fois plus vite en pointe qu'en moyenne ; un test le tient, et il échoue sur le commit parent
+- [x] elle ne touche rien, à ses vrais pas ; aucune valeur attendue changée

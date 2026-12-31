@@ -1,0 +1,31 @@
+import { loadPlayerModel } from '../test/player-model';
+import { SeatedTable } from '../test/seated-table';
+import { EXAMPLES } from '../src/game/examples';
+import { readPgn } from '../src/game/pgn';
+import { Playback } from '../src/game/playback';
+import { StepClock } from '../src/game/steps';
+// La boucle de la page, processeur ralenti : combien de temps le jeu attend, par demi-coup.
+export async function probe(index: number, args: string[]) {
+  const slow = Number(args[0] ?? 4); const THINKING = 10; const LONGEST = 100;
+  const game = readPgn(EXAMPLES[index]!.pgn);
+  const table = new SeatedTable(await loadPlayerModel(), game.start);
+  const { play } = table; const playback = new Playback(play, game); play.unhurried = true;
+  const steps = new StepClock(); const waits = new Map<any, number>(); let cpu = 0;
+  let clock = 0; let last = 0; playback.play();
+  while (playback.moving || play.busy) {
+    const seconds = Math.min(clock - last, LONGEST) / 1000; last = clock;
+    const real = performance.now(); const enough = Math.max(THINKING, 500 * seconds);
+    const late = () => slow * (performance.now() - real) > enough;
+    let ready = true; let missed = 0;
+    steps.each(seconds * play.speed, (step: number) => { ready &&= play.think(late); if (ready) { playback.advance(step); play.live(step); } else { play.breathe(step); missed += step; } });
+    if (missed) waits.set(playback.ply, (waits.get(playback.ply) ?? 0) + missed);
+    const spent = slow * (performance.now() - real); cpu += spent;
+    clock = Math.max(clock + 1000 / 60, clock + Math.ceil(spent / (1000 / 60)) * (1000 / 60));
+  }
+  return game.plies.map((p, i) => ({ at: `${index}/${i + 1} ${p.number}${p.color === 'w' ? '.' : '…'} ${p.san}`, wait: waits.get(p) ?? 0, cpu: i ? 0 : cpu }));
+}
+export function report(rows: any[]) {
+  const s = [...rows].sort((a, b) => b.wait - a.wait); const sum = rows.reduce((n, r) => n + r.wait, 0);
+  console.log(`${rows.length} demi-coups ; moyenne ${(sum / rows.length).toFixed(3)} s ; > 1 s : ${rows.filter((r) => r.wait > 1).length} ; cpu ${(rows.reduce((n, r) => n + r.cpu, 0) / 1000).toFixed(1)} s`);
+  console.log(s.slice(0, 14).map((r) => `${r.at} ${r.wait.toFixed(2)}`).join(' | '));
+}

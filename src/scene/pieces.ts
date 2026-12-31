@@ -11,11 +11,13 @@ import {
   HAND,
   carryPose,
   carrySteps,
+  evened,
   planCarry,
   planExit,
   wayBehind,
 } from './carry';
 import { createPieceGeometry } from './piece-shapes';
+import type { Depth } from './grasp';
 import { type Profile, depthIn, profileOf } from './profile';
 import { type Sidestep, type Way, seekPush, waysFrom } from './push';
 import { type Search, finish } from './search';
@@ -29,6 +31,8 @@ const FINGER = 0.018;
 const BULGE = 1.25;
 // Plus loin de son axe qu'aucune pièce ne s'étend.
 const WIDEST = 0.028;
+// Le côté des cases de la table où se rangent les pièces, pour ne regarder que celles qu'un point peut toucher, en mètres.
+const CELL = 0.06;
 // Un plus grand bond d'une image à la suivante, en mètres, et la pièce prise n'a plus l'air poussée : l'autre lui
 // arrive par-dessus.
 const SUDDEN = 0.009;
@@ -253,19 +257,23 @@ export class PieceSet extends Group {
    * sauf `but`, chaque chose posée grossie de `margin`. Rend de combien un point y est enfoncé, en
    * mètres ; 0 s'il est dans l'air.
    */
-  solids(margin = 0, but: readonly PieceMesh[] = []): (at: Vector3) => number {
+  solids(margin = 0, but: readonly PieceMesh[] = []): Depth {
     const { obstacle } = this;
     // Chaque pièce est rangée dans les cases de la table qu'elle touche peut-être : un point n'a
     // que sa case à regarder.
-    const near = new Map<number, ((at: Vector3) => number)[]>();
+    const near = new Map<number, { top: number; solids: Depth[] }>();
     for (const mesh of [...this.standing.values(), ...Object.values(this.rows).flat(), ...this.inAir]) {
       if (!mesh || but.includes(mesh)) continue;
-      const { x, z } = mesh.position;
+      const { x, y, z } = mesh.position;
       const solid = this.solid(mesh, mesh.position, margin);
+      const top = y + mesh.scale.x * this.formOf(mesh.piece.type).height + margin;
       const cells = [-WIDEST, WIDEST].flatMap((dx) => [-WIDEST, WIDEST].map((dz) => cellOf(x + dx, z + dz)));
-      for (const cell of new Set(cells)) near.set(cell, [...(near.get(cell) ?? []), solid]);
+      for (const cell of new Set(cells)) {
+        const known = near.get(cell) ?? { top, solids: [] };
+        near.set(cell, { top: Math.max(top, known.top), solids: [...known.solids, solid] });
+      }
     }
-    return (at) => {
+    const depthAt = (at: Vector3) => {
       const { x, y, z } = at;
       let depth = 0;
       const within = Math.min(TABLE.width / 2 - Math.abs(x), TABLE.depth / 2 - Math.abs(z));
@@ -275,27 +283,45 @@ export class PieceSet extends Group {
         depth = Math.max(0, Math.min(onBoard, BOARD.thickness - y));
       }
       if (obstacle) depth = Math.max(depth, obstacle.depthAt(at, margin));
-      for (const solid of near.get(cellOf(x, z)) ?? []) depth = Math.max(depth, solid(at));
+      const cell = near.get(cellOf(x, z));
+      if (cell && y < cell.top) for (const solid of cell.solids) depth = Math.max(depth, solid(at));
       return depth;
     };
+    /** Faux d'une boule plus haute que tout ce qu'elle survole. */
+    const meetsBall = (center: Vector3, radius: number) => {
+      const { x, z } = center;
+      const low = center.y - radius;
+      if (low <= BOARD.thickness || (obstacle && low < obstacle.topUnder(center, radius + margin) + margin)) return true;
+      for (let right = x - radius; right < x + radius + CELL; right += CELL) {
+        for (let front = z - radius; front < z + radius + CELL; front += CELL) {
+          const cell = near.get(cellOf(Math.min(right, x + radius), Math.min(front, z + radius)));
+          if (cell && low < cell.top) return true;
+        }
+      }
+      return false;
+    };
+    return Object.assign(depthAt, { near: meetsBall });
   }
 
   /**
    * La même mesure pour une seule pièce, son pied posé là : une pièce que la main frôle se rapetisse
    * plutôt, d'une marge négative.
    */
-  solid({ piece, rotation, scale }: PieceMesh, { x, y, z }: Vector3, margin: number): (at: Vector3) => number {
+  solid({ piece, rotation, scale }: PieceMesh, { x, y, z }: Vector3, margin: number): Depth {
     const profile = this.profileFor(piece.type);
     // Une pièce qui apparaît n'est pas encore là, puis grandit dans la main.
     const size = scale.x;
-    if (size === 0) return () => 0;
+    if (size === 0) return Object.assign(() => 0, { near: () => false });
     const [cos, sin] = [Math.cos(rotation.y) / size, Math.sin(rotation.y) / size];
     const [foot, right, front] = [y, x, z];
-    return (at) => {
+    const depthAt = (at: Vector3) => {
       // Vu de la pièce, qui est tournée vers sa droite.
       const [dx, dz] = [at.x - right, at.z - front];
       return size * depthIn(profile, cos * dx - sin * dz, (at.y - foot) / size, sin * dx + cos * dz, margin);
     };
+    const near = (center: Vector3, radius: number) =>
+      center.y - radius < foot + size * (profile.height + margin) && Math.hypot(center.x - right, center.z - front) < radius + WIDEST;
+    return Object.assign(depthAt, { near });
   }
 
   /** Vrai si ce geste est déjà mené avec le précédent. */
@@ -348,7 +374,7 @@ export class PieceSet extends Group {
   /** Emporte cette pièce hors de l'échiquier ; `then`, ce qui commence alors. */
   private carryAside(mesh: PieceMesh, then: () => void = () => undefined): void {
     const { to, land } = this.wayOut(mesh);
-    this.carry(mesh, this.planTo(to, mesh), () => {
+    this.carry(mesh, evened(this.planTo(to, mesh), this.topUnder(mesh.piece)), () => {
       land();
       then();
     });
@@ -522,7 +548,7 @@ function expectFree(standing: Map<Square, PieceMesh>, square: Square): void {
 
 /** La case d'une grille de six centimètres où tombe ce point de la table. */
 function cellOf(x: number, z: number): number {
-  return 100 * Math.floor(x / 0.06) + Math.floor(z / 0.06);
+  return 100 * Math.floor(x / CELL) + Math.floor(z / CELL);
 }
 
 /** Vrai si deux choses se touchent, vues de dessus : trop près pour la place qu'elles prennent. */

@@ -1,0 +1,27 @@
+import { MathUtils } from 'three';
+import { boneAt, loadPlayerModel } from '../test/player-model';
+import { SeatedTable } from '../test/seated-table';
+import { EXAMPLES } from '../src/game/examples';
+import { readPgn } from '../src/game/pgn';
+import { Playback } from '../src/game/playback';
+import { STEP_SECONDS } from '../src/game/steps';
+// Où est le coude, vu de l'épaule puis de la table, et la peau traversée au pire, à chaque pièce portée.
+export async function probe(index: number) {
+  const game = readPgn(EXAMPLES[index]!.pgn);
+  const table = new SeatedTable(await loadPlayerModel(), game.start);
+  const { play } = table; const playback = new Playback(play, game); playback.play();
+  let step = 0; const out: any[] = []; const seen = new Map<any, any>(); const rank = new Map(game.plies.map((p, i) => [p, i + 1]));
+  while (playback.moving || play.busy) {
+    playback.advance(STEP_SECONDS); table.live(); step += 1;
+    const lead = (play as any).lead; if (!lead?.held || step % 4) continue;
+    play.pose(); const ply = playback.ply!; const body = lead.seat.body; const m = lead.side === 'right' ? 'R' : 'L';
+    let r = seen.get(lead);
+    if (!r) { const { take, put } = lead.hold; const g = (h: any) => [h.dive, h.yaw, h.elbow, h.roll ?? 0, h.bow ?? 0, h.twist ?? 0].join('/'); r = { key: `${index}/${rank.get(ply)} ${ply.san} ${lead.mesh.name}`, wide: 'roll' in take || 'roll' in put, g: `${g(take)} → ${g(put)}`, h: [], y: [], w: [] }; seen.set(lead, r); out.push(r); }
+    const e = boneAt(body, `forearm${m}`); r.y.push(100 * e.y); r.h.push(100 * (e.y - boneAt(body, `upper_arm${m}`).y)); r.w.push(MathUtils.radToDeg(body.strainOf(lead.side)));
+  }
+  return out;
+}
+export function report(rows: any[]) {
+  const l = (v: number[]) => [0, 2, 4, 6, 8].map((i) => v[Math.round(i / 8 * (v.length - 1))]!.toFixed(0)).join(' ');
+  for (const r of rows) console.log(`${r.key}|${r.wide ? '*' : ' '}|coude/épaule ${l(r.h)}|coude ${l(r.y)}|poignet ${l(r.w)}|${r.g}`);
+}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { loadPlayerModel } from '../../test/player-model';
-import { playThrough, playsNaturally, standing } from '../../test/seated-game';
+import { playThrough, playsNaturally, playsSmoothly, standing } from '../../test/seated-game';
 import { SeatedTable } from '../../test/seated-table';
 import { EXAMPLES } from '../game/examples';
 import { positionAfter, readPgn } from '../game/pgn';
@@ -48,6 +48,7 @@ describe.skipIf('STRYKER_MUTATOR_WORKER' in process.env).each(EXAMPLES.slice(0, 
     expect(rival).toMatchObject({ depth: 0 });
     expect(heads).toBeGreaterThan(0.45);
     playsNaturally(played);
+    playsSmoothly(played);
     // Chaque prise de ces deux parties se pousse.
     expect(played.pushes.length).toBeGreaterThan(8);
     expect(played.takenFirst).toEqual([]);

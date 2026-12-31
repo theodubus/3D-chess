@@ -22,13 +22,18 @@ export interface Carry {
    * `EVERY` pas. Elle n'a ni rythme ni hauteur à elle.
    */
   pushed?: readonly number[];
+  /**
+   * D'une pièce emportée d'un seul élan : la longueur de chemin, en mètres, qu'elle aurait faite à chaque `GRAIN` du geste à
+   * son rythme ordinaire.
+   */
+  lengths?: readonly number[];
 }
 
 /** De combien en combien de pas on regarde ce que touche une pièce qu'on pousse : une image. */
 export const EVERY = 4;
 
 /** Un trajet préparé en entier : seul son chemin peut rester à dire, s'il est droit. */
-type Plan = Carry & Required<Omit<Carry, 'way' | 'pushed'>>;
+type Plan = Carry & Required<Omit<Carry, 'way' | 'pushed' | 'lengths'>>;
 
 /** La place que prend une pièce, d'où qu'on la tourne : un cylindre autour de son axe. */
 export interface Extent {
@@ -67,6 +72,8 @@ const SAMPLE = 0.001;
 // la moitié, à la plus raide.
 const SHARES = Array.from({ length: 49 }, (_, index) => (50 - index) / 100);
 const STEEPEST = 0.01;
+/** La finesse, en part du geste, avec laquelle se mesure le chemin d'une pièce emportée d'un seul élan. */
+const GRAIN = 1 / 160;
 /** L'écart que gardent deux pièces qui se croisent de près, en mètres. */
 export const GAP = 0.003;
 // La part de son trajet qu'a faite, au plus, la pièce qui prend quand l'autre part.
@@ -122,10 +129,29 @@ function shareAt(pushed: readonly number[], progress: number): number {
   return share + (place - before) * ((pushed[before + 1] ?? share) - share);
 }
 
+/**
+ * Quelle part de son chemin a faite une pièce emportée d'un seul élan, à cette part du geste : sa vitesse croît, puis
+ * décroît, sans jamais passer 1,56 fois la moyenne.
+ */
+function surge(progress: number): number {
+  // Une vitesse en (1 - |x|³)², x allant de -1 à 1.
+  const x = 2 * MathUtils.clamp(progress, 0, 1) - 1;
+  return 0.5 + (0.5 * (x - 0.5 * x * Math.abs(x) ** 3 + x ** 7 / 7)) / (0.5 + 1 / 7);
+}
+
+/** À quelle part du geste ordinaire une pièce a fait cette part de son chemin. */
+function whenGone(lengths: readonly number[], share: number): number {
+  const gone = share * (lengths.at(-1) ?? 0);
+  const next = Math.max(1, lengths.findIndex((length) => length >= gone));
+  const [from, to] = [lengths[next - 1] ?? 0, lengths[next] ?? 0];
+  return (next - 1 + (to > from ? (gone - from) / (to - from) : 0)) / (lengths.length - 1);
+}
+
 /** Où est la pièce, et sa taille, à cette part du geste, de 0 à 1. */
-export function carryPose(carry: Carry, progress: number): { position: Vector3; scale: number } {
-  const { lift, rise = 0.5, fall = 0.5, scaleFrom, pushed } = carry;
-  if (pushed) return { position: along(carry, shareAt(pushed, progress)), scale: 1 };
+export function carryPose(carry: Carry, elapsed: number): { position: Vector3; scale: number } {
+  const { lift, rise = 0.5, fall = 0.5, scaleFrom, pushed, lengths } = carry;
+  if (pushed) return { position: along(carry, shareAt(pushed, elapsed)), scale: 1 };
+  const progress = lengths ? whenGone(lengths, surge(elapsed)) : elapsed;
   // La pièce avance pendant qu'elle monte : une main ne lève pas d'abord, pour
   // avancer ensuite.
   const position = along(carry, smooth(progress));
@@ -195,6 +221,36 @@ export function planCarry(
   const rise = SHARES.find((share) => !touches({ ...arc, rise: share }, 0, middle));
   const fall = SHARES.find((share) => !touches({ ...arc, fall: share }, middle, steps));
   return { ...arc, rise: rise ?? STEEPEST, fall: fall ?? STEEPEST };
+}
+
+/**
+ * Le même trajet, suivi d'un seul élan. Une montée raide se fait sinon en une petite part du geste : la pièce bondit,
+ * s'arrête presque, puis repart. Ses pas ne tombent alors plus là où `planCarry` a regardé : s'ils touchent quelque chose,
+ * d'un cheveu, elle monte ou descend un peu plus raide.
+ */
+export function evened(carry: Carry, topAt: (at: Vector3) => number): Carry {
+  let { rise = 0.5, fall = 0.5 } = carry;
+  for (;;) {
+    const even = { ...carry, rise, fall, lengths: lengthsOf({ ...carry, rise, fall }) };
+    const path = carryPath(even);
+    const grazed = path.findIndex((at) => at.y < topAt(at));
+    if (grazed < 0 || Math.min(rise, fall) <= STEEPEST) return even;
+    if (grazed < path.length / 2) rise = Math.max(STEEPEST, rise - 0.01);
+    else fall = Math.max(STEEPEST, fall - 0.01);
+  }
+}
+
+/** La longueur que fait cette pièce depuis son départ, à chaque `GRAIN` du geste. */
+function lengthsOf(carry: Carry): number[] {
+  const count = Math.round(1 / GRAIN);
+  let gone = 0;
+  let last = carry.from;
+  return Array.from({ length: count + 1 }, (_, index) => {
+    const { position } = carryPose(carry, index / count);
+    gone += index > 0 ? position.distanceTo(last) : 0;
+    last = position;
+    return gone;
+  });
 }
 
 /**

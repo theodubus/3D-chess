@@ -116,6 +116,8 @@ describe('le modèle des joueurs', () => {
     // Le premier os n'a pas de parent dans la maille.
     expect(bound.has('root')).toBe(false);
     expect(bound.has('DEF-hips')).toBe(true);
+    // Un tour qui ne serait pas tout à fait unitaire ferait viser le bras un rien à côté.
+    for (const turn of bound.values()) expect(Math.abs(turn.length() - 1)).toBeLessThan(1e-12);
   });
 
   it('donne assez de points de la peau pour la sentir, vus de l’os qui les mène', () => {
