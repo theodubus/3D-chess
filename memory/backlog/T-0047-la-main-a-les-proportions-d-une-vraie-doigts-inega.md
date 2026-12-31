@@ -3,7 +3,7 @@
 
 > statut : bloqué · origine : J-2026-12-31-A · besoin : B-0004 · lu : backlog@26898039
 
-**Théo a choisi la main de mannequin corrigée, et approuvé son coussinet** (journal du 31 décembre). Attend encore deux réponses : le degré de finesse du reste de la paume, 0 à 3, l'agent recommandant 2 (C-0002) ; et son accord sur la licence, le volume de la paume et du coussinet étant repris de la main de WebXR, MIT et non CC0, dont le texte devrait alors rester avec le modèle. La greffe entière est écartée ; elle reste possible au niveau 3, si le corps devient réaliste, et l'aperçu ne l'a pas jugée équitablement, ses doigts pliés deux fois trop.
+**Théo a choisi la main de mannequin corrigée, son coussinet et la paume de degré 3** (journal du 31 décembre). Attend encore deux réponses (C-0002) : les doigts, A inchangés ou B arrondis, l'agent recommandant B ; et son accord sur la licence, le volume de la paume et du coussinet étant repris de la main de WebXR, MIT et non CC0, dont le texte devrait alors rester avec le modèle. La greffe entière est écartée ; elle reste possible au niveau 3, si le corps devient réaliste, et l'aperçu ne l'a pas jugée équitablement, ses doigts pliés deux fois trop.
 
 De la première articulation au bout, en part du majeur ; le modèle, puis trois mains mesurées dans leurs fichiers, puis les chiffres donnés à Théo par un autre agent :
 
@@ -32,9 +32,9 @@ Deux scripts, l'un après l'autre, à reprendre dans `scripts/models/player.ts`.
 {"f_index":{"k":0.93,"v":[-4,-2,1]},"f_middle":{"k":1,"v":[1,1,0]},"f_ring":{"k":0.98,"v":[-1,-5,-2]},"f_pinky":{"k":0.84,"v":[-5,-8,-3]},"thumb":{"k":0.75,"m":1.08,"v":[-3,10,4]},"laidThumb":[-0.074,-0.0422,-0.125],"bump":0}
 ```
 
-`k` est la longueur des phalanges, `m` celle du premier os du pouce, `v` le déplacement de la base du doigt, en millimètres, vers le dos de la main, vers l'avant et vers le pouce. Puis `memory/passation/coussinet.mjs.txt`, avec `{"scale":1.05,"most":0.038}` et, selon le degré : rien pour 0 ; `"palm":0.6,"round":4` pour 1 ; `"palm":0.85,"round":4,"knuckle":0.0022` pour 2 ; `"palm":1,"round":6,"knuckle":0.0038` pour 3. Il coupe chaque triangle de la paume en seize, porte le tour du premier os du pouce, puis la paume, sur la surface de la main de WebXR, arrondit les arêtes, et ajoute sur le dos les jointures et leurs tendons.
+`k` est la longueur des phalanges, `m` celle du premier os du pouce, `v` le déplacement de la base du doigt, en millimètres, vers le dos de la main, vers l'avant et vers le pouce. Puis `memory/passation/coussinet.mjs.txt`, avec `{"scale":1.05,"most":0.038,"palm":1,"round":6,"knuckle":0.0038,"web":40}`, et `"fround":2` en plus pour les doigts arrondis. Il coupe chaque triangle de la paume en seize, porte le tour du premier os du pouce, puis la paume, sur la surface de la main de WebXR, arrondit les arêtes, ajoute sur le dos les jointures et leurs tendons, et tend la peau entre le pouce et l'index, poids compris.
 
-Reste à régler : une fente fine entre le coussinet et le bord de la paume quand la main pince ; le poids, 472 Ko au lieu de 278, que couper moins fin réduirait ; puis tous les gestes, à remesurer.
+Reste à régler : le poids, 603 Ko avec les doigts arrondis au lieu de 278, que couper moins fin réduirait ; puis tous les gestes, à remesurer.
 
 ## La vidéo et les poses
 
