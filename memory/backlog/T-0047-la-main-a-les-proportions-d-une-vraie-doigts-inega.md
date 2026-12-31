@@ -3,7 +3,7 @@
 
 > statut : bloqué · origine : J-2026-12-31-A · besoin : B-0004 · lu : backlog@26898039
 
-**Attend le choix de Théo** sur le second aperçu du 31 décembre (C-0002, C-0003) : greffer la main de WebXR, ce que l'agent recommande, ou garder la main de mannequin et en corriger les proportions. La greffe demande aussi son accord sur la licence : le cadrage veut des modèles CC0, celui-ci est MIT, libre aussi, mais son texte doit rester avec lui.
+**Attend l'accord de Théo** pour mettre au propre la main de mannequin corrigée (C-0002). Vidéo vue, il la trouve « beaucoup plus » naturelle que la greffe de la main de WebXR (journal du 31 décembre) ; l'agent la recommande aussi. La greffe reste possible au niveau 3, si le corps devient réaliste : l'aperçu lui pliait les doigts deux fois trop, et ne la juge pas. Elle demanderait alors son accord sur la licence, MIT et non CC0.
 
 De la première articulation au bout, en part du majeur ; le modèle, puis trois mains mesurées dans leurs fichiers, puis les chiffres donnés à Théo par un autre agent :
 
