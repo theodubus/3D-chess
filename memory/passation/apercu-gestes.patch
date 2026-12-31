@@ -1,0 +1,1688 @@
+From d4d250b25ce9054977a5923e1038ea5e32202024 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 31 Dec 2026 14:20:45 +0000
+Subject: [PATCH] =?UTF-8?q?feat:=20un=20aper=C3=A7u=20jetable=20des=20dix?=
+ =?UTF-8?q?=20gestes,=20=C3=A0=20la=20table?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Une page autonome où chaque geste se choisit, se joue en boucle et se regarde sous
+tous les angles. Le corps apprend, par des champs facultatifs, à tourner la tête à part
+du regard, à hausser les épaules, à reculer sur sa chaise, à lever un doigt, et à
+garder une main posée sur la tête ou la poitrine. Prototype : il ne sera pas fusionné.
+
+Dispense-doc: prototype jetable, la page publiée ne change pas
+Dispense-test: frameFor, gripFor, heldBy, elbowOf, jointsOf, idle, duoAt, onHead, gestesOf, ease, plateauOf, distanceFor, placeCamera — prototype jetable, mesuré par apercu/mesure.ts
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01Mr1cCfHdKTHPeyV7trFC92
+Socle-Agent: claude-code
+Socle-Hooks: SessionStart=2 PreToolUse=277 Stop=4
+Socle-Hooks-Since-Commit: PreToolUse=5
+---
+ apercu/construire.mjs  |  36 ++++
+ apercu/duo.ts          |  32 ++++
+ apercu/essai.mjs       |  48 ++++++
+ apercu/gestes.ts       | 382 +++++++++++++++++++++++++++++++++++++++++
+ apercu/index.html      |  82 +++++++++
+ apercu/mesure.ts       | 104 +++++++++++
+ apercu/page.ts         | 224 ++++++++++++++++++++++++
+ apercu/pistes.ts       |  71 ++++++++
+ apercu/planche-page.ts |  42 +++++
+ apercu/planche.html    |   1 +
+ apercu/planche.mjs     |  24 +++
+ apercu/plateau.ts      |  91 ++++++++++
+ apercu/run.mjs         |   5 +
+ apercu/toutes.sh       |  15 ++
+ apercu/tsconfig.json   |   4 +
+ apercu/vues.ts         |  32 ++++
+ src/scene/arm.ts       |  66 ++++++-
+ src/scene/body.ts      |  89 ++++++++--
+ src/scene/grasp.ts     |  15 ++
+ 19 files changed, 1340 insertions(+), 23 deletions(-)
+ create mode 100644 apercu/construire.mjs
+ create mode 100644 apercu/duo.ts
+ create mode 100644 apercu/essai.mjs
+ create mode 100644 apercu/gestes.ts
+ create mode 100644 apercu/index.html
+ create mode 100644 apercu/mesure.ts
+ create mode 100644 apercu/page.ts
+ create mode 100644 apercu/pistes.ts
+ create mode 100644 apercu/planche-page.ts
+ create mode 100644 apercu/planche.html
+ create mode 100644 apercu/planche.mjs
+ create mode 100644 apercu/plateau.ts
+ create mode 100644 apercu/run.mjs
+ create mode 100755 apercu/toutes.sh
+ create mode 100644 apercu/tsconfig.json
+ create mode 100644 apercu/vues.ts
+
+diff --git a/apercu/construire.mjs b/apercu/construire.mjs
+new file mode 100644
+index 0000000..b35245c
+--- /dev/null
++++ b/apercu/construire.mjs
+@@ -0,0 +1,36 @@
++// node apercu/construire.mjs <sortie.html> : la page en un seul fichier.
++import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
++import { dirname, resolve } from 'node:path';
++import { build } from 'vite';
++const out = resolve(process.argv[2] ?? 'captures/gestes.html');
++const player = readFileSync('src/scene/assets/player.glb').toString('base64');
++const result = await build({
++  root: resolve('.'), configFile: false, logLevel: 'warn',
++  define: { __PLAYER__: JSON.stringify(player) },
++  build: { write: false, target: 'es2022', assetsInlineLimit: 1e9, lib: { entry: 'apercu/page.ts', formats: ['iife'], name: 'Apercu', fileName: 'page' } },
++});
++const { output } = Array.isArray(result) ? result[0] : result;
++if (output.length !== 1) throw new Error(`un seul fichier attendu : ${output.map((o) => o.fileName)}`);
++// Un script en ligne s'arrête au premier « </script », même dans une chaîne.
++const code = output[0].code.replaceAll('</script', () => '<\\/script').replaceAll('<!--', () => '<\\!--');
++const safe = (text) => text.replaceAll('--', '- -');
++const licences = `<!--
++Cette page contient three.js et chess.js, et un corps dont les paumes viennent d'un modèle sous licence MIT.
++
++== three.js ==
++${safe(readFileSync('node_modules/three/LICENSE', 'utf8')).trim()}
++
++== chess.js ==
++${safe(readFileSync('node_modules/chess.js/LICENSE', 'utf8')).trim()}
++
++== Le corps des joueurs ==
++${safe(readFileSync('src/scene/assets/player-license.txt', 'utf8')).trim()}
++
++La pose des bras croisés suit « Idle_FoldArms_Loop », de la « Universal Animation Library 2 [Standard] » de Quaternius, CC0 1.0.
++-->`;
++const html = readFileSync('apercu/index.html', 'utf8')
++  .replace('<!--LICENCES-->', () => licences)
++  .replace('<!--SCRIPT-->', () => `<script>\n${code}\n</script>`);
++mkdirSync(dirname(out), { recursive: true });
++writeFileSync(out, html);
++console.log(out, `${Math.round(html.length / 1024)} Ko`);
+diff --git a/apercu/duo.ts b/apercu/duo.ts
+new file mode 100644
+index 0000000..a557682
+--- /dev/null
++++ b/apercu/duo.ts
+@@ -0,0 +1,32 @@
++// Les gestes enchaînés chez les deux joueurs, comme pendant l'attente d'un coup ; puis tout recommence.
++import type { Color } from 'chess.js';
++import { MathUtils, Vector3 } from 'three';
++import { type Pose, REPOSE } from './gestes';
++import type { Geste } from './gestes';
++import { line } from './pistes';
++
++/** Le rang de chaque geste, et quand il commence, en secondes. */
++const PROGRAM: Record<Color, readonly (readonly [geste: number, start: number])[]> = {
++  w: [[4, 1], [5, 10.2], [3, 18.5], [8, 28.2], [9, 34.6], [7, 43.4]],
++  b: [[1, 2.4], [7, 11.2], [0, 18.8], [2, 27.8], [6, 37.6], [7, 44.4]],
++};
++export const LOOP = 51;
++
++/** Le regard d'un joueur au repos : il erre d'une case à l'autre, et revient au milieu. */
++const WANDER = 9;
++const across = line([0, 0], [1.2, 0], [1.9, -0.08], [3.4, -0.08], [4.1, 0.1], [5.8, 0.1], [6.5, 0.02], [7.8, 0.02], [8.6, 0]);
++const ahead = line([0, 0], [1.2, 0], [1.9, 0.06], [3.4, 0.06], [4.1, -0.05], [5.8, -0.05], [6.5, -0.13], [7.8, -0.13], [8.6, 0]);
++export function idle(t: number): Pose {
++  const phase = MathUtils.euclideanModulo(t, WANDER);
++  return { ...REPOSE, gaze: REPOSE.gaze.clone().add(new Vector3(across(phase), 0, ahead(phase))) };
++}
++
++/** Ce que fait ce joueur à cet instant, et le rang de son geste, s'il en fait un. */
++export function duoAt(color: Color, gestes: readonly Geste[], t: number): { pose: Pose; doing: number | undefined } {
++  const now = MathUtils.euclideanModulo(t, LOOP);
++  for (const [rank, start] of PROGRAM[color]) {
++    const geste = gestes[rank];
++    if (geste && now >= start && now < start + geste.seconds) return { pose: geste.at(now - start), doing: rank };
++  }
++  return { pose: REPOSE, doing: undefined };
++}
+diff --git a/apercu/essai.mjs b/apercu/essai.mjs
+new file mode 100644
+index 0000000..905faa5
+--- /dev/null
++++ b/apercu/essai.mjs
+@@ -0,0 +1,48 @@
++// node apercu/essai.mjs <page.html> <dossier> : la page construite, sous une politique stricte, au téléphone et à l'ordinateur.
++import { readFileSync } from 'node:fs';
++import { createServer } from 'node:http';
++import { devices } from 'playwright-core';
++import { launchChromium } from '../scripts/chromium.ts';
++const [file, dir] = process.argv.slice(2);
++const body = readFileSync(file, 'utf8');
++const CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:";
++const FORMATS = { telephone: devices['Pixel 7'], petit: { ...devices['iPhone SE'], defaultBrowserType: undefined }, ordinateur: { viewport: { width: 1280, height: 720 } }, paysage: { viewport: { width: 860, height: 390 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 } };
++const server = createServer((_, answer) => { answer.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': CSP }).end(body); });
++await new Promise((ready) => server.listen(0, '127.0.0.1', ready));
++const url = `http://127.0.0.1:${server.address().port}/`;
++const browser = await launchChromium();
++for (const [name, options] of Object.entries(FORMATS)) {
++  const page = await (await browser.newContext(options)).newPage();
++  const asked = [];
++  page.on('pageerror', (e) => { console.error(name, 'ERREUR', e.message); process.exitCode = 1; });
++  page.on('console', (m) => { if (['error', 'warning'].includes(m.type()) && !/ReadPixels|favicon/.test(m.text() + m.location().url)) console.error(name, m.type(), m.text().slice(0, 200)); });
++  page.on('request', (r) => asked.push(r.url().slice(0, 80)));
++  const began = Date.now();
++  await page.goto(url);
++  await page.waitForFunction(() => Number(document.querySelector('#view').dataset.frames) > 2, undefined, { timeout: 60000 });
++  const ready = Date.now() - began;
++  const count = () => page.evaluate(() => Number(document.querySelector('#view').dataset.frames));
++  const before = await count(); await page.waitForTimeout(3000); const fps = ((await count()) - before) / 3;
++  const small = await page.evaluate(() => [...document.querySelectorAll('button')].map((b) => { const r = b.getBoundingClientRect(); return { t: b.textContent.trim(), w: r.width, h: r.height, in: r.left >= 0 && r.top >= 0 && r.right <= innerWidth + .5 && r.bottom <= innerHeight + .5, cut: b.scrollWidth > b.clientWidth + 1 || b.scrollHeight > b.clientHeight + 1 }; }).filter((b) => b.w < 44 || b.h < 44 || !b.in || b.cut));
++  const share = await page.evaluate(() => { const r = document.querySelector('#stage').getBoundingClientRect(); return (r.width * r.height) / (innerWidth * innerHeight); });
++  await page.screenshot({ path: `${dir}/page-${name}.png` });
++  console.log(name, `prête en ${ready} ms, ${fps.toFixed(1)} images/s (sans carte graphique), scène ${(100 * share).toFixed(0)} % de l'écran, requêtes ${asked.length}`, small.length ? JSON.stringify(small) : 'boutons bons');
++  if (name === 'telephone' || name === 'ordinateur') {
++    for (const [label, wait] of [['La tête entre les mains', 3500], ['Reculer, surpris', 1300]]) { await page.locator('#gestes button', { hasText: label }).click(); await page.waitForTimeout(wait); await page.screenshot({ path: `${dir}/page-${name}-${label.slice(0, 5).trim().replace(/\W/g, '')}.png` }); }
++    for (const v of ['cote', 'ensemble', 'pres']) { await page.locator(`[data-view=${v}]`).click(); await page.waitForTimeout(2500); await page.screenshot({ path: `${dir}/page-${name}-${v}.png` }); }
++    // Le ralenti, la pause, le doigt et la vue de près font ce qu'ils disent.
++    const at = () => page.evaluate(() => Number(/scaleX\(([\d.e-]+)\)/.exec(document.querySelector('#progress').style.transform)[1]));
++    const run = async (ms) => { const one = await at(); await page.waitForTimeout(ms); return (await at()) - one; };
++    await page.locator('#gestes button').nth(3).click(); await page.waitForTimeout(400);
++    const normal = await run(1500); await page.locator('#slow').click(); const slowed = await run(1500); await page.locator('#pause').click(); const stopped = await run(700); await page.locator('#pause').click(); await page.locator('#slow').click();
++    const shot = async () => (await page.locator('#view').screenshot()).toString('base64').length;
++    await page.locator('#pause').click(); const still = await shot(); const box = await page.locator('#view').boundingBox();
++    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2); await page.mouse.down(); await page.mouse.move(box.x + box.width / 2 + 90, box.y + box.height / 2 - 40, { steps: 5 }); await page.mouse.up(); await page.waitForTimeout(800);
++    console.log(name, 'avance en 1,5 s', normal.toFixed(3), 'au ralenti', slowed.toFixed(3), 'en pause', stopped, '; le doigt change l’image', still !== (await shot()), '; vues choisies après', await page.locator('#views [aria-pressed=true]').count());
++    await page.screenshot({ path: `${dir}/page-${name}-tourne.png` });
++    await page.locator('#duo').click(); await page.waitForTimeout(6000); await page.screenshot({ path: `${dir}/page-${name}-duo.png` });
++  }
++  await page.close();
++}
++await browser.close();
++server.close();
+diff --git a/apercu/gestes.ts b/apercu/gestes.ts
+new file mode 100644
+index 0000000..03661ac
+--- /dev/null
++++ b/apercu/gestes.ts
+@@ -0,0 +1,382 @@
++// Les dix gestes de l'aperçu, vus du joueur : x vers sa droite, les z négatifs vers l'adversaire, la table à 0,74.
++import { Matrix4, Quaternion, Vector3 } from 'three';
++import type { HandPosture, Side } from '../src/scene/arm';
++import type { Body, Posture } from '../src/scene/body';
++import { handAt, turned } from '../src/scene/grasp';
++import { MIDDLE } from '../src/scene/habits';
++import { REST, SUPPORT } from '../src/scene/seat';
++import type { Frame } from '../src/scene/skeleton';
++import { ease, hand, line, path } from './pistes';
++
++/** Ce que fait le corps à un instant d'un geste, la respiration mise à part ; et la pièce qu'il tient. */
++export interface Pose extends Omit<Posture, 'breath'> {
++  /** L'air qu'il prend de plus, de 0 à 1. */
++  air: number;
++  /** La pièce qu'il tient : de combien elle a tourné dans ses doigts, en radians, et à quelle hauteur ils la tiennent, en mètres. */
++  holding?: { spin: number; height: number };
++}
++
++export interface Geste {
++  name: string;
++  /** Ce qu'il dit, en une ligne. */
++  about: string;
++  group: 'Attendre' | 'Réfléchir' | 'Réagir';
++  seconds: number;
++  at: (t: number) => Pose;
++  /** Où regarder de près, vu du joueur. */
++  close: { at: Vector3; radius: number };
++}
++
++/** Où sont les pièces dont les gestes ont besoin, vues du joueur : leur pied. */
++export interface Props {
++  /** La pièce prise qu'il fait tourner. */
++  knight: Vector3;
++  /** La pièce vers laquelle il avance la main, par où elle se tient, et son rayon. */
++  tempting: { grip: Vector3; radius: number };
++  /** S'il joue les blancs : la pendule est à sa gauche. */
++  white: boolean;
++}
++
++const free = -90;
++/** Les mains au bord de la table, comme dans la page ; elles laissent le dos aller où il veut. */
++const HOME: Record<Side, HandPosture> = { right: { ...REST.right, lean: free }, left: { ...REST.left, lean: free } };
++/** La pendule, à sa gauche s'il a les blancs, à sa droite s'il a les noirs. */
++const DIAL = new Vector3(-0.309, 0.8, 0);
++const UPRIGHT = 10;
++/** Le visage de l'autre. */
++const FACE = new Vector3(0, 1.12, -0.42);
++const REPOSE: Pose = { ...HOME, lean: UPRIGHT, gaze: MIDDLE, air: 0 };
++
++const at = (x: number, y: number, z: number) => new Vector3(x, y, z);
++
++/** Une main dont les doigts vont par là, la paume tournée par là. */
++function facingHand(fingers: Vector3, palm: Vector3): Quaternion {
++  const back = fingers.clone().negate().normalize();
++  const up = palm.clone().negate();
++  up.addScaledVector(back, -up.dot(back)).normalize();
++  return new Quaternion().setFromRotationMatrix(new Matrix4().makeBasis(up.clone().cross(back), up, back));
++}
++
++/** Où est le visage, vu du joueur : x vers sa droite, y vers le haut du crâne, z vers la nuque. */
++function face({ at: origin, turn }: Frame): { origin: Vector3; turn: Quaternion } {
++  return { origin, turn: turn.clone().multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), Math.PI)) };
++}
++
++interface Leant extends Pick<HandPosture, 'flat' | 'fist' | 'elbow' | 'behind' | 'leans'> {
++  /** Le point de la tête que touche la main, dans le repère du visage. */
++  spot: Vector3;
++  /** Le point de la main qui s'y pose, vu du poignet, la paume en bas. */
++  touch: Vector3;
++  /** Vers où regarde la peau à cet endroit, et vers où vont les doigts dessus, dans le même repère. */
++  outward: Vector3;
++  fingers: Vector3;
++}
++
++/** La main posée contre la tête de ce joueur dans cette posture, à fleur de peau, et qui la suit ensuite. */
++export function onHead(body: Body, pose: Pose, side: Side, { spot, touch, fingers, outward, ...shape }: Leant): HandPosture {
++  body.attempt({ ...pose, breath: 0 });
++  const frame = body.frameFor('head');
++  const { origin, turn: facing } = face(frame);
++  const palm = outward.clone().negate().normalize().applyQuaternion(facing);
++  const turn = facingHand(fingers.clone().applyQuaternion(facing), palm);
++  const contact = spot.clone().applyQuaternion(facing).add(origin).sub(touch.clone().applyQuaternion(turn));
++  const out = palm.clone().negate();
++  const laid = (away: number): HandPosture => {
++    const base: HandPosture = { ...HOME[side], ...shape, open: 0.3, turn, grip: new Vector3() };
++    base.grip = body.gripFor(side, base, contact.clone().addScaledVector(out, away));
++    return base;
++  };
++  const depth = (away: number) => {
++    body.attempt({ ...pose, [side]: laid(away), breath: 0 });
++    let most = 0;
++    body.feel(side, (point) => { most = Math.max(most, body.trunkDepthAt(point)); }, (_center, _radius, fore) => !fore);
++    return most;
++  };
++  let [low, high] = [-0.03, 0.09];
++  for (let half = 0; half < 12; half += 1) {
++    const middle = (low + high) / 2;
++    if (depth(middle) > 0.004) low = middle;
++    else high = middle;
++  }
++  const found = laid(high);
++  // Le coude s'annonce déjà là où la table l'arrêtera : il y va sans à-coup.
++  body.attempt({ ...pose, [side]: found, breath: 0.5 });
++  return { ...found, elbow: body.elbowOf(side), follows: { bone: 'head', frame, share: 1 } };
++}
++
++/** Les bras croisés, d'après `Idle_FoldArms_Loop` (Quaternius, CC0), vus du cou d'un joueur au dos droit. */
++const FOLDED: Record<Side, { wrist: Vector3; fingers: Vector3; thumb: Vector3; elbow: number; behind: number }> = {
++  left: { wrist: at(0.018, -0.145, -0.17), fingers: at(0.1, 0.0, 0.05), thumb: at(0, 0.06, 0.012), elbow: -0.365, behind: -1.14 },
++  right: { wrist: at(-0.08, -0.12, -0.225), fingers: at(-0.09, 0.0, 0.03), thumb: at(0.012, 0.06, 0), elbow: -0.537, behind: -0.71 },
++};
++
++function folded(body: Body, side: Side): HandPosture {
++  body.attempt({ ...REPOSE, lean: 0, breath: 0 });
++  const frame = body.frameFor('chest');
++  const { wrist, fingers, thumb, elbow, behind } = FOLDED[side];
++  // Le pouce est à gauche d'une main droite, à droite d'une main gauche.
++  const across = thumb.clone().multiplyScalar(side === 'right' ? -1 : 1);
++  const back = fingers.clone().negate().normalize();
++  across.addScaledVector(back, -across.dot(back)).normalize();
++  const turn = new Quaternion().setFromRotationMatrix(new Matrix4().makeBasis(across, back.clone().cross(across), back));
++  const base: HandPosture = { ...HOME[side], turn, flat: 0.75, fist: side === 'left' ? 0.45 : 0.25, elbow, behind, grip: new Vector3() };
++  base.grip = body.gripFor(side, base, NECK.clone().add(wrist));
++  return { ...base, follows: { bone: 'chest', frame, share: 1 } };
++}
++/** Le cou d'un joueur au dos droit. */
++const NECK = at(0, 1.032, 0.513);
++
++/** De combien se lève chaque doigt qui tambourine, du petit doigt à l'index, à cet instant d'un roulement. */
++function drumming(t: number, starts: readonly number[]): readonly number[] {
++  const lift = (beat: number) => starts.reduce((most, start) => {
++    const s = (t - start - 0.075 * beat) / 0.24;
++    if (s <= 0 || s >= 1) return most;
++    // Il monte, puis retombe deux fois plus vite.
++    return Math.max(most, s < 0.68 ? ease(s / 0.68) : 1 - ease((s - 0.68) / 0.32));
++  }, 0);
++  return [0.04 * lift(3), 0.042 * lift(2), 0.038 * lift(1), 0.034 * lift(0), 0];
++}
++
++/** Les dix gestes de ce joueur, dans l'ordre où Théo les a acceptés. */
++export function gestesOf(body: Body, { knight, tempting, white }: Props): Geste[] {
++  const pendule = DIAL.clone().setX(white ? DIAL.x : -DIAL.x);
++  const { right: R, left: L } = HOME;
++
++  // 1. S'adosser, les bras croisés.
++  const folds = { right: folded(body, 'right'), left: folded(body, 'left') };
++  const leanBack = {
++    right: hand(R, { from: 0.55, until: 2.0, to: folds.right, by: [0.05, 0, -0.07] }, { from: 6.6, until: 7.9, to: R, by: [0.04, 0, -0.07] }),
++    left: hand(L, { from: 0.35, until: 1.65, to: folds.left, by: [0.02, 0, -0.03] }, { from: 6.9, until: 8.2, to: L, by: [0.04, 0, -0.05] }),
++    lean: line([0.45, UPRIGHT], [2.1, -17.5], [6.4, -17.5], [8.0, UPRIGHT]),
++    slide: line([0.2, 0], [1.6, 0.17], [6.9, 0.17], [8.2, 0]),
++    gaze: path([0.5, MIDDLE], [1.6, at(0, 0.8, -0.1)], [3.0, at(0, 0.8, -0.1)], [3.6, FACE], [5.0, FACE], [5.6, MIDDLE]),
++  };
++
++  // 2. Tapoter des doigts sur la table.
++  const tapping: HandPosture = { ...R, grip: at(0.195, 0.7532, 0.336), turn: turned(0.5, 0, -0.06), elbow: -0.6 };
++  const rolls = [1.3, 1.82, 2.34, 2.86, 4.1, 4.62, 5.14];
++  const tap = hand(R, { from: 0.3, until: 1.1, to: tapping, by: [0.03, 0, 0] }, { from: 5.9, until: 6.7, to: R, by: [0.03, 0, 0] });
++
++  // 3. Faire tourner entre ses doigts une pièce prise.
++  const low = { take: 0.032, show: 0.014 };
++  const grip = knight.clone().setY(knight.y + low.take);
++  const taking = handAt('right', grip, { dive: 0.4, yaw: 0.28, roll: -0.3, elbow: -0.4 }, 0.013);
++  const take: HandPosture = { ...taking, lean: free };
++  const show: HandPosture = { ...take, held: 0.0145, grip: at(0.07, 1.0, 0.2), turn: turned(0.35, -0.85, -1.1), elbow: -1, leans: 1 };
++  const rolling = { from: 2.7, until: 6.1, stroke: 0.68 };
++  const twirl = (t: number) => {
++    const phase = (2 * Math.PI * Math.min(Math.max(t - rolling.from, 0), rolling.until - rolling.from)) / rolling.stroke;
++    const soft = ease((t - rolling.from) / 0.3) * (1 - ease((t - rolling.until + 0.3) / 0.3));
++    return { spin: 0.25 * (phase - Math.sin(phase)) , rub: -0.006 * Math.sin(phase) * soft };
++  };
++  const spinHand = hand(
++    R,
++    { from: 0.3, until: 1.25, to: { ...take, open: 1 }, by: [0.06, 0, 0], open: 1 },
++    { from: 1.25, until: 1.45, to: take },
++    { from: 1.5, until: 2.6, to: show, by: [0.04, 0, 0] },
++    { from: 6.2, until: 7.3, to: take, by: [0.05, 0, 0] },
++    { from: 7.35, until: 7.55, to: { ...take, open: 1 } },
++    { from: 7.55, until: 8.5, to: R, by: [0.06, 0, 0] },
++  );
++
++  // 4. La tête entre les mains, les coudes sur la table.
++  const sunk: Pose = { ...REPOSE, lean: 26, gaze: at(0, 0.76, 0.05), nod: { yaw: 0, pitch: 0.15, roll: 0 }, shoulders: 0.03 };
++  const cradle = (side: Side) => {
++    const sign = side === 'right' ? 1 : -1;
++    return onHead(body, sunk, side, {
++      spot: at(sign * 0.08, 0.08, -0.02),
++      touch: at(0, -0.025, -0.1),
++      outward: at(sign, 0.1, -0.5),
++      fingers: at(0, 0.83, 0.56),
++      flat: 0.8,
++      fist: 0.1,
++      elbow: -1.3,
++      behind: 0,
++      leans: 1,
++    });
++  };
++  const cheeks = { right: cradle('right'), left: cradle('left') };
++
++  // 5. Se pencher tout près de l'échiquier, une main de chaque côté.
++  const braced: Record<Side, HandPosture> = {
++    right: { ...SUPPORT.right, lean: free, grip: at(0.4, 0.7532, 0.255), turn: turned(-0.45, 0, -0.06), elbow: -0.9, behind: 0.6 },
++    left: { ...SUPPORT.left, lean: free, grip: at(-0.345, 0.7532, 0.215), turn: turned(0.3, 0, 0.06), elbow: -0.9, behind: 0.6 },
++  };
++
++  // 6. Avancer la main vers une pièce, hésiter, la retirer.
++  const over = (up: number, back: number, open: number, dive = 0.5, yaw = 0.35): HandPosture => {
++    const there = tempting.grip.clone().add(at(0, up, back));
++    return { ...handAt('right', there, { dive, yaw, elbow: -0.6 }, tempting.radius, open), lean: free };
++  };
++  const doubt = hand(
++    R,
++    { from: 0.4, until: 1.5, to: over(0.045, 0.01, 1), by: [0.05, 0, 0] },
++    { from: 1.9, until: 2.4, to: over(0.022, 0, 0.7) },
++    { from: 2.75, until: 3.35, to: over(0.07, 0.11, 0.2, 0.2, 0.5) },
++    { from: 3.75, until: 4.35, to: over(0.04, 0.01, 0.9) },
++    { from: 4.6, until: 5.9, to: R, by: [0.085, 0, 0.03], peak: 0.4 },
++  );
++
++  // 7. Reculer le buste, surpris.
++  const raised: Record<Side, HandPosture> = {
++    right: { ...R, grip: at(0.2, 0.95, 0.36), turn: turned(0.25, -0.65, -0.3), flat: 0.9, open: 1, elbow: -1 },
++    left: { ...L, grip: at(-0.21, 0.94, 0.38), turn: turned(-0.3, -0.6, 0.3), flat: 0.9, open: 1, elbow: -1 },
++  };
++
++  // 10. La main au front après une gaffe.
++  const ashamed: Pose = { ...REPOSE, lean: 26, gaze: at(0, 0.76, 0.05), nod: { yaw: 0, pitch: 0.25, roll: -0.06 }, shoulders: 0.03 };
++  const palmed = onHead(body, ashamed, 'right', {
++    spot: at(0, 0.145, -0.105),
++    touch: at(0, -0.035, -0.13),
++    outward: at(0, 0.25, -1),
++    fingers: at(-0.56, 0.83, 0),
++    flat: 0.8,
++    fist: 0.1,
++    elbow: -1.3,
++    behind: 0,
++    leans: 1,
++  });
++
++  return [
++    {
++      name: 'S’adosser', about: 'Il recule sur sa chaise, croise les bras et attend.', group: 'Attendre', seconds: 8.4,
++      close: { at: at(0, 0.95, 0.5), radius: 0.4 },
++      at: (t) => ({
++        ...REPOSE, right: leanBack.right(t), left: leanBack.left(t), lean: leanBack.lean(t), slide: leanBack.slide(t), gaze: leanBack.gaze(t),
++        air: line([1.0, 0], [2.2, 0.7], [3.3, 0])(t),
++        nod: { yaw: 0, roll: line([3.4, 0], [4.0, 0.09], [5.2, 0.09], [5.8, 0])(t), pitch: 0 },
++      }),
++    },
++    {
++      name: 'Tapoter des doigts', about: 'Ses doigts tambourinent ; il regarde l’autre, puis la pendule.', group: 'Attendre', seconds: 6.9,
++      close: { at: at(0.17, 0.78, 0.33), radius: 0.2 },
++      at: (t) => ({
++        ...REPOSE, right: { ...tap(t), lifts: drumming(t, rolls) }, left: L,
++        lean: line([0.3, UPRIGHT], [1.3, 6], [5.6, 6], [6.7, UPRIGHT])(t),
++        gaze: path([0.5, MIDDLE], [1.15, FACE], [2.9, FACE], [3.5, pendule], [4.7, pendule], [5.5, MIDDLE])(t),
++        nod: { yaw: 0, pitch: 0, roll: line([0.9, 0], [1.7, -0.12], [2.9, -0.12], [3.7, 0])(t) },
++        shoulders: line([3.6, 0], [4.1, 0.09], [4.8, 0])(t),
++        air: line([3.5, 0], [4.1, 0.8], [5.0, 0])(t),
++      }),
++    },
++    {
++      name: 'Faire tourner une pièce', about: 'Il prend un cavalier gagné, le fait tourner entre ses doigts, le repose.', group: 'Attendre', seconds: 8.7,
++      close: { at: at(0.12, 0.88, 0.22), radius: 0.22 },
++      at: (t) => {
++        const { spin, rub } = twirl(t);
++        return {
++          ...REPOSE, left: L, right: { ...spinHand(t), rub }, ...(t >= 1.45 && t <= 7.35 ? { holding: { spin, height: low.take + (low.show - low.take) * (ease((t - 1.6) / 0.9) - ease((t - 6.3) / 0.9)) } } : {}),
++          lean: line([0.4, UPRIGHT], [1.3, 12], [2.6, 5], [6.2, 5], [7.3, 12], [8.5, UPRIGHT])(t),
++          gaze: path([0.1, MIDDLE], [0.7, knight], [1.6, knight], [2.4, at(0.07, 0.98, 0.18)], [4.3, at(0.07, 0.98, 0.18)], [4.9, MIDDLE], [5.9, MIDDLE], [6.5, knight], [7.5, knight], [8.3, MIDDLE])(t),
++          nod: { yaw: 0, pitch: 0, roll: line([2.4, 0], [3.0, 0.1], [4.4, 0.1], [5.0, 0])(t) },
++          air: 0,
++        };
++      },
++    },
++    {
++      name: 'La tête entre les mains', about: 'Les coudes sur la table, il s’enfonce dans la position.', group: 'Réfléchir', seconds: 8.2,
++      close: { at: at(0, 0.95, 0.33), radius: 0.3 },
++      at: (t) => {
++        const down = line([0.35, 0], [1.85, 1], [6.3, 1], [7.8, 0])(t);
++        const sway = line([2.4, 0], [3.4, 1], [4.6, -0.6], [5.8, 0])(t);
++        return {
++          ...REPOSE,
++          right: hand(R, { from: 0.4, until: 1.8, to: cheeks.right, by: [0.02, 0.05, -0.05] }, { from: 6.35, until: 7.7, to: R, by: [0.02, 0.05, -0.05] })(t),
++          left: hand(L, { from: 0.3, until: 1.7, to: cheeks.left, by: [0.02, -0.05, -0.05] }, { from: 6.45, until: 7.8, to: L, by: [0.02, -0.05, -0.05] })(t),
++          lean: UPRIGHT + (26 - UPRIGHT) * down + 0.5 * sway,
++          gaze: MIDDLE.clone().lerp(at(0, 0.76, 0.05), down),
++          nod: { yaw: 0.02 * sway, pitch: 0.15 * down + 0.03 * sway, roll: 0 },
++          shoulders: 0.03 * down,
++          air: line([1.8, 0], [2.8, 0.8], [4.2, 0])(t),
++        };
++      },
++    },
++    {
++      name: 'Se pencher tout près', about: 'Le nez sur l’échiquier, il scrute les pièces une à une.', group: 'Réfléchir', seconds: 7.6,
++      close: { at: at(0, 0.9, 0.2), radius: 0.34 },
++      at: (t) => ({
++        ...REPOSE,
++        right: hand(R, { from: 0.3, until: 1.4, to: braced.right, by: [0.07, 0, 0.02] }, { from: 6.0, until: 7.1, to: R, by: [0.07, 0, 0.02] })(t),
++        left: hand(L, { from: 0.2, until: 1.3, to: braced.left, by: [0.06, 0, 0.02] }, { from: 6.1, until: 7.15, to: L, by: [0.06, 0, 0.02] })(t),
++        lean: line([0.3, UPRIGHT], [1.9, 46], [3.3, 46], [4.1, 52], [5.7, 52], [7.3, UPRIGHT])(t),
++        gaze: path([0.3, MIDDLE], [1.3, at(-0.1, 0.77, -0.05)], [2.4, at(-0.1, 0.77, -0.05)], [2.9, at(0.14, 0.77, -0.03)], [3.8, at(0.14, 0.77, -0.03)], [4.3, at(0, 0.77, -0.15)], [5.6, at(0, 0.77, -0.15)], [6.4, MIDDLE])(t),
++        nod: { yaw: line([1.4, 0], [2.0, 0.12], [2.4, 0.12], [3.0, -0.12], [3.8, -0.12], [4.4, 0])(t), pitch: 0, roll: line([1.4, 0], [2.2, 0.12], [2.6, 0.12], [3.2, -0.1], [3.9, -0.1], [4.6, 0])(t) },
++        air: 0,
++      }),
++    },
++    {
++      name: 'Avancer la main, hésiter', about: 'Il va prendre son fou, s’arrête au-dessus, et renonce.', group: 'Réfléchir', seconds: 6.6,
++      close: { at: at(0.12, 0.84, 0.08), radius: 0.28 },
++      at: (t) => ({
++        ...REPOSE, left: L, right: doubt(t),
++        lean: line([0.4, UPRIGHT], [1.6, 17], [4.4, 17], [6.1, 8], [6.5, UPRIGHT])(t),
++        gaze: path([0.1, MIDDLE], [0.7, tempting.grip], [2.7, tempting.grip], [3.1, at(-0.06, 0.77, -0.12)], [3.5, at(-0.06, 0.77, -0.12)], [3.9, tempting.grip], [4.9, tempting.grip], [5.7, MIDDLE])(t),
++        nod: { yaw: 0, pitch: 0, roll: line([1.6, 0], [2.2, 0.1], [4.4, 0.1], [5.2, 0])(t) },
++        air: line([1.0, 0], [1.6, 0.6], [4.4, 0.6], [5.4, 0])(t),
++      }),
++    },
++    {
++      name: 'Reculer, surpris', about: 'Le coup d’en face le cueille : il a un mouvement de recul.', group: 'Réagir', seconds: 5.4,
++      close: { at: at(0, 0.98, 0.45), radius: 0.4 },
++      at: (t) => ({
++        ...REPOSE,
++        right: hand(R, { from: 0.42, until: 0.85, to: raised.right, by: [0.01, 0, 0] }, { from: 2.3, until: 3.7, to: R })(t),
++        left: hand(L, { from: 0.4, until: 0.82, to: raised.left, by: [0.01, 0, 0] }, { from: 2.45, until: 3.9, to: L })(t),
++        lean: line([0.3, UPRIGHT], [0.42, 12], [0.95, -20], [1.4, -16], [2.1, -16], [4.2, UPRIGHT])(t),
++        gaze: path([0.2, at(0.05, 0.77, 0)], [2.2, at(0.05, 0.77, 0)], [2.6, FACE], [3.4, FACE], [4.0, MIDDLE])(t),
++        nod: { yaw: 0, pitch: line([0.35, 0], [0.8, -0.22], [1.3, -0.12], [2.2, -0.1], [3.4, 0])(t), roll: 0 },
++        shoulders: line([0.33, 0], [0.72, 0.3], [1.2, 0.24], [2.0, 0.22], [3.0, 0])(t),
++        air: line([0.35, 0], [0.8, 1], [2.0, 0.9], [3.2, 0])(t),
++      }),
++    },
++    {
++      name: 'Lever les yeux vers l’autre', about: 'Il quitte l’échiquier des yeux et dévisage son adversaire.', group: 'Réagir', seconds: 5.6,
++      close: { at: at(0, 1.05, 0.4), radius: 0.3 },
++      at: (t) => ({
++        ...REPOSE,
++        lean: line([0.6, UPRIGHT], [1.5, 3], [3.8, 3], [5.0, UPRIGHT])(t),
++        gaze: path([0.5, MIDDLE], [1.2, FACE], [3.6, FACE], [4.3, MIDDLE])(t),
++        nod: { yaw: 0, pitch: line([0.2, 0], [0.6, 0.08], [1.3, -0.16], [3.6, -0.16], [4.4, 0])(t), roll: line([1.5, 0], [2.1, 0.13], [3.3, 0.13], [4.0, 0])(t) },
++        air: 0,
++      }),
++    },
++    {
++      name: 'Secouer la tête', about: 'Non, non : ce coup-là ne lui plaît pas.', group: 'Réagir', seconds: 5.2,
++      close: { at: at(0, 1.05, 0.4), radius: 0.3 },
++      at: (t) => ({
++        ...REPOSE,
++        lean: line([0.3, UPRIGHT], [1.0, 7], [3.4, 7], [4.4, UPRIGHT])(t),
++        gaze: MIDDLE,
++        nod: {
++          yaw: line([0.35, 0], [0.8, 0.6], [1.24, -0.6], [1.66, 0.54], [2.08, -0.46], [2.5, 0.32], [2.95, -0.14], [3.4, 0])(t),
++          pitch: line([0.3, 0], [0.85, -0.3], [2.5, -0.22], [3.4, 0.06], [4.2, 0])(t),
++          roll: line([0.35, 0], [0.8, 0.09], [1.24, -0.09], [1.66, 0.08], [2.08, -0.07], [2.5, 0.04], [3.0, 0])(t),
++        },
++        shoulders: line([2.7, 0], [3.2, 0.11], [3.9, 0])(t),
++        air: line([2.6, 0], [3.2, 0.9], [4.4, 0])(t),
++      }),
++    },
++    {
++      name: 'La main au front', about: 'Il vient de voir sa gaffe.', group: 'Réagir', seconds: 7,
++      close: { at: at(0.03, 0.97, 0.33), radius: 0.32 },
++      at: (t) => {
++        const down = line([0.45, 0], [1.25, 1], [4.6, 1], [6.1, 0])(t);
++        return {
++          ...REPOSE, left: L,
++          right: hand(R, { from: 0.35, until: 1.2, to: palmed, by: [0, 0.05, -0.12] }, { from: 4.8, until: 6.2, to: R, by: [0, 0.05, -0.12] })(t),
++          lean: UPRIGHT + (26 - UPRIGHT) * down,
++          gaze: MIDDLE.clone().lerp(at(0, 0.76, 0.05), down),
++          nod: {
++            yaw: line([1.7, 0], [2.1, 0.09], [2.5, -0.09], [2.9, 0.07], [3.3, 0])(t),
++            pitch: 0.25 * down + line([0.1, 0], [0.4, -0.12], [0.9, 0])(t),
++            roll: -0.06 * down,
++          },
++          shoulders: 0.03 * down,
++          air: line([0.2, 0], [0.6, 0.6], [1.5, 0], [3.2, 0], [4.0, 1], [5.0, 0])(t),
++        };
++      },
++    },
++  ];
++}
++
++export { REPOSE, UPRIGHT };
+diff --git a/apercu/index.html b/apercu/index.html
+new file mode 100644
+index 0000000..9e7abe6
+--- /dev/null
++++ b/apercu/index.html
+@@ -0,0 +1,82 @@
++<!doctype html>
++<html lang="fr">
++<head>
++<meta charset="utf-8">
++<title>Dix gestes à la table</title>
++<meta name="claude:search" content="Aperçu en 3D des dix gestes proposés pour les deux joueurs d'échecs : s'adosser, tapoter des doigts, faire tourner une pièce, réfléchir la tête entre les mains, hésiter, reculer de surprise, secouer la tête, la main au front. Chaque geste se choisit d'un bouton, se joue en boucle et se regarde sous tous les angles, au ralenti si on veut. Un bouton montre aussi les deux joueurs qui enchaînent leurs gestes pendant l'attente d'un coup.">
++<meta name="viewport" content="width=device-width, initial-scale=1">
++<!--LICENCES-->
++<style>
++:root { color-scheme: dark; --ground: #1d1a17; --raised: #302a25; --edge: #5a4d42; --text: #f0e6d8; --soft: #c4b6a4; --accent: #d9a05b; }
++* { box-sizing: border-box; }
++html, body { height: 100%; margin: 0; background: var(--ground); color: var(--text); font: 16px/1.35 system-ui, sans-serif; }
++body { display: grid; grid-template-rows: minmax(0, 1fr) auto; height: 100dvh; overflow: hidden; }
++#stage { position: relative; min-height: 0; min-width: 0; overflow: hidden; }
++#view { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; outline: none; }
++#wait { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; padding: 1rem; text-align: center; color: var(--soft); }
++button { font: inherit; color: var(--text); background: var(--raised); border: 1px solid var(--edge); border-radius: 8px; min-height: 44px; min-width: 44px; padding: 0 .6rem; cursor: pointer; -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
++button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #201508; }
++button:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
++#views, #speed { position: absolute; display: flex; gap: 6px; }
++#views { top: max(8px, env(safe-area-inset-top)); left: 8px; right: 8px; }
++#views button { flex: 1 1 0; padding: 0 4px; font-size: 14px; white-space: nowrap; max-width: 130px; }
++#views button:not([aria-pressed="true"]), #speed button:not([aria-pressed="true"]) { background: rgb(48 42 37 / .82); }
++#speed { right: 8px; bottom: 12px; flex-direction: column; }
++#speed button { font-size: 14px; }
++#caption { position: absolute; left: 12px; right: 104px; bottom: 12px; margin: 0; pointer-events: none; text-shadow: 0 1px 3px #000, 0 0 10px #000; }
++#name { display: block; font-weight: 650; font-size: 17px; text-wrap: balance; }
++#about { display: block; font-size: 14px; color: #eaddcb; white-space: pre-line; text-wrap: pretty; }
++#bar { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: rgb(255 255 255 / .12); }
++#progress { height: 100%; background: var(--accent); transform-origin: left; transform: scaleX(0); }
++#panel { position: relative; padding: 6px 8px max(8px, env(safe-area-inset-bottom)); background: var(--ground); }
++#gestes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
++.group { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
++h2 { margin: 0; font-size: 13px; font-weight: 600; color: var(--soft); text-align: center; }
++.group button { display: flex; align-items: center; gap: 6px; padding: 2px 6px; font-size: 13px; line-height: 1.15; text-align: left; hyphens: manual; }
++.number { flex: none; min-width: 1.1em; font-variant-numeric: tabular-nums; font-weight: 650; color: var(--accent); }
++[aria-pressed="true"] .number { color: inherit; }
++/* La colonne « Réagir » a un geste de plus : ce bouton prend la place libre à côté de lui. */
++#duo { position: absolute; left: 8px; bottom: max(8px, env(safe-area-inset-bottom)); width: calc((100% - 28px) * 2 / 3 + 6px); font-size: 14px; font-weight: 600; }
++@media (max-width: 380px) {
++  #views button { font-size: 12.5px; padding: 0 2px; }
++  .group button { font-size: 12px; padding: 2px 4px; gap: 4px; }
++}
++@media (min-aspect-ratio: 1/1) {
++  body { grid-template: minmax(0, 1fr) / minmax(0, 1fr) clamp(230px, 26vw, 320px); }
++  #panel { overflow-y: auto; padding: 10px; }
++  #gestes { grid-template-columns: 1fr; gap: 10px; }
++  .group button { font-size: 15px; gap: 10px; }
++  h2 { text-align: left; }
++  #duo { position: static; width: 100%; margin-top: 12px; }
++  #views { right: auto; }
++  #views button { min-width: 96px; }
++}
++@media (min-aspect-ratio: 1/1) and (max-height: 560px) {
++  #gestes { grid-template-columns: 1fr; gap: 6px; }
++}
++</style>
++</head>
++<body>
++<main id="stage">
++  <canvas id="view" aria-label="Deux joueurs d'échecs à table, en 3D ; un doigt tourne la scène, deux l'approchent"></canvas>
++  <p id="wait">La table se met en place…</p>
++  <div id="views" role="group" aria-label="Vues">
++    <button type="button" data-view="face">De face</button>
++    <button type="button" data-view="cote">De côté</button>
++    <button type="button" data-view="ensemble">Ensemble</button>
++    <button type="button" data-view="pres">De près</button>
++  </div>
++  <p id="caption" aria-live="off"><strong id="name"></strong><span id="about"></span></p>
++  <div id="speed">
++    <button type="button" id="slow" aria-pressed="false">Ralenti</button>
++    <button type="button" id="pause" aria-pressed="false">Pause</button>
++  </div>
++  <div id="bar"><div id="progress"></div></div>
++</main>
++<section id="panel" aria-label="Les gestes">
++  <div id="gestes"></div>
++  <button type="button" id="duo" aria-pressed="false">Les deux joueurs ensemble</button>
++</section>
++<!--SCRIPT-->
++</body>
++</html>
+diff --git a/apercu/mesure.ts b/apercu/mesure.ts
+new file mode 100644
+index 0000000..6a1c848
+--- /dev/null
++++ b/apercu/mesure.ts
+@@ -0,0 +1,104 @@
++// Parcourt chaque geste à pas fixe et dit ce qu'il a de pire : `node apercu/run.mjs apercu/mesure.ts [1 4 7]`.
++import { MathUtils, Vector3 } from 'three';
++import { loadPlayerModel } from '../test/player-model';
++import type { Side } from '../src/scene/arm';
++import { PieceMesh } from '../src/scene/pieces';
++import { TABLE } from '../src/scene/table';
++import { LOOP, duoAt } from './duo';
++import { plateauOf } from './plateau';
++
++const STEP = 1 / 60;
++const SIDES = ['right', 'left'] as const;
++const NAMES = { right: 'droite', left: 'gauche' };
++
++class Worst {
++  value = 0;
++  t = 0;
++  note(value: number, t: number): void {
++    if (Number.isNaN(value)) throw new Error(`une mesure n’a pas de valeur à ${t.toFixed(3)} s`);
++    if (value <= this.value) return;
++    this.value = value;
++    this.t = t;
++  }
++  text(unit: string, factor = 1, digits = 0): string {
++    return `${(this.value * factor).toFixed(digits)} ${unit} à ${this.t.toFixed(1)} s`;
++  }
++}
++
++export default async function measure(args: string[]): Promise<void> {
++  const { pieces, players } = plateauOf(await loadPlayerModel());
++  if (args.includes('duo')) {
++    // De combien la main de l'un entre dans l'autre, quand les deux bougent, et le plus grand saut d'une image à la suivante.
++    const [into, jump] = [new Worst(), new Worst()];
++    let before: Vector3[] | undefined;
++    for (let t = 0; t <= LOOP + 1; t += STEP) {
++      for (const color of ['w', 'b'] as const) players[color].show(duoAt(color, players[color].gestes, t).pose, t);
++      for (const [one, other] of [['w', 'b'], ['b', 'w']] as const) {
++        for (const side of SIDES) players[one].body.feel(side, (at) => {
++          const seen = new Vector3(-at.x, at.y, -at.z);
++          into.note(Math.max(players[other].body.trunkDepthAt(seen), ...SIDES.map((its) => players[other].body.depthAt(its, seen))), t);
++        });
++      }
++      const now = (['w', 'b'] as const).flatMap((color) => [players[color].body.frameFor('head').at, ...SIDES.map((side) => players[color].body.jointsOf(side).wrist.clone())]);
++      now.forEach((at, index) => { jump.note(at.distanceTo(before?.[index] ?? at), t); });
++      before = now;
++    }
++    console.log(`Les deux ensemble : l’un dans l’autre ${into.text('mm', 1000)} ; plus grand pas ${jump.text('mm', 1000)}`);
++    return;
++  }
++  for (const color of ['w', 'b'] as const) {
++    if (color === 'b' && !args.includes('noir')) continue;
++    const { body, gestes, show } = players[color];
++    const sign = color === 'w' ? 1 : -1;
++    const asked = args.map(Number).filter((n) => n > 0);
++    gestes.forEach((geste, index) => {
++      if (asked.length && !asked.includes(index + 1)) return;
++      const wrist = { right: new Worst(), left: new Worst() };
++      const trunk = { right: new Worst(), left: new Worst() };
++      const fore = { right: new Worst(), left: new Worst() };
++      const things = { right: new Worst(), left: new Worst() };
++      const other = { right: new Worst(), left: new Worst() };
++      const speed: Record<string, Worst> = { tête: new Worst(), 'main droite': new Worst(), 'main gauche': new Worst(), 'coude droit': new Worst(), 'coude gauche': new Worst() };
++      const chair = new Worst();
++      const gap = { value: 1, t: 0 };
++      let before: Record<string, Vector3> | undefined;
++      const horse = pieces.aside.children.filter((part): part is PieceMesh => part instanceof PieceMesh);
++      for (let t = 0; t <= geste.seconds; t += STEP) {
++        const pose = geste.at(t);
++        show(pose, t);
++        const held = pose.holding ? horse.filter(({ position }) => position.y > 0.001 || pose.holding) : [];
++        const knight = pose.holding ? held.filter(({ piece }) => piece.type === 'n' && piece.color !== color) : [];
++        // La pièce qu'il prend ou repose frôle ses doigts sans que ce soit un défaut.
++        const near = index === 2 ? horse.filter(({ piece }) => piece.type === 'n' && piece.color !== color) : knight;
++        const solid = pieces.solids(0, near);
++        for (const side of SIDES) {
++          wrist[side].note(MathUtils.radToDeg(body.strainOf(side)), t);
++          let onFore = false;
++          const rival: Side = side === 'right' ? 'left' : 'right';
++          body.feel(side, (at) => {
++            const inTrunk = body.trunkDepthAt(at);
++            (onFore ? fore : trunk)[side].note(inTrunk, t);
++            other[side].note(body.depthAt(rival, at), t);
++            things[side].note(solid(new Vector3(sign * at.x, at.y - TABLE.height, sign * at.z)), t);
++          }, (_center, _radius, isFore) => { onFore = isFore; return true; });
++        }
++        const [r, l] = [body.jointsOf('right'), body.jointsOf('left')];
++        const now: Record<string, Vector3> = { tête: body.frameFor('head').at, 'main droite': r.wrist.clone(), 'main gauche': l.wrist.clone(), 'coude droit': r.elbow.clone(), 'coude gauche': l.elbow.clone() };
++        if (before) for (const [name, worst] of Object.entries(speed)) worst.note((now[name] ?? new Vector3()).distanceTo(before[name] ?? new Vector3()) / STEP, t);
++        before = now;
++        for (const y of [0.6, 0.72, 0.84]) for (const x of [-0.1, 0, 0.1]) for (const h of [-0.02, 0, 0.02]) {
++          chair.note(body.trunkDepthAt(new Vector3(x, y + h, 0.91)), t);
++          for (let z = 0.91; z > 0.6; z -= 0.005) if (body.trunkDepthAt(new Vector3(x, y + h, z)) > 0) { if (0.91 - z < gap.value) { gap.value = 0.91 - z; gap.t = t; } break; }
++        }
++      }
++      const both = (worst: Record<Side, Worst>, unit: string, factor = 1) => SIDES.map((side) => `${NAMES[side]} ${worst[side].text(unit, factor)}`).join(', ');
++      console.log(`\n${String(index + 1)}. ${geste.name}${color === 'b' ? ' (noir)' : ''}`);
++      console.log(`  poignet : ${both(wrist, '°')}`);
++      console.log(`  main dans le tronc ou la tête : ${both(trunk, 'mm', 1000)} ; avant-bras : ${both(fore, 'mm', 1000)}`);
++      console.log(`  dans la table, l’échiquier ou une pièce : ${both(things, 'mm', 1000)}`);
++      console.log(`  dans l’autre bras : ${both(other, 'mm', 1000)}`);
++      console.log(`  dos dans le dossier : ${chair.text('mm', 1000)} ; au plus près : ${(gap.value * 1000).toFixed(0)} mm à ${gap.t.toFixed(1)} s`);
++      console.log(`  vitesse : ${Object.entries(speed).map(([name, worst]) => `${name} ${worst.text('m/s', 1, 2)}`).join(', ')}`);
++    });
++  }
++}
+diff --git a/apercu/page.ts b/apercu/page.ts
+new file mode 100644
+index 0000000..3c01f8b
+--- /dev/null
++++ b/apercu/page.ts
+@@ -0,0 +1,224 @@
++// La page de l'aperçu : la scène qu'on tourne du doigt, et la liste des gestes.
++import type { Color } from 'chess.js';
++import { MathUtils, PerspectiveCamera, Vector3, WebGLRenderer } from 'three';
++import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
++import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
++import { LOOP, duoAt, idle } from './duo';
++import { type Plateau, plateauOf } from './plateau';
++import { ease } from './pistes';
++import { REPOSE } from './gestes';
++import { VUES, type Vue, distanceFor } from './vues';
++
++declare const __PLAYER__: string;
++
++/** La pause au repos entre deux passages, en secondes, et le ralenti. */
++const REST = 1.4;
++const SLOW = 0.3;
++const GROUPS = ['Attendre', 'Réfléchir', 'Réagir'] as const;
++type ViewName = 'face' | 'cote' | 'ensemble' | 'pres';
++
++const find = <T extends HTMLElement>(selector: string) => {
++  const found = document.querySelector<T>(selector);
++  if (!found) throw new Error(`élément absent : ${selector}`);
++  return found;
++};
++
++async function start(): Promise<void> {
++  const canvas = find<HTMLCanvasElement>('#view');
++  const renderer = new WebGLRenderer({ canvas, antialias: true });
++  renderer.shadowMap.enabled = true;
++  const bytes = Uint8Array.from(atob(__PLAYER__), (letter) => letter.charCodeAt(0));
++  const { scene: model } = await new GLTFLoader().parseAsync(bytes.buffer, '');
++  const plateau = plateauOf(model);
++  show(plateau, renderer, canvas);
++  find('#wait').remove();
++}
++
++function show({ scene, players }: Plateau, renderer: WebGLRenderer, canvas: HTMLCanvasElement): void {
++  const camera = new PerspectiveCamera(30, 1, 0.05, 30);
++  const controls = new OrbitControls(camera, canvas);
++  controls.enableDamping = true;
++  controls.dampingFactor = 0.12;
++  controls.minDistance = 0.45;
++  controls.maxDistance = 6;
++  controls.minPolarAngle = 0.05;
++  controls.maxPolarAngle = 1.65;
++  controls.cursor.set(0, 0.9, 0);
++  controls.maxTargetRadius = 0.75;
++
++  const { gestes } = players.w;
++  let chosen = 0;
++  let duo = false;
++  let clock = 0;
++  let life = 0;
++  let [slow, paused] = [false, false];
++  let view: ViewName = 'face';
++
++  // La caméra glisse vers la vue demandée ; un doigt sur la scène l'arrête.
++  let flight: { from: { target: Vector3; offset: Vector3 }; to: { target: Vector3; offset: Vector3 }; share: number } | undefined;
++  const vueOf = (name: ViewName): Vue => {
++    if (name !== 'pres') return VUES[name];
++    const { at, radius } = gestes[chosen]?.close ?? { at: new Vector3(0, 0.9, 0.3), radius: 0.3 };
++    return { target: at, azimuth: 140, elevation: 18, half: [radius, radius] };
++  };
++  const placeOf = (vue: Vue) => ({
++    target: new Vector3().copy(vue.target),
++    offset: new Vector3().setFromSphericalCoords(
++      distanceFor(vue, camera.fov, camera.aspect),
++      MathUtils.degToRad(90 - vue.elevation),
++      MathUtils.degToRad(vue.azimuth),
++    ),
++  });
++  const lookFrom = (name: ViewName, at = 0) => {
++    view = name;
++    const now = { target: controls.target.clone(), offset: camera.position.clone().sub(controls.target) };
++    flight = { from: now, to: placeOf(vueOf(name)), share: at };
++    for (const button of document.querySelectorAll<HTMLButtonElement>('#views button')) {
++      button.setAttribute('aria-pressed', String(button.dataset.view === name));
++    }
++  };
++  const fly = (seconds: number) => {
++    if (!flight) return;
++    flight.share = Math.min(1, flight.share + seconds / 0.7);
++    const share = ease(flight.share);
++    const { from, to } = flight;
++    // En tournant autour de la table, et non tout droit à travers.
++    const turn = ({ offset }: { offset: Vector3 }) => ({ far: offset.length(), up: Math.asin(offset.y / offset.length()), around: Math.atan2(offset.x, offset.z) });
++    const [one, other] = [turn(from), turn(to)];
++    const wide = MathUtils.euclideanModulo(other.around - one.around + Math.PI, 2 * Math.PI) - Math.PI;
++    controls.target.lerpVectors(from.target, to.target, share);
++    camera.position
++      .setFromSphericalCoords(MathUtils.lerp(one.far, other.far, share), Math.PI / 2 - MathUtils.lerp(one.up, other.up, share), one.around + wide * share)
++      .add(controls.target);
++    if (flight.share === 1) flight = undefined;
++  };
++  controls.addEventListener('start', () => {
++    flight = undefined;
++    for (const button of document.querySelectorAll('#views button')) button.setAttribute('aria-pressed', 'false');
++  });
++
++  // La liste des gestes.
++  const [name, about, progress] = [find('#name'), find('#about'), find('#progress')];
++  const list = find('#gestes');
++  const both = find<HTMLButtonElement>('#duo');
++  const buttons: HTMLButtonElement[] = [];
++  const title = (rank: number) => gestes[rank]?.name ?? '';
++  const mark = () => {
++    buttons.forEach((button, rank) => { button.setAttribute('aria-pressed', String(!duo && rank === chosen)); });
++    both.setAttribute('aria-pressed', String(duo));
++    if (duo) return;
++    name.textContent = `${String(chosen + 1)}. ${title(chosen)}`;
++    about.textContent = gestes[chosen]?.about ?? '';
++  };
++  const choose = (rank: number) => {
++    const alone = duo;
++    [chosen, duo, clock] = [rank, false, 0];
++    mark();
++    if (view === 'pres' || alone) lookFrom(alone ? 'face' : 'pres');
++    wake();
++  };
++  for (const group of GROUPS) {
++    const column = document.createElement('div');
++    column.className = 'group';
++    const heading = document.createElement('h2');
++    heading.textContent = group;
++    column.append(heading);
++    gestes.forEach((geste, rank) => {
++      if (geste.group !== group) return;
++      const button = document.createElement('button');
++      button.type = 'button';
++      const number = document.createElement('span');
++      number.className = 'number';
++      number.textContent = String(rank + 1);
++      const label = document.createElement('span');
++      label.textContent = geste.name;
++      button.append(number, label);
++      button.addEventListener('click', () => { choose(rank); });
++      buttons[rank] = button;
++      column.append(button);
++    });
++    list.append(column);
++  }
++  both.addEventListener('click', () => {
++    [duo, clock] = [true, 0];
++    mark();
++    lookFrom('ensemble');
++    wake();
++  });
++  for (const button of document.querySelectorAll<HTMLButtonElement>('#views button')) {
++    button.addEventListener('click', () => { lookFrom(button.dataset.view as ViewName); });
++  }
++  const slower = find<HTMLButtonElement>('#slow');
++  slower.addEventListener('click', () => {
++    slow = !slow;
++    slower.setAttribute('aria-pressed', String(slow));
++  });
++  const pause = find<HTMLButtonElement>('#pause');
++  const setPaused = (value: boolean) => {
++    paused = value;
++    pause.textContent = paused ? 'Lecture' : 'Pause';
++    pause.setAttribute('aria-pressed', String(paused));
++  };
++  const wake = () => { if (paused) setPaused(false); };
++  pause.addEventListener('click', () => { setPaused(!paused); });
++
++  const pose = () => {
++    if (duo) {
++      const doing = (['w', 'b'] as const).map((color: Color) => {
++        const { pose: now, doing: rank } = duoAt(color, players[color].gestes, clock);
++        players[color].show(now, life);
++        return rank === undefined ? 'au repos' : `${String(rank + 1)}. ${title(rank)}`;
++      });
++      const told = `Clair : ${doing[0] ?? ''}\nFoncé : ${doing[1] ?? ''}`;
++      if (name.textContent !== 'Les deux joueurs ensemble') name.textContent = 'Les deux joueurs ensemble';
++      if (about.textContent !== told) about.textContent = told;
++      progress.style.transform = `scaleX(${String((clock % LOOP) / LOOP)})`;
++      return;
++    }
++    const geste = gestes[chosen];
++    if (!geste) return;
++    const t = clock % (geste.seconds + REST);
++    players.w.show(t < geste.seconds ? geste.at(t) : REPOSE, life);
++    players.b.show(idle(life), life);
++    progress.style.transform = `scaleX(${String(Math.min(1, t / geste.seconds))})`;
++  };
++
++  let [width, height] = [0, 0];
++  const stage = find('#stage');
++  const resize = () => {
++    const { clientWidth, clientHeight } = stage;
++    if (clientWidth === 0 || clientHeight === 0 || (clientWidth === width && clientHeight === height)) return;
++    [width, height] = [clientWidth, clientHeight];
++    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
++    renderer.setSize(width, height, false);
++    camera.aspect = width / height;
++    camera.updateProjectionMatrix();
++    lookFrom(view, 1);
++  };
++  let last: number | undefined;
++  let frames = 0;
++  const frame = (now: number) => {
++    // Un onglet qu'on avait quitté reprend là où il en était.
++    const seconds = last === undefined ? 0 : Math.min(0.25, (now - last) / 1000);
++    last = now;
++    resize();
++    const passed = paused ? 0 : seconds * (slow ? SLOW : 1);
++    clock += passed;
++    life += passed;
++    pose();
++    fly(seconds);
++    controls.update();
++    renderer.render(scene, camera);
++    frames += 1;
++    canvas.dataset.frames = String(frames);
++    requestAnimationFrame(frame);
++  };
++  mark();
++  camera.position.set(1, 1.2, -1.2);
++  requestAnimationFrame(frame);
++}
++
++start().catch((error: unknown) => {
++  console.error(error);
++  find('#wait').textContent = 'La scène ne s’affiche pas : ce navigateur ne donne pas accès à la 3D.';
++});
+diff --git a/apercu/pistes.ts b/apercu/pistes.ts
+new file mode 100644
+index 0000000..e893d8d
+--- /dev/null
++++ b/apercu/pistes.ts
+@@ -0,0 +1,71 @@
++// De quoi écrire un geste : des valeurs et des mains qui vont d'un arrêt à l'autre, chacune à son heure.
++import { MathUtils, Vector3 } from 'three';
++import type { HandPosture } from '../src/scene/arm';
++import { between } from '../src/scene/grasp';
++
++/** Un départ et une arrivée doux, comme en fait une vraie main. */
++export function ease(share: number): number {
++  const s = MathUtils.clamp(share, 0, 1);
++  return s ** 3 * (10 - 15 * s + 6 * s * s);
++}
++
++/** Une valeur qui s'arrête à chacun de ces instants : [secondes, valeur]. */
++export function line(...stops: readonly (readonly [number, number])[]): (t: number) => number {
++  return (t) => {
++    const next = stops.findIndex(([at]) => at > t);
++    if (next === 0) return stops[0]?.[1] ?? 0;
++    if (next < 0) return stops.at(-1)?.[1] ?? 0;
++    const [from, one] = stops[next - 1] ?? [0, 0];
++    const [until, other] = stops[next] ?? [0, 0];
++    return MathUtils.lerp(one, other, ease((t - from) / (until - from)));
++  };
++}
++
++/** Un point qui fait de même. */
++export function path(...stops: readonly (readonly [number, Vector3])[]): (t: number) => Vector3 {
++  const axes = (['x', 'y', 'z'] as const).map((axis) => line(...stops.map(([at, point]) => [at, point[axis]] as const)));
++  return (t) => new Vector3(...axes.map((axis) => axis(t)));
++}
++
++/** Un trajet de la main : quand, vers quoi, et de combien elle s'écarte de la ligne droite en chemin. */
++export interface Way {
++  from: number;
++  until: number;
++  to: HandPosture;
++  /** Vers le haut, vers sa droite, et vers soi, en mètres. */
++  by?: readonly [high: number, across: number, aside: number];
++  /** De combien ses doigts s'ouvrent en chemin. */
++  open?: number;
++  /** De combien elle laisse aller son poignet en chemin : tout à fait, sinon. */
++  loose?: number;
++  /** Où, dans le trajet, le détour est le plus grand : 0,5 au milieu. */
++  peak?: number;
++}
++
++/** Une main qui part de là et fait ces trajets. */
++export function hand(start: HandPosture, ...ways: readonly Way[]): (t: number) => HandPosture {
++  return (t) => {
++    let at = start;
++    for (const { from, until, to, by = [0, 0, 0], open, peak = 0.5, loose = 1 } of ways) {
++      if (t <= from) return at;
++      if (t < until) {
++        const share = ease((t - from) / (until - from));
++        const now = between(at, to, share);
++        now.loose = MathUtils.lerp(now.loose ?? 0, 1, loose * Math.min(1, 1.6 * bump(share, 0.5)));
++        const arc = bump(share, peak);
++        now.grip.add(new Vector3(by[1], by[0], by[2]).multiplyScalar(arc));
++        if (open !== undefined) now.open = MathUtils.lerp(now.open, open, bump(share, 0.5));
++        return now;
++      }
++      at = to;
++    }
++    return at;
++  };
++}
++
++/** 0 aux deux bouts, 1 en `peak`, sans angle. */
++function bump(share: number, peak: number): number {
++  const s = share < peak ? share / (2 * peak) : 0.5 + (share - peak) / (2 * (1 - peak));
++  // Un rien au-delà de 1, le sinus est négatif, et sa puissance n'existe pas.
++  return Math.max(0, Math.sin(Math.PI * s)) ** 1.5;
++}
+diff --git a/apercu/planche-page.ts b/apercu/planche-page.ts
+new file mode 100644
+index 0000000..4b192ee
+--- /dev/null
++++ b/apercu/planche-page.ts
+@@ -0,0 +1,42 @@
++// La page que `planche.ts` photographie : un geste à pas fixe, une ligne par vue.
++import { PerspectiveCamera, WebGLRenderer } from 'three';
++import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
++import playerModel from '../src/scene/assets/player.glb?url';
++import { LOOP, duoAt } from './duo';
++import { REPOSE } from './gestes';
++import { plateauOf } from './plateau';
++import { VUES, type Vue, placeCamera } from './vues';
++
++const canvas = document.querySelector('canvas') as HTMLCanvasElement;
++const renderer = new WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
++renderer.shadowMap.enabled = true;
++const { scene, players } = plateauOf((await new GLTFLoader().loadAsync(playerModel)).scene);
++
++export interface Ask { geste: number; times: number[]; views: string[]; width: number; height: number; color: 'w' | 'b' }
++
++const draw = ({ geste, times, views, width, height, color }: Ask) => {
++  renderer.setSize(width * times.length, height * views.length);
++  renderer.setScissorTest(true);
++  // Le rang -1 : les deux joueurs ensemble.
++  const chosen = players[color].gestes[Math.max(0, geste)];
++  if (!chosen) throw new Error('geste absent');
++  times.forEach((t, column) => {
++    if (geste < 0) for (const one of ['w', 'b'] as const) players[one].show(duoAt(one, players[one].gestes, t).pose, t);
++    else {
++      players[color === 'w' ? 'b' : 'w'].show(REPOSE, t);
++      players[color].show(chosen.at(t), t);
++    }
++    views.forEach((name, row) => {
++      const camera = new PerspectiveCamera(30, width / height, 0.05, 30);
++      const vue: Vue = name === 'pres' ? { target: chosen.close.at, azimuth: 140, elevation: 18, half: [chosen.close.radius, chosen.close.radius] } : VUES[name as keyof typeof VUES];
++      placeCamera(camera, vue);
++      const y = (views.length - 1 - row) * height;
++      renderer.setViewport(column * width, y, width, height);
++      renderer.setScissor(column * width, y, width, height);
++      renderer.render(scene, camera);
++    });
++  });
++  return canvas.toDataURL('image/jpeg', 0.9);
++};
++Object.assign(window, { draw, seconds: [LOOP, ...players.w.gestes.map(({ seconds }) => seconds)] });
++document.title = 'prête';
+diff --git a/apercu/planche.html b/apercu/planche.html
+new file mode 100644
+index 0000000..e680a1f
+--- /dev/null
++++ b/apercu/planche.html
+@@ -0,0 +1 @@
++<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>Planche</title></head><body style="margin:0"><canvas id="sheet"></canvas><script type="module" src="./planche-page.ts"></script></body></html>
+diff --git a/apercu/planche.mjs b/apercu/planche.mjs
+new file mode 100644
+index 0000000..cf3860d
+--- /dev/null
++++ b/apercu/planche.mjs
+@@ -0,0 +1,24 @@
++// node apercu/planche.mjs --gestes 1,4 --views face,cote --tiles 10 --out captures/g [--from 1 --until 3] : une image par geste.
++import { mkdirSync, writeFileSync } from 'node:fs';
++import { dirname } from 'node:path';
++import { parseArgs } from 'node:util';
++import { launchChromium } from '../scripts/chromium.ts';
++import { servePage } from '../scripts/look/serve.ts';
++const opt = (d) => ({ type: 'string', default: d });
++const { values: v } = parseArgs({ options: { gestes: opt('1,2,3,4,5,6,7,8,9,10'), views: opt('face,cote'), tiles: opt('10'), out: opt('captures/g'), from: opt('0'), until: opt(''), times: opt(''), width: opt('300'), height: opt('330'), color: opt('w') } });
++const server = await servePage(); const browser = await launchChromium();
++try {
++  const page = await browser.newPage(); page.on('pageerror', (e) => { console.error(e); process.exitCode = 1; });
++  page.on('console', (m) => { if (m.type() === 'error') console.error(m.text()); });
++  await page.goto(`${server.url}apercu/planche.html`);
++  await page.waitForFunction(() => document.title === 'prête', undefined, { timeout: 60000 });
++  const seconds = await page.evaluate(() => window.seconds);
++  mkdirSync(dirname(v.out), { recursive: true });
++  for (const g of v.gestes.split(',').map(Number)) {
++    const [from, until, tiles] = [Number(v.from), Number(v.until || seconds[g]), Number(v.tiles)];
++    const times = v.times ? v.times.split(',').map(Number) : Array.from({ length: tiles }, (_, i) => from + ((until - from) * i) / Math.max(1, tiles - 1));
++    const data = await page.evaluate((ask) => window.draw(ask), { geste: g - 1, times, views: v.views.split(','), width: Number(v.width), height: Number(v.height), color: v.color });
++    writeFileSync(`${v.out}${g}.jpg`, Buffer.from(data.split(',')[1], 'base64'));
++    console.log(`${v.out}${g}.jpg`, times.map((t) => t.toFixed(1)).join(' '));
++  }
++} finally { await browser.close(); await server.close(); }
+diff --git a/apercu/plateau.ts b/apercu/plateau.ts
+new file mode 100644
+index 0000000..51c1e73
+--- /dev/null
++++ b/apercu/plateau.ts
+@@ -0,0 +1,91 @@
++// La table de l'aperçu : une position de partie, deux joueurs assis, et de quoi leur faire prendre une pose.
++import type { Color } from 'chess.js';
++import { Group, type Object3D, type Scene, Vector3 } from 'three';
++import { clone } from 'three/addons/utils/SkeletonUtils.js';
++import { EXAMPLES } from '../src/game/examples';
++import { asideAfter, positionAfter, readPgn } from '../src/game/pgn';
++import { Body } from '../src/scene/body';
++import { squareCenter } from '../src/scene/board';
++import { createChair } from '../src/scene/chair';
++import { TableClock } from '../src/scene/clock';
++import { HOLDS } from '../src/scene/grasp';
++import { PieceMesh, type PieceSet, createPieces } from '../src/scene/pieces';
++import { createScene } from '../src/scene/scene';
++import { SETTINGS } from '../src/scene/settings';
++import { TABLE } from '../src/scene/table';
++import { type Geste, type Pose, gestesOf } from './gestes';
++
++// Les couleurs de `players.ts`, qui ne les exporte pas.
++const COLORS: Record<Color, Record<string, number>> = {
++  w: { M_Main: 0xd8cdb8, M_Joints: 0x6b5a48 },
++  b: { M_Main: 0x2f3e46, M_Joints: 0xb08a5a },
++};
++/** Une vraie partie, et combien de demi-coups en sont joués : Morphy réfléchit, après 14… De6. */
++const GAME = { index: 2, plies: 28 };
++/** Le temps d'une respiration, en secondes, comme dans la page. */
++const BREATH = 3.8;
++
++export interface Player {
++  color: Color;
++  body: Body;
++  gestes: Geste[];
++  /** Lui fait prendre cette pose ; `life` est le temps qui passe, en secondes, pour sa respiration. */
++  show: (pose: Pose, life: number) => void;
++}
++
++export interface Plateau {
++  scene: Scene;
++  pieces: PieceSet;
++  players: Record<Color, Player>;
++}
++
++export function plateauOf(model: Object3D): Plateau {
++  const game = readPgn(EXAMPLES[GAME.index]?.pgn ?? '');
++  const pieces = createPieces(positionAfter(game, GAME.plies), asideAfter(game, GAME.plies));
++  const clock = new TableClock();
++  clock.show({ w: 41 * 60_000 + 12_000, b: 37 * 60_000 + 48_000 }, 'w');
++  const scene = createScene(pieces, SETTINGS.light, clock);
++  const players = { w: seat('w', model, pieces, scene), b: seat('b', model, pieces, scene) };
++  return { scene, pieces, players };
++}
++
++function seat(color: Color, model: Object3D, pieces: PieceSet, scene: Scene): Player {
++  const sign = color === 'w' ? 1 : -1;
++  const body = new Body(clone(model), COLORS[color]);
++  const place = new Group();
++  place.add(createChair(), body);
++  if (color === 'b') place.rotation.y = Math.PI;
++  scene.add(place);
++
++  /** Un point de la scène vu de cette place, et l'inverse. */
++  const see = ({ x, y, z }: Vector3) => new Vector3(sign * x, y, sign * z);
++  const meshes = (group: Object3D) => group.children.filter((part): part is PieceMesh => part instanceof PieceMesh);
++  const horse = meshes(pieces.aside).find(({ piece }) => piece.type === 'n' && piece.color !== color);
++  const square = squareCenter(color === 'w' ? 'g5' : 'e6');
++  const lure = meshes(pieces).find(({ position }) => Math.hypot(position.x - square.x, position.z - square.z) < 0.01);
++  if (!horse || !lure) throw new Error('la position n’a pas les pièces des gestes');
++  const lift = new Vector3(0, TABLE.height, 0);
++  const home = { at: horse.position.clone(), turn: horse.quaternion.clone() };
++  const gestes = gestesOf(body, {
++    white: color === 'w',
++    knight: see(home.at.clone().add(lift)),
++    tempting: {
++      grip: see(lure.position.clone().add(lift)).add(new Vector3(0, HOLDS[lure.piece.type].height, 0)),
++      radius: HOLDS[lure.piece.type].radius,
++    },
++  });
++
++  const show = ({ air, holding, ...posture }: Pose, life: number) => {
++    const phase = life / BREATH + (color === 'w' ? 0 : 0.43);
++    body.pose({ ...posture, breath: 0.5 - 0.5 * Math.cos(2 * Math.PI * phase) + air });
++    if (!holding) {
++      horse.position.copy(home.at);
++      horse.quaternion.copy(home.turn);
++      return;
++    }
++    // La pièce pend entre le pouce et l'index : elle reste debout comme que tourne la main, et tourne sur son axe.
++    horse.position.copy(see(body.heldBy('right', posture.right).at)).sub(lift).add(new Vector3(0, -holding.height, 0));
++    horse.quaternion.setFromAxisAngle(new Vector3(0, 1, 0), holding.spin).multiply(home.turn);
++  };
++  return { color, body, gestes, show };
++}
+diff --git a/apercu/run.mjs b/apercu/run.mjs
+new file mode 100644
+index 0000000..c99600a
+--- /dev/null
++++ b/apercu/run.mjs
+@@ -0,0 +1,5 @@
++// Lance un module TypeScript qui importe la scène : `node apercu/run.mjs apercu/mesure.ts [options]`.
++import { resolve } from 'node:path';
++import { runnerImport } from 'vite';
++const { module } = await runnerImport(resolve(process.argv[2]), { root: resolve('.'), configFile: false, logLevel: 'error' });
++await module.default?.(process.argv.slice(3));
+diff --git a/apercu/toutes.sh b/apercu/toutes.sh
+new file mode 100755
+index 0000000..86a5bd3
+--- /dev/null
++++ b/apercu/toutes.sh
+@@ -0,0 +1,15 @@
++#!/bin/sh
++# Les dix gestes sur deux planches, de face et de côté : apercu/toutes.sh <dossier>
++set -e
++out=$1; tmp=$(mktemp -d)
++quand() { case $1 in 1) echo 0,1.0,1.5,2.2,4.2,6.2,7.1,8.2;; 2) echo 0,1.0,1.45,1.6,2.1,2.65,4.3,6.8;; 3) echo 0,1.3,2.0,2.8,3.2,3.9,5.2,7.4;; 4) echo 0,0.9,1.3,1.8,3.4,5.0,7.0,8.1;; 5) echo 0,0.8,1.3,2.3,3.4,5.0,6.6,7.5;; 6) echo 0,0.9,1.6,2.5,3.5,4.4,5.2,6.5;; 7) echo 0.3,0.6,0.8,1.0,1.8,2.7,3.3,5.3;; 8) echo 0.2,0.6,0.9,1.3,2.4,3.4,4.0,5.5;; 9) echo 0.3,0.8,1.24,1.66,2.08,2.5,3.2,5;; 10) echo 0,0.7,0.95,1.3,2.1,3.6,5.4,6.9;; esac; }
++for vue in face cote; do
++  list=""
++  for g in 1 2 3 4 5 6 7 8 9 10; do
++    node apercu/planche.mjs --gestes $g --times "$(quand $g)" --views $vue --width 250 --height 270 --out "$tmp/$vue-" 2>/dev/null >/dev/null
++    ffmpeg -loglevel error -y -i "$tmp/$vue-$g.jpg" -vf "pad=iw+44:ih+4:44:0:0x1d1a17,drawtext=text='$g':fontcolor=0xd9a05b:fontsize=30:x=6:y=(h-30)/2" "$tmp/l-$vue-$g.png"
++    list="$list -i $tmp/l-$vue-$g.png"
++  done
++  ffmpeg -loglevel error -y $list -filter_complex "vstack=10" -q:v 3 "$out/planche-$vue.jpg"
++done
++rm -r "$tmp"
+diff --git a/apercu/tsconfig.json b/apercu/tsconfig.json
+new file mode 100644
+index 0000000..379a994
+--- /dev/null
++++ b/apercu/tsconfig.json
+@@ -0,0 +1,4 @@
++{
++  "extends": "../tsconfig.json",
++  "include": ["."]
++}
+diff --git a/apercu/vues.ts b/apercu/vues.ts
+new file mode 100644
+index 0000000..0061d69
+--- /dev/null
++++ b/apercu/vues.ts
+@@ -0,0 +1,32 @@
++// D'où l'on regarde le joueur clair : le point visé, l'angle autour de lui, la hauteur, et ce qui doit tenir dans l'image.
++import { MathUtils, PerspectiveCamera, Vector3 } from 'three';
++
++export interface Vue {
++  target: Vector3;
++  /** 0 derrière le joueur clair, 90 à sa droite, 180 en face de lui. */
++  azimuth: number;
++  elevation: number;
++  /** La moitié de la largeur et de la hauteur à montrer, en mètres. */
++  half: readonly [width: number, height: number];
++}
++
++export const VUES = {
++  face: { target: new Vector3(0.02, 0.99, 0.45), azimuth: 147, elevation: 11, half: [0.4, 0.46] },
++  cote: { target: new Vector3(0, 0.93, 0.41), azimuth: 90, elevation: 8, half: [0.54, 0.46] },
++  dessus: { target: new Vector3(0, 0.95, 0.42), azimuth: 175, elevation: 65, half: [0.36, 0.36] },
++  ensemble: { target: new Vector3(0, 0.78, 0), azimuth: 72, elevation: 17, half: [0.95, 0.62] },
++} as const satisfies Record<string, Vue>;
++
++/** De combien reculer pour que tout tienne, quelle que soit la forme de l'image. */
++export function distanceFor({ half: [width, height] }: Vue, fov: number, aspect: number): number {
++  const tangent = Math.tan(MathUtils.degToRad(fov / 2));
++  return Math.max(height / tangent, width / (tangent * aspect));
++}
++
++export function placeCamera(camera: PerspectiveCamera, vue: Vue): void {
++  camera.position
++    .setFromSphericalCoords(distanceFor(vue, camera.fov, camera.aspect), MathUtils.degToRad(90 - vue.elevation), MathUtils.degToRad(vue.azimuth))
++    .add(vue.target);
++  camera.lookAt(vue.target);
++  camera.updateMatrixWorld();
++}
+diff --git a/src/scene/arm.ts b/src/scene/arm.ts
+index e63f939..6d2801d 100644
+--- a/src/scene/arm.ts
++++ b/src/scene/arm.ts
+@@ -30,6 +30,21 @@ export interface HandPosture {
+   lean: number;
+   /** De combien le buste se tourne de plus vers la gauche pour elle, en radians : pas du tout, sinon. */
+   twist?: number;
++  /**
++   * Ce que suit cette main de plus que la table : la tête ou la poitrine. `frame` est où en était cet os quand la main a été
++   * réglée, et `share` de combien elle le suit, de 0 à 1.
++   */
++  follows?: { bone: 'head' | 'chest'; frame: Frame; share: number };
++  /** De combien se lève le bout de chaque doigt, de l'index à l'auriculaire, puis du pouce, en mètres. */
++  lifts?: readonly number[];
++  /** De combien le pouce glisse d'un côté de ce qu'il pince, et les deux doigts de l'autre, en mètres. */
++  rub?: number;
++  /** De combien cette épaule se hausse, en radians. */
++  shrug?: number;
++  /** De combien une main en l'air laisse aller son poignet, de 0 à 1 : elle se redresse alors vers l'avant-bras. */
++  loose?: number;
++  /** De combien ce coude s'appuie sur la table, de 0 à 1, au lieu de rester un peu au-dessus. */
++  leans?: number;
+ }
+ 
+ /** Une part du bras, arrondie aux deux bouts : d'un point à un autre, et son épaisseur. */
+@@ -111,9 +126,14 @@ const HOOKS = { laid: 0.3, thumbInFist: 0.9 };
+ const POLES = { finger: new Vector3(0, 0.8, -1), thumb: new Vector3(-1, -0.4, 0.5), laidThumb: new Vector3(-1, 0.5, 0.3) };
+ // L'épaisseur du coude, en mètres : de combien il reste au-dessus de la table.
+ const ELBOW = 0.06;
++// Celle d'un coude appuyé : sa peau touche la table.
++const LEANT_ELBOW = 0.044;
+ /** La moitié de l'épaisseur de la pulpe des doigts, en mètres. */
+ export const PULP = 0.004;
+ 
++// Un poignet qui se laisse aller ne plie pas plus que cela, en radians.
++const EASY_WRIST = 0.6;
++
+ const X = new Vector3(1, 0, 0);
+ const Y = new Vector3(0, 1, 0);
+ 
+@@ -150,6 +170,9 @@ export class Arm {
+   readonly lengths: readonly [number, number];
+   /** La place que prennent l'avant-bras et la main dans la dernière posture. */
+   cover: Cover = { volumes: [], center: new Vector3(), radius: 0 };
++  /** Comment est tournée la main dans la dernière posture. */
++  turned = new Quaternion();
++  joints = { shoulder: new Vector3(), elbow: new Vector3(), wrist: new Vector3() };
+   private readonly sign: 1 | -1;
+   private readonly collar: Object3D;
+   private readonly collarRest: Quaternion;
+@@ -232,9 +255,23 @@ export class Arm {
+       const bones = this.fingers[index];
+       if (!bones) throw new Error(`doigt absent : ${name}`);
+       const target = new Vector3(...tucked);
+-      if (pinch) target.lerp(tipOf(pinch), 1 - fist);
++      if (pinch) {
++        const tip = tipOf(pinch);
++        if (hand.rub) {
++          // De côté par rapport à la pièce, qui reste debout.
++          const ahead = aheadOf(this.sign > 0 ? 'right' : 'left', hand);
++          const up = new Vector3(0, 1, 0).applyQuaternion(hand.turn.clone().invert());
++          up.x *= this.sign;
++          tip.addScaledVector(up.cross(ahead), name === 'thumb' ? hand.rub : -hand.rub);
++        }
++        target.lerp(tip, 1 - fist);
++      }
+       const rest = flat * (1 - fist);
+       target.lerp(new Vector3(...down), rest);
++      const lift = hand.lifts?.[index] ?? 0;
++      // Un doigt qui se lève raccourcit un peu : il tourne autour de sa base.
++      target.y += lift;
++      target.z += 0.35 * lift;
+       const pole = name === 'thumb' ? POLES.thumb.clone().lerp(POLES.laidThumb, rest) : POLES.finger.clone();
+       target.x *= this.sign;
+       pole.x *= this.sign;
+@@ -298,19 +335,25 @@ export class Arm {
+   }
+ 
+   /** Plie le bras, le coude levé d'autant, ou d'un peu plus s'il passerait à travers la table. */
+-  private bend(shoulder: Vector3, wrist: Vector3, { elbow, behind }: HandPosture): Limb {
++  /** De combien le coude s'est vraiment levé dans le dernier calcul, en radians. */
++  lifted = 0;
++
++  private bend(shoulder: Vector3, wrist: Vector3, { elbow, behind, leans = 0 }: HandPosture): Limb {
++    const thick = MathUtils.lerp(ELBOW, LEANT_ELBOW, leans);
+     const lifted = (angle: number) => {
+       const pole = new Vector3(this.sign * Math.cos(angle), Math.sin(angle), behind - 0.1);
+       return bendLimb(shoulder, wrist, this.lengths, pole);
+     };
+     const limb = lifted(elbow);
+-    if (clears(limb.joint)) return limb;
++    this.lifted = elbow;
++    if (clears(limb.joint, thick)) return limb;
+     let [low, high] = [elbow, elbow + 0.75 * Math.PI];
+     for (let half = 0; half < 10; half += 1) {
+       const middle = (low + high) / 2;
+-      if (clears(lifted(middle).joint)) high = middle;
++      if (clears(lifted(middle).joint, thick)) high = middle;
+       else low = middle;
+     }
++    this.lifted = high;
+     return lifted(high);
+   }
+ 
+@@ -324,13 +367,22 @@ export class Arm {
+     const upper = turnBone(this.upper, collar, swing(upperRest, limb.joint.clone().sub(limb.root)));
+     const straight = swing(upper.turn, limb.end.clone().sub(limb.joint));
+     const held = hand.turn.clone().multiply(this.grasp);
++    if (hand.loose) {
++      const pointed = Y.clone().applyQuaternion(held);
++      const fore = limb.end.clone().sub(limb.joint).normalize();
++      const excess = hand.loose * Math.max(0, pointed.angleTo(fore) - EASY_WRIST);
++      const hinge = pointed.cross(fore);
++      if (excess > 0 && hinge.lengthSq() > 1e-8) held.premultiply(around(hinge.normalize(), excess));
++    }
++    this.turned = held.clone().multiply(this.grasp.clone().invert());
+     // L'avant-bras prend une part de la torsion de la main : le poignet ne se tord pas seul.
+     const { y, w } = straight.clone().invert().multiply(held);
+     const twist = MathUtils.euclideanModulo(2 * Math.atan2(y, w) + Math.PI, 2 * Math.PI) - Math.PI;
+     const fore = turnBone(this.fore, upper, straight.multiply(around(Y, 0.6 * twist)));
+     const end = turnBone(this.hand, fore, held);
+     this.frames.set(this.fore, fore).set(this.hand, end);
+-    const tips = new Vector3(0, -0.02, -0.17).applyQuaternion(hand.turn).add(end.at);
++    this.joints = { shoulder: limb.root, elbow: limb.joint, wrist: limb.end };
++    const tips = new Vector3(0, -0.02, -0.17).applyQuaternion(this.turned).add(end.at);
+     this.cover = {
+       volumes: [volume(fore.at, end.at, 0.055), volume(end.at, tips, 0.04)],
+       center: end.at,
+@@ -340,9 +392,9 @@ export class Arm {
+ }
+ 
+ /** Vrai d'un coude assez haut pour la table ; dehors, le bord s'efface peu à peu, sans à-coup. */
+-function clears({ x, y, z }: Vector3): boolean {
++function clears({ x, y, z }: Vector3, thick: number): boolean {
+   const outside = Math.max(0, Math.abs(x) - TABLE.width / 2, Math.abs(z) - TABLE.depth / 2);
+-  return y >= TABLE.height + ELBOW - 2.5 * outside;
++  return y >= TABLE.height + thick - 2.5 * outside;
+ }
+ 
+ /** Plie un doigt de trois os jusqu'à `target`, et note où sont ses os. */
+diff --git a/src/scene/body.ts b/src/scene/body.ts
+index 68fb5f6..7b508ce 100644
+--- a/src/scene/body.ts
++++ b/src/scene/body.ts
+@@ -1,4 +1,4 @@
+-import { Group, MathUtils, MeshStandardMaterial, type Object3D, Quaternion, type SkinnedMesh, Vector3 } from 'three';
++import { Euler, Group, MathUtils, MeshStandardMaterial, type Object3D, Quaternion, type SkinnedMesh, Vector3 } from 'three';
+ import { Arm, type Cover, type HandPosture, PULP, type Side, depthUnder } from './arm';
+ import type { Barrier } from './grasp';
+ import { MIDDLE } from './habits';
+@@ -16,6 +16,14 @@ export interface Posture {
+   gaze: Vector3;
+   /** L'air dans la poitrine, de 0 à 1. */
+   breath: number;
++  /** De combien la tête tourne de plus que son regard, en radians : vers sa gauche, vers le bas, et penchée vers son épaule gauche. */
++  nod?: { yaw: number; pitch: number; roll: number };
++  /** De combien les deux épaules se haussent, en radians. */
++  shoulders?: number;
++  /** De combien le bassin recule sur la chaise, en mètres. */
++  slide?: number;
++  /** De combien le dos se tourne vers la gauche, en radians. */
++  turn?: number;
+ }
+ 
+ /** Où sont ses hanches : assis au bord de sa chaise, le ventre près de la table. */
+@@ -160,16 +168,56 @@ export class Body extends Group {
+     const yaw = this.yawFor(wrists, posture);
+     const lean = this.leanFor(wrists, yaw, posture);
+     // Une inspiration redresse le dos d'un rien, et hausse les épaules.
+-    const chest = this.bendBack(lean, yaw, BREATH.back * posture.breath);
++    const chest = this.bendBack(lean, yaw, BREATH.back * posture.breath, posture.slide);
+     const propped = Math.max(posture.right.chin, posture.left.chin);
+     const gaze = posture.gaze.clone().lerp(MIDDLE, propped * (1 - PROPPED));
+-    const moved = this.turnHead(chest, gaze).sub(CHIN);
++    const moved = this.turnHead(chest, gaze, posture.nod).sub(CHIN);
+     for (const side of ['right', 'left'] as const) {
+-      const wrist = wrists[side].addScaledVector(moved, posture[side].chin);
+-      this.arms[side].reach(chest, shrugFor(lean), wrist, posture[side], BREATH.up * posture.breath);
++      let { [side]: hand } = posture;
++      const wrist = wrists[side].addScaledVector(moved, hand.chin);
++      const { follows } = hand;
++      if (follows && follows.share > 0) {
++        // Où l'os qu'elle suit a mené la main depuis qu'elle a été réglée.
++        const now = follows.bone === 'chest' ? chest : this.frames.get(this.head);
++        if (now) {
++          const { frame, share } = follows;
++          const turned = now.turn.clone().multiply(frame.turn.clone().invert());
++          wrist.lerp(wrist.clone().sub(frame.at).applyQuaternion(turned).add(now.at), share);
++          hand = { ...hand, turn: hand.turn.clone().slerp(turned.multiply(hand.turn), share) };
++        }
++      }
++      this.arms[side].reach(chest, shrugFor(lean), wrist, hand, BREATH.up * posture.breath + (posture.shoulders ?? 0) + (hand.shrug ?? 0));
+     }
+   }
+ 
++  /** Où sont la tête et la poitrine dans la dernière posture : ce qu'une main peut suivre. */
++  frameFor(bone: 'head' | 'chest'): Frame {
++    const frame = this.frames.get(bone === 'head' ? this.head : (this.spine[2]?.bone ?? this.head));
++    if (!frame) throw new Error('aucune posture');
++    return { at: frame.at.clone(), turn: frame.turn.clone() };
++  }
++
++  /** Le point que pincerait cette main, le poignet là. */
++  gripFor(side: Side, hand: HandPosture, wrist: Vector3): Vector3 {
++    return this.arms[side].pinched(hand).applyQuaternion(hand.turn).add(wrist);
++  }
++
++  /** Le point que pince vraiment cette main dans la dernière posture, et comment elle y est tournée. */
++  heldBy(side: Side, hand: HandPosture): Frame {
++    const { [side]: arm } = this.arms;
++    return { at: arm.pinched(hand).applyQuaternion(arm.turned).add(arm.joints.wrist), turn: arm.turned.clone() };
++  }
++
++  /** De combien le coude s'est vraiment levé dans la dernière posture, une fois la table évitée. */
++  elbowOf(side: Side): number {
++    return this.arms[side].lifted;
++  }
++
++  /** Le coude, le poignet et l'épaule de ce côté, dans la dernière posture. */
++  jointsOf(side: Side): { shoulder: Vector3; elbow: Vector3; wrist: Vector3 } {
++    return this.arms[side].joints;
++  }
++
+   /** De combien le dos se penche dans cette posture, en degrés. */
+   leanOf(posture: Posture): number {
+     const wrists = this.wristsFor(posture);
+@@ -253,12 +301,13 @@ export class Body extends Group {
+   private yawFor({ right, left }: Record<Side, Vector3>, posture: Posture): number {
+     const toward = (x: number, z: number) => Math.max(0, Math.atan2(0.02 - x, HIPS.z + 0.05 - z));
+     const followed = clampSoft(0.75 * (toward(right.x, right.z) - toward(-left.x, left.z)));
+-    return followed + (posture.right.twist ?? 0) + (posture.left.twist ?? 0);
++    return followed + (posture.right.twist ?? 0) + (posture.left.twist ?? 0) + (posture.turn ?? 0);
+   }
+ 
+   /** Assied le bassin, ou le soulève de cette part, et rend où il est. */
+-  private settle(rise: number): Frame {
++  private settle(rise: number, slide = 0): Frame {
+     const at = this.seated.at.clone().addScaledVector(RISE.by, rise);
++    at.z += slide;
+     const turn = around(X, -MathUtils.degToRad(RISE.tilt * rise)).multiply(this.seated.turn);
+     this.hips.position.copy(at).sub(this.above.at).applyQuaternion(this.unturned);
+     this.hips.quaternion.copy(this.unturned).multiply(turn);
+@@ -267,8 +316,8 @@ export class Body extends Group {
+   }
+ 
+   /** Penche et tourne le dos, un peu à chaque os, et rend le repère de la poitrine. */
+-  private bendBack(lean: number, yaw: number, back = 0): Frame {
+-    let frame = this.settle(MathUtils.smoothstep(lean, RISE.from, RISE.to));
++  private bendBack(lean: number, yaw: number, back = 0, slide = 0): Frame {
++    let frame = this.settle(MathUtils.smoothstep(lean, RISE.from, RISE.to), slide);
+     let share = 0;
+     this.spine.forEach(({ bone, rest }, index) => {
+       share += SHARES[index] ?? 0;
+@@ -282,10 +331,11 @@ export class Body extends Group {
+   }
+ 
+   /** Où `bendBack` mettrait la poitrine, sans rien bouger : le dos essaie ainsi plusieurs inclinaisons. */
+-  private chestFor(lean: number, yaw: number): Frame {
++  private chestFor(lean: number, yaw: number, slide = 0): Frame {
+     const rise = MathUtils.smoothstep(lean, RISE.from, RISE.to);
+     const { at, turn } = chest;
+     at.copy(this.seated.at).addScaledVector(RISE.by, rise);
++    at.z += slide;
+     turn.setFromAxisAngle(X, -MathUtils.degToRad(RISE.tilt * rise)).multiply(this.seated.turn);
+     let share = 0;
+     this.spine.forEach(({ bone, rest }, index) => {
+@@ -297,15 +347,18 @@ export class Body extends Group {
+   }
+ 
+   /** Le dos se penche juste assez pour que chaque bras y arrive sans se tendre, et reste penché si une main le demande. */
+-  private leanFor(wrists: Record<Side, Vector3>, yaw: number, { lean: easy, right, left }: Posture): number {
++  private leanFor(wrists: Record<Side, Vector3>, yaw: number, { lean: easy, right, left, slide }: Posture): number {
+     /** De combien l'épaule la plus loin de ce qu'elle cherche est trop loin, en mètres. */
+     const missing = (lean: number) => {
+-      const chest = this.chestFor(lean, yaw);
++      const chest = this.chestFor(lean, yaw, slide);
+       const forward = shrugFor(lean);
+       const missed = (side: Side) => {
+         const { [side]: arm } = this.arms;
+         const { [side]: wrist } = wrists;
+-        return arm.shoulderFor(chest, wrist, forward, shoulder).distanceTo(wrist) - COMFORT * (arm.lengths[0] + arm.lengths[1]);
++        const missed = arm.shoulderFor(chest, wrist, forward, shoulder).distanceTo(wrist) - COMFORT * (arm.lengths[0] + arm.lengths[1]);
++        // Une main qui suit la tête ou la poitrine n'est jamais trop loin : le dos l'emmène.
++        const { share = 0 } = (side === 'right' ? right : left).follows ?? {};
++        return share > 0 ? MathUtils.lerp(missed, Math.min(missed, -0.2), share) : missed;
+       };
+       return Math.max(missed('right'), missed('left'));
+     };
+@@ -316,15 +369,19 @@ export class Body extends Group {
+   }
+ 
+   /** Tourne la tête vers ce qu'elle regarde, et rend où est le menton. */
+-  private turnHead(chest: Frame, gaze: Vector3): Vector3 {
++  private turnHead(chest: Frame, gaze: Vector3, nod = { yaw: 0, pitch: 0, roll: 0 }): Vector3 {
+     // Le cou se redresse à moitié : on ne lit pas l'échiquier le menton dans la poitrine.
+     const carried = chest.turn.clone().multiply(this.neckLocal);
+-    const neck = turnBone(this.neck, chest, carried.slerp(this.neckRest, 0.45));
++    const held = carried.slerp(this.neckRest, 0.45);
++    // Le cou prend sa part de ce que la tête fait de plus que regarder.
++    const lent = new Quaternion().setFromEuler(new Euler(-0.45 * nod.pitch, 0.35 * nod.yaw, 0.4 * nod.roll, 'YXZ'));
++    const neck = turnBone(this.neck, chest, lent.multiply(held));
+     const { at } = frameOf(this.head, neck);
+     const ahead = new Vector3(0, 0, 1).applyQuaternion(chest.turn);
+     // La tête fait les trois quarts du chemin ; les yeux feraient le reste.
+     const look = gaze.clone().sub(at).normalize().lerp(ahead, 0.25);
+-    const head = turnBone(this.head, neck, facing(look).multiply(around(Y, Math.PI)));
++    const more = new Quaternion().setFromEuler(new Euler(-nod.pitch, nod.yaw, nod.roll, 'YXZ'));
++    const head = turnBone(this.head, neck, facing(look).multiply(more).multiply(around(Y, Math.PI)));
+     this.frames.set(this.neck, neck).set(this.head, head);
+     return JAW.clone().applyQuaternion(head.turn).add(head.at);
+   }
+diff --git a/src/scene/grasp.ts b/src/scene/grasp.ts
+index f466680..1e3e144 100644
+--- a/src/scene/grasp.ts
++++ b/src/scene/grasp.ts
+@@ -150,5 +150,20 @@ export function between(from: HandPosture, to: HandPosture, share: number): Hand
+     chin: mix(from.chin, to.chin),
+     lean: mix(from.lean, to.lean),
+     twist: mix(from.twist ?? 0, to.twist ?? 0),
++    ...(from.follows || to.follows ? { follows: followed(from.follows, to.follows, share) } : {}),
++    ...(from.lifts || to.lifts ? { lifts: [0, 1, 2, 3, 4].map((finger) => mix(from.lifts?.[finger] ?? 0, to.lifts?.[finger] ?? 0)) } : {}),
++    rub: mix(from.rub ?? 0, to.rub ?? 0),
++    shrug: mix(from.shrug ?? 0, to.shrug ?? 0),
++    loose: mix(from.loose ?? 0, to.loose ?? 0),
++    leans: mix(from.leans ?? 0, to.leans ?? 0),
+   };
+ }
++
++type Follows = NonNullable<HandPosture['follows']>;
++
++/** Ce que suit une main entre deux postures : elle le quitte, ou s'y attache, peu à peu. */
++function followed(from: Follows | undefined, to: Follows | undefined, share: number): Follows {
++  const known = to ?? from;
++  if (!known) throw new Error('rien à suivre');
++  return { ...known, share: MathUtils.lerp(from?.share ?? 0, to?.share ?? 0, share) };
++}
+-- 
+2.43.0
+
