@@ -5,10 +5,11 @@ Réécrit au fil du travail et borné. Ce qui en sort s'archive dans le journal.
 
 ## En cours
 
-Aucun lot. La main corrigée, les poignets que le corps redresse et la pièce emportée d'un seul élan (L-0020, L-0021) sont faits et relus ; ils se publient par la pull request 29, sa CI verte. Théo a approuvé tous ces gestes sur aperçu (D-0024, D-0025). Il n'a pas encore dit si le niveau 2 lui convient : la question part avec le lien.
+Aucun lot. Le niveau 2 est validé par Théo (D-0026) et clos ; la page en ligne le montre. Le projet passe au niveau 3 (F-0013).
 
 ## Prochaines étapes
 
-1. Vérifier la page en ligne, donner le lien à Théo, et lui demander son accord sur le niveau 2. Avec son accord, clore B-0004 et JA-0002, puis la revue de cap.
-2. Le niveau 3 : écrire avec lui quand chaque étape est finie (D-0021), ouvrir le jalon, découper B-0023 dans l'ordre choisi (D-0019), et lui demander où placer le décor et ce qu'il veut comme son (D-0016). Les personnalités se font valider par lui avant de commencer (C-0001). B-0024 se trie alors.
-3. Les plafonds de mutation des seize modules neufs restent à mesurer : le balayage de la semaine les donne.
+1. La revue de cap, due à la clôture du jalon : ses suggestions vont à Théo avec la suite.
+2. Cadrer le niveau 3 avec Théo, en une seule fois : pour chaque idée de B-0023, dans l'ordre choisi (D-0019), ce qu'il veut voir pour passer à la suivante, et si une retouche bloque la suite ou rejoint le lot d'après (D-0021) ; où placer le décor et l'habillage ; ce qu'il veut comme son (D-0016). Lui proposer des réponses, il corrige.
+3. Avec ses réponses : ouvrir le jalon du niveau 3, y découper B-0023, un besoin par idée, y ranger B-0024 ou l'écarter, puis commencer par les réactions et les nouveaux gestes, montrés en aperçu avant d'être codés (C-0002@951db37f), en cherchant d'abord ce qui existe déjà (C-0003@e434303b). Les personnalités se font valider par lui avant de commencer (C-0001@1a45c10f).
+4. Les plafonds de mutation des seize modules neufs restent à mesurer : le balayage de la semaine les donne.

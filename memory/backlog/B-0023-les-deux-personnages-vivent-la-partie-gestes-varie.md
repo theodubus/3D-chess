@@ -1,7 +1,7 @@
 <!-- socle: couche=backlog zone=publique -->
 # B-0023 — Les deux personnages vivent la partie : gestes variés, humeurs, personnalités, arrivée, pendule qu'on frappe, feuilles de partie
 
-> statut : ouvert · origine : J-2026-12-30-L · lu : backlog@961451df · réserve : idées de Théo, à trier avec lui avant d'ouvrir le niveau 3 · trié : L-0014
+> statut : ouvert · origine : J-2026-12-30-L · lu : backlog@961451df · réserve : le niveau 2 est validé (D-0026) ; à découper quand Théo aura dit ce qu'il veut voir pour chaque idée, puis à ranger dans le jalon du niveau 3 · trié : L-0021
 
 Les idées de Théo, son texte exact au journal (J-2026-12-30-L). À découper en un besoin chacune une fois qu'il a choisi l'ordre.
 

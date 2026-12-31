@@ -104,3 +104,10 @@ publication à chaque étape qui vaut.
 Chaque lot fini s'ajoute à la pull request ouverte. L'agent la fusionne lui-même, sa CI verte et sa
 revue faite, puis attend la publication de la page : Théo le permet (D-0003, D-0004), la politique
 aussi depuis le commit:f60dcac. Il ne demande donc jamais à Théo de la fusionner.
+
+## F-0013 — Le niveau 2 est accepté, et le projet passe au niveau 3
+
+> statut : validé · validation : D-0026 · date : 2026-12-31
+
+Il succède à F-0005@8bf6c3d2, qui remettait ce choix à la vue du niveau 2. L'ordre des étapes du niveau 3 est celui de
+D-0019 ; avant d'ouvrir son jalon, Théo dit pour chacune ce qu'il veut voir (D-0021, B-0023).
