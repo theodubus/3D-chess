@@ -1,10 +1,16 @@
+// film.ts <dossier> <json : [{nom, secondes, query}]> : chaque geste dans sa page, deux à la fois, 40 images par seconde.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { launchChromium } from '../chromium.ts';
 import { servePage } from './serve.ts';
-const [dir, seconds, query] = process.argv.slice(2) as [string, string, string];
+const [dir, json] = process.argv.slice(2) as [string, string];
+const jobs = JSON.parse(json) as { name: string; seconds: number; query: string }[];
 const server = await servePage(); const browser = await launchChromium();
-try { const page = await browser.newPage(); page.on('pageerror', (e) => { console.error(String(e)); });
-  await page.goto(`${server.url}scripts/look/film.html?${query}`); await page.locator('#sheet[data-ready]').waitFor({ timeout: 60000 });
-  mkdirSync(dir, { recursive: true }); const total = Math.round(24 * Number(seconds));
-  for (let done = 0; done < total; done += 15) { const shots = await page.evaluate((n) => (window as any).film(n, 99), Math.min(15, total - done)) as string[]; shots.forEach((s, i) => { writeFileSync(`${dir}/${String(done + i).padStart(4, '0')}.jpg`, Buffer.from(s.split(',')[1]!, 'base64')); }); }
-} finally { await browser.close(); await server.close(); }
+const one = async ({ name, seconds, query }: (typeof jobs)[number]) => {
+  const page = await browser.newPage(); page.on('pageerror', (e) => { console.error(String(e)); });
+  await page.goto(`${server.url}scripts/look/film.html?${query}`); await page.locator('#sheet[data-ready]').waitFor({ timeout: 90000 });
+  mkdirSync(`${dir}/${name}`, { recursive: true }); const total = Math.round(40 * seconds);
+  for (let done = 0; done < total; done += 15) { const shots = await page.evaluate((n) => (window as any).film(n, 99), Math.min(15, total - done)) as string[]; shots.forEach((s, i) => { writeFileSync(`${dir}/${name}/${String(done + i).padStart(4, '0')}.jpg`, Buffer.from(s.split(',')[1]!, 'base64')); }); }
+  await page.close();
+};
+try { const queue = [...jobs]; await Promise.all([0, 1].map(async () => { for (let job = queue.shift(); job; job = queue.shift()) await one(job); })); }
+finally { await browser.close(); await server.close(); }

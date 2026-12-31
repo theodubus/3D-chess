@@ -1,0 +1,10 @@
+# Réponse humaine donnée dans la conversation, consignée par l'agent avec
+# le texte exact de l'humain (`citation`). Relue avec le diff.
+# Elle porte sur le texte exact de D-0024-compter-le-coussinet-du-pouce-a-part-du-creux-de-l.md, dont l'empreinte suit.
+reponse = "valider"
+texte = ""
+par = "Théo"
+date = "2026-12-31"
+canal = "conversation"
+citation = "Valider D0024"
+empreinte = "sha256:dec1b0187ed6f969e5936e12ca58b1bb4388f4329cb9dca1a343226c5fab3930"

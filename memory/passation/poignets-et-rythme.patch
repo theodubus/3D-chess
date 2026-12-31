@@ -1,0 +1,607 @@
+diff --git a/probe/explore.ts b/probe/explore.ts
+new file mode 100644
+index 0000000..1c1fdde
+--- /dev/null
++++ b/probe/explore.ts
+@@ -0,0 +1,41 @@
++import { MathUtils } from 'three';
++import { loadPlayerModel } from '../test/player-model';
++import { SeatedTable } from '../test/seated-table';
++import { EXAMPLES } from '../src/game/examples';
++import { readPgn } from '../src/game/pgn';
++import { Playback } from '../src/game/playback';
++import { STEP_SECONDS } from '../src/game/steps';
++const CASES: Record<number, string[]> = { 0: ['41 black-pawn', '34 white-pawn'], 1: ['40 white-rook', '31 black-pawn'], 3: ['18 black-pawn'] };
++export async function probe(index: number) {
++  if (!CASES[index]) return [];
++  const game = readPgn(EXAMPLES[index]!.pgn);
++  const table = new SeatedTable(await loadPlayerModel(), game.start);
++  const { play } = table; const playback = new Playback(play, game);
++  const out: any[] = [];
++  const rank = new Map(game.plies.map((p, i) => [p, i + 1]));
++  (globalThis as any).explore = (places: any[]) => {
++    const now = (rank.get(playback.ply!) ?? 0) + ((play as any).foreseen ? 1 : 0);
++    const key = `${now} ${(globalThis as any).holdMesh}`;
++    if (!CASES[index]!.includes(key)) return;
++    const main = places.filter((p) => p.main);
++    for (const [name, place] of [['prend', main[0]], ['quart', main[3]], ['milieu', main[6]], ['pose', main.at(-1)]] as const) {
++      const all: any[] = [];
++      for (const up of [0, 0.008]) for (const roll of [0, -0.4, 0.4]) for (const bow of [0, 12]) for (const twist of [0, -0.3, 0.3])
++        for (const dive of [0.1, 0.3, 0.5, 0.7, 0.9, 1.1]) for (const yaw of [-1.4, -1.05, -0.7, -0.35, 0, 0.35, 0.7, 1.05, 1.4]) for (const elbow of [-1.05, -0.7, -0.35, 0, 0.35, 0.7]) {
++          const grasp = { dive, yaw, elbow, roll, bow, twist, up };
++          const { sum, strain } = place.attempt({ take: grasp, put: grasp, turning: [0, 1] }, 0.04);
++          all.push({ grasp, sum, strain: MathUtils.radToDeg(strain) });
++        }
++      const kinds: Record<string, (x: any) => boolean> = {
++        'main+coude': (x) => !x.roll && !x.bow && !x.twist && !x.up, '+haut': (x) => !x.roll && !x.bow && !x.twist, '+roulis': (x) => !x.bow && !x.twist && !x.up, '+dos': (x) => !x.roll && !x.twist && !x.up, '+tourne': (x) => !x.roll && !x.bow && !x.up, 'tout': () => true };
++      out.push({ at: `${index}/${key} ${name}`, best: Object.fromEntries(Object.entries(kinds).map(([k, f]) => [k, [0.0005, 0.002, 0.005, 0.01, 0.02, 0.039].map((most) => {
++        const b = all.filter((x) => x.sum <= most && f(x.grasp)).sort((a, b) => a.strain - b.strain)[0];
++        return b ? `${b.strain.toFixed(0)}°${most === 0.005 ? ' ' + Object.values(b.grasp).join('/') : ''}` : '—'; }).join(' | ')])) });
++    }
++  };
++  const last = Math.max(...CASES[index]!.map((x) => parseInt(x)));
++  playback.play();
++  while ((playback.moving || play.busy) && (rank.get(playback.ply!) ?? 0) <= last) { playback.advance(STEP_SECONDS); table.live(); }
++  return out;
++}
++export function report(rows: any[]) { console.log('somme traversée <= 0,5 | 2 | 5 (pique/tourne/coude/roulis/dos/buste/haut) | 10 | 20 | 39 mm'); for (const { at, best } of rows) { console.log(at); for (const [k, v] of Object.entries(best)) console.log('   ', k.padEnd(11), v); } }
+diff --git a/probe/pace.ts b/probe/pace.ts
+new file mode 100644
+index 0000000..cad4ed5
+--- /dev/null
++++ b/probe/pace.ts
+@@ -0,0 +1,38 @@
++import { loadPlayerModel } from '../test/player-model';
++import { SeatedTable } from '../test/seated-table';
++import { EXAMPLES } from '../src/game/examples';
++import { readPgn } from '../src/game/pgn';
++import { Playback } from '../src/game/playback';
++import { STEP_SECONDS } from '../src/game/steps';
++export async function probe(index: number) {
++  const game = readPgn(EXAMPLES[index]!.pgn);
++  const table = new SeatedTable(await loadPlayerModel(), game.start);
++  const { play } = table; const playback = new Playback(play, game); playback.play();
++  const out: any[] = []; let cur: any; let last: any;
++  const seen = new Map(game.plies.map((p, i) => [p, i + 1]));
++  while (playback.moving || play.busy) {
++    playback.advance(STEP_SECONDS); table.live();
++    const lead = (play as any).lead; const ply = playback.ply;
++    const key = lead ? `${seen.get(ply!)}|${lead.held ? 'porte' : 'va'}|${lead.mesh.name}` : undefined;
++    if (key !== cur?.key) {
++      cur = key ? { key, game: index, ply: seen.get(ply!), at: `${ply!.number}${ply!.color === 'w' ? '.' : '…'} ${ply!.san}`, held: lead.held, mesh: lead.mesh.name, steps: 0, length: 0, peak: 0, acc: 0, hold: lead.hold, side: lead.side } : undefined;
++      if (cur) out.push(cur); last = undefined;
++    }
++    if (!cur) continue;
++    const grip = lead.seat.posture[lead.side].grip.clone();
++    cur.steps += 1;
++    if (last) { const v = grip.distanceTo(last.grip) / STEP_SECONDS; cur.length += grip.distanceTo(last.grip); cur.peak = Math.max(cur.peak, v); last = { grip, v }; }
++    else last = { grip, v: 0 };
++  }
++  return out.map(({ steps, length, peak, ...r }) => ({ ...r, s: steps * STEP_SECONDS, m: length, mean: length / (steps * STEP_SECONDS), peak }));
++}
++export function report(rows: any[]) {
++  // Une prise : va, porte, va, porte.
++  const by = new Map<string, any[]>();
++  for (const r of rows) { const k = `${r.game}|${r.ply}`; by.set(k, [...(by.get(k) ?? []), r]); }
++  const caps = [...by.values()].filter((l) => l.filter((x) => x.held).length >= 2);
++  const f = (x: any) => `${x.s.toFixed(2)}s ${(100 * x.m).toFixed(0)}cm v${(100 * x.mean).toFixed(0)}/${(100 * x.peak).toFixed(0)}`;
++  const lines = caps.map((l) => ({ r: l[2] && l[3] ? l[2].peak / l[3].mean : 0, d: l[3]?.s ?? 0, t: `${l[0].game}/${l[0].ply} ${l[0].at.padEnd(12)} ${l.map((x) => (x.held ? '[' : '') + f(x) + (x.held ? ']' : '')).join('  ')}` }));
++  lines.sort((a, b) => b.d - a.d);
++  for (const { r, t } of lines) console.log(t, ' durée emport/attrape', '');
++}
+diff --git a/probe/profile.ts b/probe/profile.ts
+new file mode 100644
+index 0000000..1a95865
+--- /dev/null
++++ b/probe/profile.ts
+@@ -0,0 +1,28 @@
++import { loadPlayerModel } from '../test/player-model';
++import { SeatedTable } from '../test/seated-table';
++import { EXAMPLES } from '../src/game/examples';
++import { readPgn } from '../src/game/pgn';
++import { Playback } from '../src/game/playback';
++import { STEP_SECONDS } from '../src/game/steps';
++export async function probe(index: number) {
++  const game = readPgn(EXAMPLES[index]!.pgn);
++  const table = new SeatedTable(await loadPlayerModel(), game.start);
++  const { play, pieces } = table; const playback = new Playback(play, game); playback.play();
++  const out: any[] = []; const seen = new Map<any, any>(); const rank = new Map(game.plies.map((p, i) => [p, i + 1]));
++  while (playback.moving || play.busy) {
++    playback.advance(STEP_SECONDS); table.live();
++    const lead = (play as any).lead; if (!lead?.held) continue;
++    const c = (pieces as any).carrying.find((x: any) => x.mesh === lead.mesh); if (!c) continue;
++    const ply = playback.ply!;
++    let r = seen.get(c.carry);
++    if (!r) { r = { game: index, ply: rank.get(ply), at: `${ply.number}${ply.color === 'w' ? '.' : '…'} ${ply.san}`, mesh: c.mesh.name, rise: c.carry.rise, fall: c.carry.fall, lift: c.carry.lift, v: [], from: c.carry.from.clone(), to: c.carry.to.clone() }; seen.set(c.carry, r); out.push(r); r.last = c.mesh.position.clone(); r.lastv = c.mesh.position.clone(); r.v = []; r.steps = c.steps; continue; }
++    r.v.push(c.mesh.position.distanceTo(r.last) / STEP_SECONDS); r.last = c.mesh.position.clone();
++  }
++  return out.map(({ last, lastv, from, to, ...r }) => ({ ...r, d: from.distanceTo(to) }));
++}
++export function report(rows: any[], args: string[]) {
++  const s = rows.map((r) => { const mean = r.v.reduce((a: number, b: number) => a + b, 0) / r.v.length; const peak = Math.max(...r.v); return { ...r, mean, peak, when: r.v.indexOf(peak) / r.v.length }; });
++  s.sort((a, b) => b.peak / b.mean - a.peak / a.mean);
++  for (const r of s.filter((x) => x.rise < 0.5 || x.fall < 0.5).slice(0, Number(args[0] ?? 40))) console.log(`${r.game}/${r.ply} ${r.at} ${r.mesh} montée ${r.rise} descente ${r.fall} haut ${(100 * r.lift).toFixed(0)}cm long ${(100 * r.d).toFixed(0)}cm ${(r.steps / 240).toFixed(2)}s v ${(100 * r.mean).toFixed(0)}/${(100 * r.peak).toFixed(0)} (${(r.peak / r.mean).toFixed(2)}) pic à ${(100 * r.when).toFixed(0)}% | ${Array.from({ length: 12 }, (_, i) => (100 * r.v[Math.floor((i + 0.5) / 12 * r.v.length)]).toFixed(0)).join(' ')}`);
++  console.log(rows.length, 'portés,', s.filter((x) => x.rise < 0.5 || x.fall < 0.5).length, 'raides');
++}
+diff --git a/probe/run.mjs b/probe/run.mjs
+new file mode 100644
+index 0000000..1b023e3
+--- /dev/null
++++ b/probe/run.mjs
+@@ -0,0 +1,18 @@
++import { fileURLToPath } from 'node:url';
++import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
++import { runnerImport } from 'vite';
++const root = fileURLToPath(new URL('..', import.meta.url));
++const load = async (file) => (await runnerImport(fileURLToPath(new URL(file, import.meta.url)), { root, configFile: false, logLevel: 'error' })).module;
++const [, , file, ...args] = process.argv;
++if (isMainThread) {
++  const games = args[0] && args[0] !== 'all' ? args[0].split(',').map(Number) : [0, 1, 2, 3, 4];
++  const all = await Promise.all(games.map((game) => new Promise((ok, ko) => {
++    const w = new Worker(new URL(import.meta.url), { argv: process.argv.slice(2), workerData: { game, args: args.slice(1) } });
++    w.once('message', ok); w.once('error', ko);
++  })));
++  const { report } = await load(file);
++  report(all.flat(), args.slice(1));
++} else {
++  const { probe } = await load(file);
++  parentPort.postMessage(await probe(workerData.game, workerData.args));
++}
+diff --git a/probe/wrist.ts b/probe/wrist.ts
+new file mode 100644
+index 0000000..fda3646
+--- /dev/null
++++ b/probe/wrist.ts
+@@ -0,0 +1,33 @@
++import { MathUtils } from 'three';
++import { loadPlayerModel } from '../test/player-model';
++import { SeatedTable } from '../test/seated-table';
++import { EXAMPLES } from '../src/game/examples';
++import { readPgn } from '../src/game/pgn';
++import { Playback } from '../src/game/playback';
++import { STEP_SECONDS } from '../src/game/steps';
++const g = (h: any) => `p${h.dive} t${h.yaw} c${h.elbow}${h.roll ? ` r${h.roll}` : ''}${h.bow ? ` d${h.bow}` : ''}${h.twist ? ` b${h.twist}` : ''}`;
++export async function probe(index: number) {
++  const game = readPgn(EXAMPLES[index]!.pgn);
++  const table = new SeatedTable(await loadPlayerModel(), game.start);
++  const { play } = table; const playback = new Playback(play, game); playback.play();
++  const out: any[] = []; const seen = new Map<any, any>(); const rank = new Map(game.plies.map((p, i) => [p, i + 1]));
++  let step = 0; const wide: number[] = []; (globalThis as any).widened = (ms: number) => { wide.push(ms); };
++  (globalThis as any).searched = (s: any) => { if (s.sum > 0.002) console.log(index, playback.ply?.san, (globalThis as any).holdMesh, 'traverse', (1000 * s.sum).toFixed(1), 'mm, poignet', MathUtils.radToDeg(s.strain).toFixed(0)); };
++  while (playback.moving || play.busy) {
++    playback.advance(STEP_SECONDS); table.live(); step += 1;
++    const lead = (play as any).lead; if (!lead?.held || step % 4) continue;
++    const ply = playback.ply!; play.pose();
++    let r = seen.get(lead);
++    if (!r) { r = { game: index, ply: rank.get(ply), at: `${ply.number}${ply.color === 'w' ? '.' : '…'} ${ply.san}`, mesh: lead.mesh.name, take: g(lead.hold.take), put: g(lead.hold.put), turning: lead.hold.turning.join('-'), leans: lead.hold.leans?.map((x: number) => x.toFixed(0)).join('→'), w: [] }; seen.set(lead, r); out.push(r); }
++    r.w.push(MathUtils.radToDeg(lead.seat.body.strainOf(lead.side)));
++  }
++  console.log(index, 'recherches élargies (ms) :', wide.map((x) => x.toFixed(0)).join(' '));
++  return out;
++}
++export function report(rows: any[], args: string[]) {
++  const s = rows.map((r) => ({ ...r, worst: Math.max(...r.w) })).sort((a, b) => b.worst - a.worst);
++  const most = Number(args[0] ?? 25);
++  for (const r of s.slice(0, most)) console.log(`${r.worst.toFixed(0)}° ${r.game}/${r.ply} ${r.at} ${r.mesh} | ${r.take} → ${r.put} (${r.turning}) dos ${r.leans} | ${Array.from({ length: 9 }, (_, i) => r.w[Math.round(i / 8 * (r.w.length - 1))].toFixed(0)).join(' ')}`);
++  const q = (p: number) => s[Math.floor(p * s.length)].worst.toFixed(0);
++  console.log(`${s.length} portés ; >50 : ${s.filter((x) => x.worst > 50).length}, >45 : ${s.filter((x) => x.worst > 45).length}, >40 : ${s.filter((x) => x.worst > 40).length}, >35 : ${s.filter((x) => x.worst > 35).length} ; médiane ${q(0.5)}, 1 sur 10 : ${q(0.1)}`);
++}
+diff --git a/src/scene/arm.ts b/src/scene/arm.ts
+index cc105d6..86ed498 100644
+--- a/src/scene/arm.ts
++++ b/src/scene/arm.ts
+@@ -28,6 +28,7 @@ export interface HandPosture {
+   chin: number;
+   /** De combien le dos reste penché au moins, en degrés, où que soit la main : 0 s'il ne fait que la suivre. */
+   lean: number;
++  twist?: number;
+ }
+ 
+ /** Une part du bras, arrondie aux deux bouts : d'un point à un autre, et son épaisseur. */
+diff --git a/src/scene/body.ts b/src/scene/body.ts
+index 7d09c1f..a654793 100644
+--- a/src/scene/body.ts
++++ b/src/scene/body.ts
+@@ -156,7 +156,7 @@ export class Body extends Group {
+    */
+   attempt(posture: Posture): void {
+     const wrists = this.wristsFor(posture);
+-    const yaw = clampSoft(this.yawFor(wrists));
++    const yaw = clampSoft(this.yawFor(wrists)) + (posture.right.twist ?? 0) + (posture.left.twist ?? 0);
+     const lean = this.leanFor(wrists, yaw, posture);
+     // Une inspiration redresse le dos d'un rien, et hausse les épaules.
+     const chest = this.bendBack(lean, yaw, BREATH.back * posture.breath);
+@@ -172,7 +172,7 @@ export class Body extends Group {
+   /** De combien le dos se penche dans cette posture, en degrés. */
+   leanOf(posture: Posture): number {
+     const wrists = this.wristsFor(posture);
+-    return this.leanFor(wrists, clampSoft(this.yawFor(wrists)), posture);
++    return this.leanFor(wrists, clampSoft(this.yawFor(wrists)) + (posture.right.twist ?? 0) + (posture.left.twist ?? 0), posture);
+   }
+ 
+   /**
+@@ -200,7 +200,7 @@ export class Body extends Group {
+   strainsFor(posture: Posture, side: Side, elbows: readonly number[]): number[] {
+     const { [side]: arm } = this.arms;
+     const wrists = this.wristsFor(posture);
+-    const yaw = clampSoft(this.yawFor(wrists));
++    const yaw = clampSoft(this.yawFor(wrists)) + (posture.right.twist ?? 0) + (posture.left.twist ?? 0);
+     const lean = this.leanFor(wrists, yaw, posture);
+     const chest = this.bendBack(lean, yaw);
+     return elbows.map((elbow) => {
+diff --git a/src/scene/carry.ts b/src/scene/carry.ts
+index cdce82e..7048120 100644
+--- a/src/scene/carry.ts
++++ b/src/scene/carry.ts
+@@ -22,13 +22,15 @@ export interface Carry {
+    * `EVERY` pas. Elle n'a ni rythme ni hauteur à elle.
+    */
+   pushed?: readonly number[];
++  /** Vrai si elle suit son chemin d'un seul élan, si raide que soit la montée. */
++  even?: boolean;
+ }
+ 
+ /** De combien en combien de pas on regarde ce que touche une pièce qu'on pousse : une image. */
+ export const EVERY = 4;
+ 
+ /** Un trajet préparé en entier : seul son chemin peut rester à dire, s'il est droit. */
+-type Plan = Carry & Required<Omit<Carry, 'way' | 'pushed'>>;
++type Plan = Carry & Required<Omit<Carry, 'way' | 'pushed' | 'even'>>;
+ 
+ /** La place que prend une pièce, d'où qu'on la tourne : un cylindre autour de son axe. */
+ export interface Extent {
+@@ -122,8 +124,46 @@ function shareAt(pushed: readonly number[], progress: number): number {
+   return share + (place - before) * ((pushed[before + 1] ?? share) - share);
+ }
+ 
+-/** Où est la pièce, et sa taille, à cette part du geste, de 0 à 1. */
++const GRAIN = 160;
++const paces = new WeakMap<Carry, Float64Array>();
++
++/** La longueur faite à chaque part du chemin, de 0 à 1. */
++function lengthsOf(carry: Carry): Float64Array {
++  const known = paces.get(carry);
++  if (known) return known;
++  const lengths = new Float64Array(GRAIN + 1);
++  let last = poseAt(carry, 0).position;
++  for (let index = 1; index <= GRAIN; index += 1) {
++    const { position } = poseAt(carry, index / GRAIN);
++    lengths[index] = (lengths[index - 1] ?? 0) + position.distanceTo(last);
++    last = position;
++  }
++  paces.set(carry, lengths);
++  return lengths;
++}
++
++function pacedAt(carry: Carry, progress: number): number {
++  const { rise = 0.5, fall = 0.5, even } = carry;
++  if (!even || (rise >= 0.5 && fall >= 0.5) || progress <= 0 || progress >= 1) return progress;
++  const lengths = lengthsOf(carry);
++  const x = 2 * progress - 1;
++  const gone = (0.5 + (0.5 * (x - 0.5 * x * Math.abs(x) ** 3 + x ** 7 / 7)) / (0.5 + 1 / 7)) * (lengths[GRAIN] ?? 0);
++  let [low, high] = [0, GRAIN];
++  while (high - low > 1) {
++    const middle = (low + high) >> 1;
++    if ((lengths[middle] ?? 0) <= gone) low = middle;
++    else high = middle;
++  }
++  const [from, to] = [lengths[low] ?? 0, lengths[high] ?? 0];
++  return (low + (to > from ? (gone - from) / (to - from) : 0)) / GRAIN;
++}
++
+ export function carryPose(carry: Carry, progress: number): { position: Vector3; scale: number } {
++  return poseAt(carry, pacedAt(carry, progress));
++}
++
++/** Où est la pièce, et sa taille, à cette part du geste, de 0 à 1. */
++function poseAt(carry: Carry, progress: number): { position: Vector3; scale: number } {
+   const { lift, rise = 0.5, fall = 0.5, scaleFrom, pushed } = carry;
+   if (pushed) return { position: along(carry, shareAt(pushed, progress)), scale: 1 };
+   // La pièce avance pendant qu'elle monte : une main ne lève pas d'abord, pour
+@@ -173,6 +213,7 @@ export function planCarry(
+   lowest = 0,
+   hand = HAND,
+   way?: Path,
++  even = false,
+ ): Plan {
+   const route = { from, to, way };
+   let lift = lowest;
+@@ -182,19 +223,27 @@ export function planCarry(
+     lift = Math.max(lift, topAt(at) - at.y + hand.clearance * MILLIMETRE);
+   }
+ 
+-  const arc = { ...route, lift, scaleFrom: 1, hand };
++  const arc = { ...route, lift, scaleFrom: 1, hand, even };
+   const steps = carrySteps(arc);
+   const middle = Math.floor(steps / 2);
+   const touches = (carry: Carry, first: number, last: number) => {
+-    for (let step = first; step <= last; step += 1) {
+-      const { position } = carryPose(carry, step / steps);
++    for (let step = 4 * first; step <= 4 * last; step += 1) {
++      const { position } = poseAt(carry, step / steps / 4);
+       if (position.y < topAt(position)) return true;
+     }
+     return false;
+   };
+   const rise = SHARES.find((share) => !touches({ ...arc, rise: share }, 0, middle));
+   const fall = SHARES.find((share) => !touches({ ...arc, fall: share }, middle, steps));
+-  return { ...arc, rise: rise ?? STEEPEST, fall: fall ?? STEEPEST };
++  const plan = { ...arc, rise: rise ?? STEEPEST, fall: fall ?? STEEPEST };
++  // Ses vrais pas ne tombent pas où l'on a regardé : un cheveu de trop, et il monte un peu plus raide.
++  const grazes = () => carryPath(plan).findIndex((at) => at.y < topAt(at));
++  for (let at = even ? grazes() : -1; at >= 0 && Math.min(plan.rise, plan.fall) > STEEPEST; at = grazes()) {
++    if (at < steps / 2) plan.rise = Math.max(STEEPEST, plan.rise - 0.01);
++    else plan.fall = Math.max(STEEPEST, plan.fall - 0.01);
++    paces.delete(plan);
++  }
++  return plan;
+ }
+ 
+ /**
+diff --git a/src/scene/grasp.ts b/src/scene/grasp.ts
+index b2e61fa..a988409 100644
+--- a/src/scene/grasp.ts
++++ b/src/scene/grasp.ts
+@@ -23,6 +23,10 @@ export interface Grasp {
+   yaw: number;
+   /** De combien le coude se lève : 0 à l'horizontale, -π/2 s'il pend. */
+   elbow: number;
++  roll?: number;
++  bow?: number;
++  twist?: number;
++  up?: number;
+ }
+ 
+ /** La prise la plus naturelle : la main plonge de quarante degrés, le coude bas. */
+@@ -34,10 +38,10 @@ export function turned(yaw: number, dive: number, roll = 0): Quaternion {
+ }
+ 
+ /** La main qui tient ce point de cette façon, vu du joueur. */
+-export function handAt(side: Side, grip: Vector3, { dive, yaw, elbow }: Grasp, held: number, open = 0): HandPosture {
++export function handAt(side: Side, grip: Vector3, { dive, yaw, elbow, roll = 0, twist = 0 }: Grasp, held: number, open = 0): HandPosture {
+   const sign = side === 'right' ? 1 : -1;
+   const toward = Math.atan2(sign * SHOULDER.x - grip.x, SHOULDER.z - grip.z);
+-  return { grip, turn: turned(0.6 * toward + sign * yaw, dive), flat: 0, fist: 0, open, held, elbow, behind: 0, chin: 0, lean: 0 };
++  return { grip, turn: turned(0.6 * toward + sign * yaw, dive, sign * roll), twist, flat: 0, fist: 0, open, held, elbow, behind: 0, chin: 0, lean: 0 };
+ }
+ 
+ /** Jusqu'où un point est enfoncé dans ce qui est sur la table, en mètres. */
+@@ -104,5 +108,6 @@ export function between(from: HandPosture, to: HandPosture, share: number): Hand
+     behind: mix(from.behind, to.behind),
+     chin: mix(from.chin, to.chin),
+     lean: mix(from.lean, to.lean),
++    twist: mix(from.twist ?? 0, to.twist ?? 0),
+   };
+ }
+diff --git a/src/scene/hold.ts b/src/scene/hold.ts
+index b2f7b5a..30a45cd 100644
+--- a/src/scene/hold.ts
++++ b/src/scene/hold.ts
+@@ -35,6 +35,10 @@ export interface Place {
+ // Les prises à essayer : la main plonge et tourne, puis le coude se lève, du plus bas au plus haut.
+ const HANDS = [0.25, 0.5, 0.8, 1.2].flatMap((dive) => [0, 0.35, -0.35, 0.7, -0.7, 1.1, -1.1].map((yaw) => ({ dive, yaw })));
+ const ELBOWS = [-1.05, -0.55, 0, 0.35] as const;
++const WIDE = ((globalThis as any).WIDE ?? { dives: [0.25, 0.5, 0.8, 1.1], yaws: [0, 0.35, -0.35, 0.7, -0.7, 1.05, -1.05, 1.4], rolls: [0, 0.4, -0.4], bows: [0, 12], twists: [0, 0.3, -0.3] }) as Record<string, number[]>;
++const WIDER = WIDE.dives!.flatMap((dive) => WIDE.yaws!.flatMap((yaw) => WIDE.rolls!.flatMap((roll) => WIDE.bows!.flatMap((bow) => WIDE.twists!.map((twist) => ({ dive, yaw, roll, bow, twist }))))));
++const WIDE_ELBOWS = [-1.05, -0.8, -0.55, -0.3, 0, 0.2, 0.35, 0.55];
++const BODY = { roll: 0.1, bow: 0.008, twist: 0.25 };
+ /** La plongée d'une main qui prend une pièce sans y penser. */
+ const RELAXED = 0.7;
+ 
+@@ -48,6 +52,7 @@ const COST = { bent: 3, strain: 0.15, elbow: 0.25, dive: 0.15, yaw: 0.1, turning
+ const FIRM = MathUtils.degToRad(42);
+ /** La boucle du poignet à partir de laquelle on cherche encore mieux, en mètres : plus courte, elle ne se remarque pas. */
+ const SHORT = 0.02;
++const WIDEN = MathUtils.degToRad((globalThis as any).WIDEN ?? 42);
+ // Ce qu'on tient pour rien, en mètres : bien moins que l'air que laisse la main autour d'elle.
+ const CLEAR = 0.0005;
+ 
+@@ -84,7 +89,7 @@ function bending(strain: number): number {
+ 
+ /** De combien deux prises diffèrent, en radians. */
+ function apart(one: Grasp, other: Grasp): number {
+-  return Math.abs(one.dive - other.dive) + Math.abs(one.yaw - other.yaw) + Math.abs(one.elbow - other.elbow);
++  return Math.abs(one.dive - other.dive) + Math.abs(one.yaw - other.yaw) + Math.abs(one.elbow - other.elbow) + Math.abs((one.roll ?? 0) - (other.roll ?? 0)) + Math.abs((one.twist ?? 0) - (other.twist ?? 0)) + 0.03 * Math.abs((one.bow ?? 0) - (other.bow ?? 0));
+ }
+ 
+ /**
+@@ -98,26 +103,50 @@ export function* seekHold(
+   loopOf: (hold: Hold) => number = () => 0,
+ ): Search<Hold> {
+   const search = new HoldSearch(places, last, loopOf);
++  yield* rounds(search, FIRM);
++  (globalThis as any).searched?.(search);
++  if (search.strain >= WIDEN || search.sum > ((globalThis as any).LOOSE ?? 0.004)) {
++    const began = performance.now();
++    search.widen();
++    yield* rounds(search, WIDEN);
++    (globalThis as any).widened?.(performance.now() - began);
++  }
++  return search.hold;
++}
++
++function* rounds(search: HoldSearch, firm: number): Search<void> {
+   for (let round = 0; round < ROUNDS; round += 1) {
+-    // Au tour suivant, chaque prise passe aussi là où les tenues d'avant ont buté, et la main tourne d'abord comme dans
+-    // la moins mauvaise.
+     const blocked = [...search.blocked];
+     const { turning: likely } = search.hold;
+     for (const turning of [...TURNINGS].sort((one, other) => Number(other === likely) - Number(one === likely))) {
+       yield* search.pairUp(turning, blocked);
+-      if (search.settles(FIRM, SHORT)) return search.hold;
++      if (search.settles(firm, SHORT)) return;
+     }
+     if (search.settles()) break;
+   }
+-  return search.hold;
+ }
+ 
++
+ /** Ce qu'une recherche a appris jusqu'ici, et la meilleure tenue. */
+ class HoldSearch {
+   private best: (Felt & { hold: Hold; loop: number; score: number; free: boolean }) | undefined;
+   /** Où une tenue a traversé quelque chose, entre les deux bouts. */
+   readonly blocked = new Set<Place>();
+   private tries = 0;
++  private hands: readonly Omit<Grasp, 'elbow'>[] = HANDS;
++  private elbows: readonly number[] = ELBOWS;
++
++  private most_tries = TRIES;
++
++  widen(): void {
++    this.most_tries = (globalThis as any).WTRIES ?? 1600;
++    this.hands = WIDER;
++    this.elbows = WIDE_ELBOWS;
++    this.strains.clear();
++    this.tries = 0;
++    this.blocked.clear();
++  }
++
+   /** L'angle du poignet à chaque endroit déjà regardé, pour chaque main et chaque coude. */
+   private readonly strains = new Map<Place, number[][]>();
+ 
+@@ -136,7 +165,19 @@ class HoldSearch {
+    * boucle de moins que cela, ou on a assez essayé. Aux deux bouts, aucune autre ne ferait mieux.
+    */
+   settles(strain = Infinity, loop = Infinity): boolean {
+-    if (this.tries > TRIES) return true;
++    if (this.tries > this.most_tries) return true;
++    return this.good(strain, loop);
++  }
++
++  get sum(): number {
++    return this.best?.sum ?? 0;
++  }
++
++  get strain(): number {
++    return this.best?.strain ?? 0;
++  }
++
++  good(strain = Infinity, loop = Infinity): boolean {
+     return this.best !== undefined && this.best.free && this.best.strain < strain && this.best.loop < loop;
+   }
+ 
+@@ -212,7 +253,7 @@ class HoldSearch {
+       const most = best[KEPT - 1]?.cost ?? Infinity;
+       if (easy >= most) break;
+       // La même main, le coude plus haut, ne ferait que prendre la place d'une autre.
+-      if (best.some((one) => one.sum < CLEAR && one.grasp.dive === grasp.dive && one.grasp.yaw === grasp.yaw)) continue;
++      if (best.some((one) => one.sum < CLEAR && one.grasp.dive === grasp.dive && one.grasp.yaw === grasp.yaw && one.grasp.roll === grasp.roll)) continue;
+       let [sum, strain] = [0, known];
+       const cost = () => easy + COST.touching * sum + bending(strain) - bending(known);
+       for (const place of [...places, ...blocked]) {
+@@ -237,21 +278,24 @@ class HoldSearch {
+     for (const place of looked) {
+       if (this.strains.has(place)) continue;
+       const found: number[][] = [];
+-      for (const hand of HANDS) {
++      for (const hand of this.hands) {
+         yield;
+-        found.push(place.strains({ ...hand, elbow: 0 }, ELBOWS));
++        found.push(place.strains({ ...hand, elbow: 0 }, this.elbows));
+       }
+       this.strains.set(place, found);
+     }
+-    const ranked = HANDS.flatMap((hand, row) =>
+-      ELBOWS.map((elbow, column): Ranked => {
++    const ranked = this.hands.flatMap((hand, row) =>
++      this.elbows.map((elbow, column): Ranked => {
+         const strain = Math.max(...looked.map((place) => this.strains.get(place)?.[row]?.[column] ?? 0));
+         const cost =
+           bending(strain) +
+           COST.strain * strain +
+           COST.elbow * (elbow - ELBOWS[0]) +
+           COST.dive * Math.abs(hand.dive - RELAXED) +
+-          COST.yaw * Math.abs(hand.yaw);
++          COST.yaw * Math.abs(hand.yaw) +
++          BODY.roll * Math.abs(hand.roll ?? 0) +
++          BODY.bow * (hand.bow ?? 0) +
++          BODY.twist * Math.abs(hand.twist ?? 0);
+         return { grasp: { ...hand, elbow }, sum: 0, strain, cost };
+       }),
+     );
+diff --git a/src/scene/pieces.ts b/src/scene/pieces.ts
+index b3c3f13..2219b5f 100644
+--- a/src/scene/pieces.ts
++++ b/src/scene/pieces.ts
+@@ -348,7 +348,7 @@ export class PieceSet extends Group {
+   /** Emporte cette pièce hors de l'échiquier ; `then`, ce qui commence alors. */
+   private carryAside(mesh: PieceMesh, then: () => void = () => undefined): void {
+     const { to, land } = this.wayOut(mesh);
+-    this.carry(mesh, this.planTo(to, mesh), () => {
++    this.carry(mesh, this.planTo(to, mesh, undefined, true), () => {
+       land();
+       then();
+     });
+@@ -442,8 +442,8 @@ export class PieceSet extends Group {
+     return carry;
+   }
+ 
+-  private planTo(to: Vector3, mesh: PieceMesh, way?: Path): Carry {
+-    return planCarry(mesh.position.clone(), to, this.topUnder(mesh.piece), 0, this.hand, way);
++  private planTo(to: Vector3, mesh: PieceMesh, way?: Path, even = false): Carry {
++    return { ...planCarry(mesh.position.clone(), to, this.topUnder(mesh.piece), 0, this.hand, way, even) };
+   }
+ 
+   /**
+diff --git a/src/scene/seat.ts b/src/scene/seat.ts
+index fd74bfb..5c78747 100644
+--- a/src/scene/seat.ts
++++ b/src/scene/seat.ts
+@@ -1,7 +1,7 @@
+ import type { Color } from 'chess.js';
+ import { MathUtils, type Quaternion, Vector3 } from 'three';
+ import { type Cover, type HandPosture, type Side, depthUnder, wristOf } from './arm';
+-import { type Body, CHIN, type Posture } from './body';
++import { type Body, CHIN, MOST_LEAN, type Posture } from './body';
+ import {
+   type Around,
+   type Barrier,
+@@ -319,7 +319,8 @@ export class Seat {
+ 
+   /** La main sur cette pièce, son pied posé là, dans le repère de la scène. */
+   private handOn(side: Side, mesh: PieceMesh, at: Vector3, grasp: Grasp, open = 0): HandPosture {
+-    return handAt(side, this.see(gripOf(mesh, at)), grasp, HOLDS[mesh.piece.type].radius, open);
++    const grip = this.see(gripOf(mesh, at)); grip.y += grasp.up ?? 0;
++    return handAt(side, grip, grasp, HOLDS[mesh.piece.type].radius, open);
+   }
+ 
+   /**
+@@ -380,6 +381,7 @@ export class Seat {
+   /** Comment la main tient le mieux cette pièce, de bout en bout de son trajet. */
+   private *holdFor(side: Side, mesh: PieceMesh): Search<Hold> {
+     const { pieces, body } = this;
++    (globalThis as any).holdMesh = mesh.name;
+     const around = this.watch(side);
+     const solids = pieces.solids(MARGIN, pieces.inAir);
+     const easy = this.handOn(side, mesh, mesh.position, EASY);
+@@ -391,14 +393,14 @@ export class Seat {
+     const leaned = this.leaned(side, mesh, moments);
+     const places = moments.map(({ after, at }, place): Along => {
+       const share = place / (moments.length - 1);
+-      const hand = (hold: Hold) => this.holdOn(side, mesh, at, leaned(hold), share, share % 1 === 0 ? 1 : 0);
++      const hand = (hold: Hold) => this.holdOn(side, mesh, at, hold.leans ? hold : leaned(hold), share, share % 1 === 0 ? 1 : 0);
+       const held = pieces.solid(mesh, at, -PINCHED);
+       // Où seront alors les autres ne se calcule qu'à l'essai : tous d'un coup, ils arrêteraient l'image.
+       const scene = () => around(reaching + after, (point) => Math.max(solids(point), held(point)));
+       return {
+         share,
+         main: place % finer === 0,
+-        strains: (grasp, elbows) => body.strainsFor({ ...scene().posture, [side]: hand(steady(grasp)) }, side, elbows),
++        strains: (grasp, elbows) => body.strainsFor({ ...scene().posture, [side]: hand(leaned(steady(grasp))) }, side, elbows),
+         attempt: (hold, enough) => {
+           const { posture, depth, others } = scene();
+           const sum = touch(body, { ...posture, [side]: hand(hold) }, side, depth, enough, others);
+@@ -439,10 +441,10 @@ export class Seat {
+     const now = this.body.leanOf(this.posture);
+     // La hauteur du coude n'y change rien : la même main sert à toutes.
+     const leanAt = (place: number, grasp: Grasp) => {
+-      const key = [place, grasp.dive, grasp.yaw].join();
++      const key = [place, grasp.dive, grasp.yaw, grasp.roll ?? 0, grasp.twist ?? 0].join();
+       const lean = known.get(key) ?? this.leanFor(side, this.handOn(side, mesh, moments.at(place)?.at ?? mesh.position, grasp));
+       known.set(key, lean);
+-      return lean;
++      return Math.min(MOST_LEAN, lean + (grasp.bow ?? 0));
+     };
+     return (hold) => {
+       const [from, to] = [leanAt(0, hold.take), leanAt(-1, hold.put)];
