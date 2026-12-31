@@ -1,0 +1,10 @@
+<!-- socle: couche=backlog zone=publique -->
+# T-0060 — Déposer dans la conversation la version gratuite des Universal Base Characters de Quaternius
+
+> statut : ouvert · origine : J-2026-12-31-S · besoin : B-0031 · lu : backlog@0eee8cb0 · pour : humain
+
+Le fichier se télécharge sur <https://quaternius.itch.io/universal-base-characters>, version gratuite ; le site demande une vérification de navigateur qu'une session ne contourne pas. Facultatif : sans lui, les mannequins restent (D-0027).
+
+## Fait quand
+
+- [ ] le fichier est dans une conversation du projet, ou Théo dit qu'il garde les mannequins

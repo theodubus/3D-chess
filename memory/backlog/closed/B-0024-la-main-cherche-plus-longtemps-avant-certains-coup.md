@@ -1,7 +1,7 @@
 <!-- socle: couche=backlog zone=publique -->
 # B-0024 — La main cherche plus longtemps avant certains coups sur un processeur lent
 
-> statut : ouvert · origine : J-2026-12-30-Q · lu : backlog@bd40856e · réserve : l'écart est réduit de moitié depuis L-0021 et Théo n'en a pas parlé ; à ranger dans le jalon du niveau 3 à son ouverture, ou à écarter s'il ne le gêne pas · trié : L-0021
+> statut : abandonné · origine : J-2026-12-30-Q · lu : backlog@bd40856e · ref : D-0027
 
 Relevé par la relecture du lot L-0015, page construite, processeur ralenti quatre fois. En simulant la boucle de la page sur les cinq parties, l'attente par
 demi-coup passe de 0,38 à 0,54 seconde en moyenne, et 28 demi-coups sur 187 attendent plus d'une seconde, contre 9 avant. Le pire, 9… fxe6 de Deep Blue, dure 8,0
