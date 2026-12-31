@@ -1,7 +1,7 @@
 <!-- socle: couche=backlog zone=publique -->
 # T-0049 — La pièce prise s'emporte d'un seul élan, sans bond au départ
 
-> statut : ouvert · origine : J-2026-12-31-K · besoin : B-0004 · lu : backlog@8ce20f01
+> statut : fait · origine : J-2026-12-31-K · besoin : B-0004 · lu : backlog@8ce20f01 · ref : ce commit
 
 Une pièce prise, serrée entre ses voisines, monte presque droit : `planCarry`, dans `src/scene/carry.ts`, lui donne alors une montée raide, faite parfois en 14 à 20 % du temps au lieu de la moitié. Elle bondit, s'arrête presque, puis repart. Théo l'a vu à 20… Nxe7 de la Toujours verte.
 

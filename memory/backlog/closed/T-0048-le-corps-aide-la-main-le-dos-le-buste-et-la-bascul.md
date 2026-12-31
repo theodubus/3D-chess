@@ -1,7 +1,7 @@
 <!-- socle: couche=backlog zone=publique -->
 # T-0048 — Le corps aide la main : le dos, le buste et la bascule de la main redressent un poignet qui se casserait
 
-> statut : ouvert · origine : J-2026-12-31-K · besoin : B-0004 · lu : backlog@8ce20f01
+> statut : fait · origine : J-2026-12-31-K · besoin : B-0004 · lu : backlog@8ce20f01 · ref : ce commit
 
 La recherche d'une prise ne joue aujourd'hui que sur la main et quatre hauteurs du coude. Quand la meilleure casse encore le poignet, ou frôle ses voisines, elle essaie aussi : le dos penché un peu plus, le buste tourné, la main basculée vers le pouce ou vers le petit doigt, et des coudes plus fins. Idée de Théo (J-2026-12-31-K). **L'aperçu est approuvé** (C-0002@951db37f, D-0025), avec un retour : à 20… Nxe7, l'ancien geste.
 

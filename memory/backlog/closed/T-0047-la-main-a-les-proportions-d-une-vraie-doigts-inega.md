@@ -1,7 +1,7 @@
 <!-- socle: couche=backlog zone=publique -->
 # T-0047 — La main a les proportions d'une vraie : doigts inégaux, pouce plus court, bosse à sa base
 
-> statut : ouvert · origine : J-2026-12-31-A · besoin : B-0004 · lu : backlog@26898039
+> statut : fait · origine : J-2026-12-31-A · besoin : B-0004 · lu : backlog@26898039 · ref : ce commit
 
 **Tout est choisi** (journal du 31 décembre) : la main de mannequin corrigée, son coussinet, la paume de degré 3, le pli entre le pouce et l'index corrigé, et les doigts tels quels. Théo accepte la licence MIT du volume repris de la main de WebXR (D-0023) : son texte entre dans le dépôt, avec sa source dans `ASSETS.md`. La greffe entière est écartée ; elle reste possible au niveau 3, si le corps devient réaliste, et l'aperçu ne l'a pas jugée équitablement, ses doigts pliés deux fois trop.
 
@@ -44,7 +44,7 @@ Les deux scripts ont leurs chemins en dur, vers un dossier temporaire disparu : 
 
 ## Fait quand
 
-- [ ] la main choisie par Théo est sur les deux joueurs, sa licence et sa source dans `ASSETS.md`
-- [ ] un test tient ses proportions, des deux mains ; il échoue sur le modèle d'avant
-- [ ] la main posée touche le bois, celle qui prend une pièce la touche, et les cinq parties entières passent
-- [ ] elle ressemble à l'aperçu choisi, regardée posée, en train de prendre une pièce, et sous le menton
+- [x] la main choisie par Théo est sur les deux joueurs, sa licence et sa source dans `ASSETS.md`
+- [x] un test tient ses proportions, des deux mains ; il échoue sur le modèle d'avant
+- [x] la main posée touche le bois, celle qui prend une pièce la touche, et les cinq parties entières passent
+- [x] elle ressemble à l'aperçu choisi, regardée posée, en train de prendre une pièce, et sous le menton
