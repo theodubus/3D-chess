@@ -1,7 +1,7 @@
 <!-- socle: couche=backlog zone=publique -->
 # B-0004 — Deux personnages assis jouent la partie à la main
 
-> statut : ouvert · origine : J-2026-12-29-B · lu : backlog@e3b0c442 · après : B-0003, B-0005, B-0019
+> statut : fait · origine : J-2026-12-29-B · lu : backlog@e3b0c442 · après : B-0003, B-0005, B-0019 · ref : D-0026
 
 D'abord les deux personnages assis et au repos, qui respirent et regardent le plateau ;
 puis le bras qui va chercher la pièce, qui suit la main. Les critères de fin se fixent
@@ -46,4 +46,4 @@ Les trois premières cases sont les critères de Théo pour passer à la suite (
 - [x] les deux joueurs jouent une partie entière à la main, sans que rien ne se traverse
 - [x] celui qui attend respire et regarde l'échiquier
 - [x] le bras gauche ne reste pas figé
-- [ ] Théo a validé le lien
+- [x] Théo a validé le lien (D-0026)

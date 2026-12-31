@@ -24,3 +24,17 @@ l'humain, une demande qu'il a validée, lève une consigne.
 > statut : en vigueur · source : J-2026-12-31-B · date : 2026-12-31
 
 > « Puis en vrai au dela de ça, au lieu de tâtonner autant, y'a pas des meilleures façons ou theorie/assets/choses connues/connaissances qu'on pourrait réutiliser pour faire bien direct ? On doit pas être les premiers à chercher à faire une main réaliste en 3D J'ai l'impression qu'on réinvente la roue par tatonnement »
+
+## C-0004 — Montrer chaque idée du niveau 3 en aperçu avant tout travail lourd, et ne la tenir pour validée qu'une fois vue
+
+> statut : en vigueur · source : J-2026-12-31-S · date : 2026-12-31
+
+> « Mais avant de rentrer dans le jeu (ou meme de faire du travail lourd) je veux chaque truc en préview
+>
+> Les idees semblent bonnes mais pour une validation finale j'ai besoin de voir »
+
+## C-0005 — Une seule chose à la fois : l'aperçu, les retours, l'accord de Théo, le code, puis la suivante
+
+> statut : en vigueur · source : J-2026-12-31-W · date : 2026-12-31
+
+> « on se fixe un truc a implementer (gestes, style de pendue, mode POV, décor, vêtements, etc) et un seul, toi tu travailles sur des appercus en artifact ou photo, tu me montres, on itère et une fois validé on implemente puis on passe a la suite »

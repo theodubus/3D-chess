@@ -1,0 +1,10 @@
+# Réponse humaine donnée dans la conversation, consignée par l'agent avec
+# le texte exact de l'humain (`citation`). Relue avec le diff.
+# Elle porte sur le texte exact de D-0029-le-decoupage-du-niveau-3-en-quatre-blocs-une-chose.md, dont l'empreinte suit.
+reponse = "valider"
+texte = ""
+par = "Théo"
+date = "2026-12-31"
+canal = "conversation"
+citation = "> mais on n'y apporte pas un nouveau modèle 3D ni un geste inédit.\n\nOui ça me va très bien, on reste basé sur les gestes et personnages, mais ducoup a terme il faudra une bibliothèque assez riche (vêtements, accessoires, etc) l'enrichissement peut venir dans un second temps, une collection plus simple au départ peut convenir \n\nVenir avec son moteur : oui c'est a part, c'est meme dans un jalon a part je dirais ? Tout comme pouvoir connecter notre ui avec des partie lichess bot, je sais pas si c'est possible mais envisager ça pourrait faire partie du meme jalon, on verra tout ça plus tard \n\nLe découpage me va, assuré toi que ce soit bien découpé et clair en backlog\n\nPuis une fois que tout est bon je continuerai en nouvelle session"
+empreinte = "sha256:b41702700bfba9f7906b39be3087a472a940c352bde2ba5ea0747e00691f5a13"

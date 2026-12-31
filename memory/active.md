@@ -5,10 +5,12 @@ Réécrit au fil du travail et borné. Ce qui en sort s'archive dans le journal.
 
 ## En cours
 
-Aucun lot. La main corrigée, les poignets que le corps redresse et la pièce emportée d'un seul élan (L-0020, L-0021) sont faits et relus ; ils se publient par la pull request 29, sa CI verte. Théo a approuvé tous ces gestes sur aperçu (D-0024, D-0025). Il n'a pas encore dit si le niveau 2 lui convient : la question part avec le lien.
+L-0023, deux choses de front. Le salon seul, en aperçu (T-0061) : la page se fait dans une copie jetable, sa lumière cuite d'avance, trois ambiances de la même pièce. Le balayage de mutation (T-0050) : il démarre, et un balayage entier tourne dans la CI (exécution 53000971835).
+
+Le niveau 3 avance une étape à la fois (C-0005@8bdf81b2) ; JA-0003 en dit la règle. Les deux pages privées du 31 décembre restent en ligne (J-2026-12-31-T, J-2026-12-31-U).
 
 ## Prochaines étapes
 
-1. Vérifier la page en ligne, donner le lien à Théo, et lui demander son accord sur le niveau 2. Avec son accord, clore B-0004 et JA-0002, puis la revue de cap.
-2. Le niveau 3 : écrire avec lui quand chaque étape est finie (D-0021), ouvrir le jalon, découper B-0023 dans l'ordre choisi (D-0019), et lui demander où placer le décor et ce qu'il veut comme son (D-0016). Les personnalités se font valider par lui avant de commencer (C-0001). B-0024 se trie alors.
-3. Les plafonds de mutation des seize modules neufs restent à mesurer : le balayage de la semaine les donne.
+1. Regarder l'aperçu du salon, le publier sur une page privée neuve, et donner le lien à Théo : rien d'autre à juger en même temps. Puis ses retours, son accord, le code, et la pendule.
+2. Lire le balayage quand il finit : recopier les plafonds mesurés dans les garde-fous, ou dire ce qui l'arrête, avant mardi 5 janvier, 3 h 23.
+3. Le personnage à visage, que Théo a téléchargé, se dépose à l'étape du corps, pas avant (T-0060).

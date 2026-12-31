@@ -1,0 +1,10 @@
+# Réponse humaine donnée dans la conversation, consignée par l'agent avec
+# le texte exact de l'humain (`citation`). Relue avec le diff.
+# Elle porte sur le texte exact de D-0026-le-niveau-2-te-convient-il-tel-qu-il-est-en-ligne.md, dont l'empreinte suit.
+reponse = "valider"
+texte = ""
+par = "Théo"
+date = "2026-12-31"
+canal = "conversation"
+citation = "oui je valide le niveau 2, on passe au niveau 3 \n(Dans une nouvelle session ?)"
+empreinte = "sha256:199293d70b82a678cdce51c5ca9866c2261fb3246659235e365a699c8fdac681"

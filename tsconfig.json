@@ -15,5 +15,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["src", "test", "vite.config.ts", "scripts/look/sheet-page.ts", "scripts/look/motion-game.ts"]
+  "include": ["src", "test", "vite.config.ts", "stryker.vitest.config.ts", "scripts/look/sheet-page.ts", "scripts/look/motion-game.ts"]
 }
