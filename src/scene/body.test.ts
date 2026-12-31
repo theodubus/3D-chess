@@ -1,8 +1,8 @@
-import { MathUtils, Quaternion, Vector3 } from 'three';
+import { Box3, MathUtils, Quaternion, Vector3 } from 'three';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
 import { describe, expect, it } from 'vitest';
 import { foldsOf } from '../../test/motion';
-import { boneAt, boneOf, loadPlayerModel, seeSkin, wristAt } from '../../test/player-model';
+import { boneAt, boneOf, boundInverse, loadPlayerModel, piecesOf, seeSkin, wristAt } from '../../test/player-model';
 import { type HandPosture, type Side, wristOf } from './arm';
 import { BOARD, BOARD_SIDE } from './board';
 import { Body, MOST_LEAN, type Posture } from './body';
@@ -319,6 +319,32 @@ describe('Body', () => {
         expect(widthOf(`thumb03${mark}`) / widthOf(`${finger}03${mark}`), `${finger}, ${mark}`).toBeGreaterThan(1.2);
       }
     }
+  });
+
+  it('a ses anneaux bruns là où ses doigts se plient, pouces compris', () => {
+    // Le modèle d'origine mettait ceux du pouce à douze et huit millimètres au-delà de ses articulations, et Théo a vu le
+    // premier « au début de la première phalange ». Ceux des quatre autres doigts en sont tous à moins de quatre.
+    const pieces = piecesOf(model);
+    const bones = ['thumb02', 'thumb03', ...['f_index', 'f_middle', 'f_ring', 'f_pinky'].flatMap((finger) => ['01', '02', '03'].map((rank) => finger + rank))];
+    const rings = new Set<unknown>();
+    for (const bone of Object.values(MARK).flatMap((mark) => bones.map((name) => name + mark))) {
+      const inverse = boundInverse(model, bone);
+      const seen = pieces.map(({ material, points }) => {
+        const box = new Box3().setFromPoints(points.map((point) => point.clone().applyMatrix4(inverse).multiplyScalar(1000)));
+        return { material, points, box, center: box.getCenter(new Vector3()) };
+      });
+      const nearest = (material: string, from: Vector3) =>
+        seen.filter((piece) => piece.material === material).sort((one, two) => one.center.distanceTo(from) - two.center.distanceTo(from))[0];
+
+      const ring = nearest('M_Joints', new Vector3());
+      rings.add(ring?.points);
+      expect(Math.abs(ring?.center.y ?? NaN), bone).toBeLessThan(4);
+      // L'anneau est ce que les coques claires laissent voir de sa boule : celle qui suit commence donc là aussi.
+      const shell = nearest('M_Main', new Vector3(0, 20, 0));
+      expect(shell?.box.min.y, bone).toBeGreaterThan(0);
+      expect(shell?.box.min.y, bone).toBeLessThan(7);
+    }
+    expect(rings.size).toBe(28);
   });
 
   it('ne plie aucun doigt plus qu’une vraie main, qu’elle tienne une pièce, s’ouvre pour la prendre ou porte le menton', () => {

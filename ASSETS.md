@@ -14,7 +14,9 @@
   seizième de millimètre, et tout est réduit de 8 %, à la taille d'un joueur d'un mètre soixante-huit.
 - **Ce qui en est changé** : les deux phalanges de chaque pouce, élargies du côté du dos de la main et de l'ongle, et aplaties
   au bout (ADR-0031). Le modèle leur donnait la largeur d'un doigt.
+  Leurs deux anneaux bruns, reculés de douze et huit millimètres jusque sur leurs articulations, avec le bord des coques
+  claires qui les entourent (ADR-0032).
 - **Poids** : 278 308 octets, au lieu de 6 671 104.
 - **Le refaire**, à l'octet près : `node scripts/models/player.ts <AnimationLibrary_Godot_Standard.glb>`, qui refuse une autre
-  source que celle-ci. Son empreinte : SHA-256 `13152b5d31d67e86c910d98c4f99abfe9c80213cd3f5565cb62aa44645ed38c2`.
+  source que celle-ci. Son empreinte : SHA-256 `0aeabadc4082909232cf08dd8f807cbecd9eac9ad5eefd36ae4ba70fabd1748a`.
 - Ses couleurs se choisissent dans `src/scene/players.ts`, pas dans le fichier.
