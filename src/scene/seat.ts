@@ -26,8 +26,8 @@ const SIDES = ['right', 'left'] as const;
 
 const LAID = { flat: 1, fist: 0, open: 0.3, held: 0.008, behind: 0, chin: 0, lean: 0 };
 /**
- * Comment se tourne une main posée, de tant vers la gauche. Elle penche un peu vers le petit doigt : à plat, la racine du
- * pouce descend plus bas que la paume, et la porterait seule.
+ * Comment se tourne une main posée, de tant vers la gauche. Elle penche un peu vers le petit doigt : le coussinet du pouce,
+ * qui la porte, descend plus bas que l'autre bord de la paume.
  */
 function laidTurn(side: Side, yaw: number): Quaternion {
   return turned(yaw, 0, side === 'right' ? -0.06 : 0.06);
@@ -69,8 +69,8 @@ const PLACES: Record<Place, HandPosture> = { edge: REST.left, side: SIDE_REST, c
  * table, et le pouce le dépasse.
  */
 export const RETREAT: Record<Side, HandPosture> = {
-  right: { ...REST.right, grip: REST.right.grip.clone().setZ(0.395) },
-  left: { ...REST.left, grip: REST.left.grip.clone().setZ(0.389) },
+  right: { ...REST.right, grip: REST.right.grip.clone().setZ(0.381) },
+  left: { ...REST.left, grip: REST.left.grip.clone().setZ(0.374) },
 };
 // De combien le dos se penche au repos, puis sur sa main, en degrés, et à partir d'où il passe au-dessus
 // de l'autre main.

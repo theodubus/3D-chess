@@ -33,8 +33,8 @@ installé. `npm run look:motion` mesure, sans rien dessiner, tous les mouvements
 d'exemple, et nomme les pires demi-coups : à lancer avant de montrer une nouvelle version. Leurs options sont dans
 `.claude/skills/regarder-le-rendu/SKILL.md`.
 
-Le corps des joueurs vient d'un modèle de Quaternius, dans le domaine public : `ASSETS.md` dit d'où il vient et comment
-le refaire. S'il ne se charge pas, les pièces se déplacent seules.
+Le corps des joueurs vient d'un modèle de Quaternius, dans le domaine public, et la forme de leurs paumes d'une main de WebXR,
+sous licence MIT : `ASSETS.md` dit d'où ils viennent et comment refaire le fichier. S'il ne se charge pas, les pièces se déplacent seules.
 
 Licence : [AGPL-3.0-or-later](LICENSE). Celles du code embarqué dans la page sont publiées
-avec elle, dans `licences.txt`, et celles du moteur dans `engine/licences.txt`.
+avec elle, dans `licences.txt`, et celles du moteur dans `engine/licences.txt` ; celle du modèle des joueurs est dans le modèle.
