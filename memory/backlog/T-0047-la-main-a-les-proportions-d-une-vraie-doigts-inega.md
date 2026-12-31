@@ -3,31 +3,34 @@
 
 > statut : bloqué · origine : J-2026-12-31-A · besoin : B-0004 · lu : backlog@26898039
 
-**Attend le choix de Théo** sur l'aperçu du 31 décembre (C-0002) : 1, ne rien changer ; 2, les doigts inégaux ; 3, avec le pouce plus court ; 4, avec la bosse en plus, ce que l'agent recommande.
+**Attend le choix de Théo** sur le second aperçu du 31 décembre (C-0002, C-0003) : greffer la main de WebXR, ce que l'agent recommande, ou garder la main de mannequin et en corriger les proportions. La greffe demande aussi son accord sur la licence : le cadrage veut des modèles CC0, celui-ci est MIT, libre aussi, mais son texte doit rester avec lui.
 
-Mesuré sur commit:4cd503a, de l'articulation à la paume jusqu'au bout, en part du majeur :
+De la première articulation au bout, en part du majeur ; le modèle, puis trois mains mesurées dans leurs fichiers, puis les chiffres donnés à Théo par un autre agent :
 
-| | modèle | vraie main | aperçu |
-| --- | --- | --- | --- |
-| index | 99 % | 90 % | 91 % |
-| annulaire | 95 % | 95 % | 92 % |
-| auriculaire | 89 % | 77 % | 77 % |
-| pouce, de son premier anneau | 82 % | 63 % | 69 % |
-| premier os du pouce, dans la paume | 39 % | 50 % | 46 % |
+| | modèle, commit:4cd503a | WebXR | MyoSuite | MakeHuman | autre agent |
+| --- | --- | --- | --- | --- | --- |
+| index | 99 % | 94 % | 92 % | 87 % | 87 % |
+| annulaire | 95 % | 94 % | 90 % | 94 % | 86 % |
+| auriculaire | 89 % | 77 % | 80 % | 66 % | 66 % |
+| pouce, de son premier anneau | 82 % | 56 % | 59 % | 73 % | 61 % |
+| premier os du pouce, dans la paume | 39 % | 38 % | 39 % | 32 % | |
 
-Les vraies mains sont données de mémoire, la table n'ayant pas pu être lue : elles orientent, elles ne prouvent rien. Le pouce trop long et son articulation trop près du poignet sont donc un seul défaut : son os de la paume est trop court, ses phalanges trop longues.
+La racine du pouce est à 25 millimètres du poignet, contre 44 dans la main de WebXR mise à la même taille.
 
-L'aperçu, à refaire dans `scripts/models/player.ts` :
+## La greffe
 
-- chaque os garde ses dix premiers et ses dix derniers millimètres, et s'étire ou se raccourcit entre les deux, l'os suivant avec lui : index × 0,92, annulaire × 0,97, auriculaire × 0,86 ; pouce × 1,2 pour le premier os, × 0,84 pour les deux autres ;
-- les bases des doigts font un arc, la paume avec elles : majeur 2 millimètres plus loin, annulaire 2 plus près, auriculaire 5 ;
-- la bosse grossit la paume autour du premier os du pouce, jusqu'à 60 % vers son milieu ; elle y laisse deux petits plis, à lisser ;
-- dans `src/scene/arm.ts`, le bout du pouce posé va en [-0,060, -0,0422, -0,130] ; les doigts posés gardent leur corde, à la mesure de leur longueur.
+- **Source** : `@webxr-input-profiles/assets` 1.0.20 sur npm, `dist/profiles/generic-hand/left.glb` et `right.glb`, 2 314 triangles et 25 articulations chacune. Licence MIT, « Copyright (c) 2019 Amazon », lue dans le paquet. Empreintes SHA-256 : `bc67783144944ea1cda54d9247885825ea5fb9d4651469fe7d00be517a5c2b87` et `291790c14f7f88a7f9bd35330c47392ed8e8d395ae6728f4bb7089f1bc1f2b96`.
+- **Le script de l'aperçu** : `memory/passation/greffe-main-webxr.mjs.txt`, à reprendre dans `scripts/models/player.ts` puis à retirer. Il ôte l'ancienne main, pose la neuve sur le même os, et refait les os des doigts au repère que veut `src/scene/arm.ts`. Lancé avec l'échelle 0,9 et `{"reach":1.1,"hook":0.12,"taper":0.2}`.
+- **Ce qui reste à régler** : le poignet, dont un bord dépasse de l'avant-bras ; la place des doigts posés, encore un peu en griffe ; la pince, à refaire pour des doigts plus fins, qui ne touchent pas encore la pièce ; puis tous les gestes, à remesurer.
+- **Ce qui part avec** : les anneaux bruns de la main, et tout ce que `scripts/models/player.ts` fait au pouce (ADR-0031, ADR-0032). Les tests qui les décrivent n'auront plus d'objet : une demande à Théo avant d'y toucher.
 
-Rien n'a encore été essayé sur les gestes : des doigts plus courts changent toutes les prises, et toutes les parties sont à remesurer. Si une prise se casse, l'aperçu montre ce qui compte pour Théo, pas une valeur à tenir.
+## Sinon, la main de mannequin
+
+Le premier aperçu : index × 0,92, annulaire × 0,97, auriculaire × 0,86, les deux phalanges du pouce × 0,84 ; les bases des doigts en arc, majeur 2 millimètres plus loin, annulaire 2 plus près, auriculaire 5 ; une bosse autour du premier os du pouce ; le bout du pouce posé en [-0,060, -0,0422, -0,130]. Chaque os garde ses dix premiers et ses dix derniers millimètres. La racine du pouce est alors à avancer, et non son premier os à allonger.
 
 ## Fait quand
 
-- [ ] un test tient les proportions choisies par Théo, des deux mains ; il échoue sur le modèle d'avant
-- [ ] la main posée touche toujours le bois, et les cinq parties entières passent, aucune valeur attendue changée
-- [ ] la main posée ressemble à l'aperçu choisi, regardée des deux côtés, avec une main qui prend une pièce et une main sous le menton
+- [ ] la main choisie par Théo est sur les deux joueurs, sa licence et sa source dans `ASSETS.md`
+- [ ] un test tient ses proportions, des deux mains ; il échoue sur le modèle d'avant
+- [ ] la main posée touche le bois, celle qui prend une pièce la touche, et les cinq parties entières passent
+- [ ] elle ressemble à l'aperçu choisi, regardée posée, en train de prendre une pièce, et sous le menton

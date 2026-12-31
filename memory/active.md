@@ -5,7 +5,7 @@ Réécrit au fil du travail et borné. Ce qui en sort s'archive dans le journal.
 
 ## En cours
 
-Les anneaux du pouce sont en ligne (L-0019, pull request 27). Théo trouve encore la main peu naturelle : doigts trop égaux, pouce trop long. Il a reçu un aperçu en quatre étapes, et choisit avant tout code (C-0002, T-0047). Il n'a pas encore dit si le niveau 2 lui convient.
+Les anneaux du pouce sont en ligne (L-0019, pull request 27). Théo trouve encore la main peu naturelle, et demande de réutiliser ce qui existe (C-0003). Un aperçu lui montre la main libre de WebXR greffée sur les joueurs, contre celle d'aujourd'hui ; il choisit avant tout code (C-0002, T-0047). Il n'a pas encore dit si le niveau 2 lui convient.
 
 ## Prochaines étapes
 
