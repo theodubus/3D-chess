@@ -3,7 +3,7 @@
 
 > statut : bloqué · origine : J-2026-12-31-A · besoin : B-0004 · lu : backlog@26898039
 
-**Attend l'accord de Théo** pour mettre au propre la main de mannequin corrigée (C-0002). Vidéo vue, il la trouve « beaucoup plus » naturelle que la greffe de la main de WebXR (journal du 31 décembre) ; l'agent la recommande aussi. La greffe reste possible au niveau 3, si le corps devient réaliste : l'aperçu lui pliait les doigts deux fois trop, et ne la juge pas. Elle demanderait alors son accord sur la licence, MIT et non CC0.
+**Théo a choisi la main de mannequin corrigée** (journal du 31 décembre). Attend encore son accord sur le coussinet refait et sur les poses, montrés en aperçu (C-0002), et sur la licence : le volume du coussinet est repris de la main de WebXR, MIT et non CC0, dont le texte devrait alors rester avec le modèle. La greffe entière est écartée ; elle reste possible au niveau 3, si le corps devient réaliste, et l'aperçu ne l'a pas jugée équitablement, ses doigts pliés deux fois trop.
 
 De la première articulation au bout, en part du majeur ; le modèle, puis trois mains mesurées dans leurs fichiers, puis les chiffres donnés à Théo par un autre agent :
 
@@ -24,19 +24,21 @@ La racine du pouce est à 25 millimètres du poignet, contre 44 dans la main de 
 - **Ce qui reste à régler** : le poignet, où l'anneau brun perce la peau quand la main se penche ; la place des doigts posés, encore un peu en griffe ; la pince, à finir pour des doigts plus fins, qui frôlent la pièce ; puis tous les gestes, à remesurer.
 - **Ce qui part avec** : les anneaux bruns de la main, et tout ce que `scripts/models/player.ts` fait au pouce (ADR-0031, ADR-0032). Les tests qui les décrivent n'auront plus d'objet : une demande à Théo avant d'y toucher.
 
-## Sinon, la main de mannequin
+## La main de mannequin corrigée
 
-`memory/passation/main-mannequin.mjs.txt`, lancé avec la variante :
+Deux scripts, l'un après l'autre, à reprendre dans `scripts/models/player.ts`. D'abord `memory/passation/main-mannequin.mjs.txt`, avec la variante :
 
 ```json
-{"f_index":{"k":0.93,"v":[-4,-2,1]},"f_middle":{"k":1,"v":[1,1,0]},"f_ring":{"k":0.98,"v":[-1,-5,-2]},"f_pinky":{"k":0.84,"v":[-5,-8,-3]},"thumb":{"k":0.75,"m":1.08,"v":[-3,10,4]},"laidThumb":[-0.066,-0.0422,-0.130],"bump":0.45}
+{"f_index":{"k":0.93,"v":[-4,-2,1]},"f_middle":{"k":1,"v":[1,1,0]},"f_ring":{"k":0.98,"v":[-1,-5,-2]},"f_pinky":{"k":0.84,"v":[-5,-8,-3]},"thumb":{"k":0.75,"m":1.08,"v":[-3,10,4]},"laidThumb":[-0.074,-0.0422,-0.125],"bump":0}
 ```
 
-`k` est la longueur des phalanges, `m` celle du premier os du pouce, `v` le déplacement de la base du doigt, en millimètres, vers le dos de la main, vers l'avant et vers le pouce ; `bump` est la bosse. Reste à lisser le pli entre la bosse et la paume.
+`k` est la longueur des phalanges, `m` celle du premier os du pouce, `v` le déplacement de la base du doigt, en millimètres, vers le dos de la main, vers l'avant et vers le pouce. Puis `memory/passation/coussinet.mjs.txt`, avec `{"scale":1.05,"most":0.038}` : il coupe chaque triangle de la paume en seize, et porte le tour du premier os du pouce sur la surface de la main de WebXR.
 
-## La vidéo
+Reste à régler : une fente fine entre le coussinet et le bord de la paume quand la main pince ; le poids, 472 Ko au lieu de 278, que couper moins fin réduirait ; puis tous les gestes, à remesurer.
 
-`film.ts` et `film-page.ts`, dans `memory/passation/`, se posent dans `scripts/look/`, avec une copie de `sheet.html` qui charge `film-page.ts`. Deux rendus à la fois sur le même `node_modules` se bloquent.
+## La vidéo et les poses
+
+`film.ts` et `film-page.ts`, dans `memory/passation/`, se posent dans `scripts/look/`, avec une copie de `sheet.html` qui charge `film-page.ts` ; `poses.ts` et `poses-page.ts` de même, avec un `<canvas id="c">` : la main seule, en quatre poses, sous quatre angles ou qui tourne. Deux rendus à la fois sur le même `node_modules` se bloquent.
 
 ## Fait quand
 
