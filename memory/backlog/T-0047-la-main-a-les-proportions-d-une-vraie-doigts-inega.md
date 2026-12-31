@@ -20,13 +20,23 @@ La racine du pouce est à 25 millimètres du poignet, contre 44 dans la main de 
 ## La greffe
 
 - **Source** : `@webxr-input-profiles/assets` 1.0.20 sur npm, `dist/profiles/generic-hand/left.glb` et `right.glb`, 2 314 triangles et 25 articulations chacune. Licence MIT, « Copyright (c) 2019 Amazon », lue dans le paquet. Empreintes SHA-256 : `bc67783144944ea1cda54d9247885825ea5fb9d4651469fe7d00be517a5c2b87` et `291790c14f7f88a7f9bd35330c47392ed8e8d395ae6728f4bb7089f1bc1f2b96`.
-- **Le script de l'aperçu** : `memory/passation/greffe-main-webxr.mjs.txt`, à reprendre dans `scripts/models/player.ts` puis à retirer. Il ôte l'ancienne main, pose la neuve sur le même os, et refait les os des doigts au repère que veut `src/scene/arm.ts`. Lancé avec l'échelle 0,9 et `{"reach":1.1,"hook":0.12,"taper":0.2}`.
-- **Ce qui reste à régler** : le poignet, dont un bord dépasse de l'avant-bras ; la place des doigts posés, encore un peu en griffe ; la pince, à refaire pour des doigts plus fins, qui ne touchent pas encore la pièce ; puis tous les gestes, à remesurer.
+- **Le script de l'aperçu** : `memory/passation/greffe-main-webxr.mjs.txt`, à reprendre dans `scripts/models/player.ts` puis à retirer. Il ôte l'ancienne main, pose la neuve sur le même os, et refait les os des doigts au repère que veut `src/scene/arm.ts`. Lancé avec l'échelle 0,9 et `{"reach":1.1,"hook":0.12,"taper":0.5,"gap":-0.007}`.
+- **Ce qui reste à régler** : le poignet, où l'anneau brun perce la peau quand la main se penche ; la place des doigts posés, encore un peu en griffe ; la pince, à finir pour des doigts plus fins, qui frôlent la pièce ; puis tous les gestes, à remesurer.
 - **Ce qui part avec** : les anneaux bruns de la main, et tout ce que `scripts/models/player.ts` fait au pouce (ADR-0031, ADR-0032). Les tests qui les décrivent n'auront plus d'objet : une demande à Théo avant d'y toucher.
 
 ## Sinon, la main de mannequin
 
-Le premier aperçu : index × 0,92, annulaire × 0,97, auriculaire × 0,86, les deux phalanges du pouce × 0,84 ; les bases des doigts en arc, majeur 2 millimètres plus loin, annulaire 2 plus près, auriculaire 5 ; une bosse autour du premier os du pouce ; le bout du pouce posé en [-0,060, -0,0422, -0,130]. Chaque os garde ses dix premiers et ses dix derniers millimètres. La racine du pouce est alors à avancer, et non son premier os à allonger.
+`memory/passation/main-mannequin.mjs.txt`, lancé avec la variante :
+
+```json
+{"f_index":{"k":0.93,"v":[-4,-2,1]},"f_middle":{"k":1,"v":[1,1,0]},"f_ring":{"k":0.98,"v":[-1,-5,-2]},"f_pinky":{"k":0.84,"v":[-5,-8,-3]},"thumb":{"k":0.75,"m":1.08,"v":[-3,10,4]},"laidThumb":[-0.066,-0.0422,-0.130],"bump":0.45}
+```
+
+`k` est la longueur des phalanges, `m` celle du premier os du pouce, `v` le déplacement de la base du doigt, en millimètres, vers le dos de la main, vers l'avant et vers le pouce ; `bump` est la bosse. Reste à lisser le pli entre la bosse et la paume.
+
+## La vidéo
+
+`film.ts` et `film-page.ts`, dans `memory/passation/`, se posent dans `scripts/look/`, avec une copie de `sheet.html` qui charge `film-page.ts`. Deux rendus à la fois sur le même `node_modules` se bloquent.
 
 ## Fait quand
 
