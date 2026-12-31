@@ -1,0 +1,3268 @@
+diff --git a/apercu/scene/bake/crowd.ts b/apercu/scene/bake/crowd.ts
+new file mode 100644
+index 0000000..73d7eff
+--- /dev/null
++++ b/apercu/scene/bake/crowd.ts
+@@ -0,0 +1,84 @@
++// Les joueurs des tables du fond : trois poses du mannequin en pull, figées et allégées à deux mille triangles.
++import { readFileSync, writeFileSync } from 'node:fs';
++import { BufferAttribute, BufferGeometry, SkinnedMesh, Vector3 } from 'three';
++import { loadPlayerModel } from '../../../test/player-model';
++import { Body, type Posture } from '../../../src/scene/body';
++import { CHIN_REST, REST, SIDE_REST } from '../../../src/scene/seat';
++import { handAt, EASY } from '../../../src/scene/grasp';
++import { MIDDLE } from '../../../src/scene/habits';
++
++const CELL = 0.038;
++const bytes = (text: string) => { const b = Buffer.from(text, 'base64'); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength); };
++
++export async function bake() {
++  const baked = JSON.parse(readFileSync('apercu/scene/baked/garments.json', 'utf8'));
++  const model = await loadPlayerModel();
++  const body = new Body(model, {});
++  const parts: SkinnedMesh[] = [];
++  body.traverse((part) => { if (part instanceof SkinnedMesh) parts.push(part); });
++  const pieces: { mesh: SkinnedMesh; zone: number; index: ArrayLike<number> }[] = parts.map((mesh, rank) => ({ mesh, zone: (mesh.material as { name: string }).name === 'M_Joints' ? 1 : 0, index: new Uint16Array(bytes(baked.kept[rank])) }));
++  for (const [name, zone] of [['pull', 2], ['pantalon', 3]] as const) {
++    const g = new BufferGeometry();
++    g.setAttribute('position', new BufferAttribute(Float32Array.from(new Int16Array(bytes(baked[name].position)), (v) => v / 16384), 3));
++    g.setAttribute('skinIndex', new BufferAttribute(new Uint8Array(bytes(baked[name].joints)), 4));
++    g.setAttribute('skinWeight', new BufferAttribute(new Uint8Array(bytes(baked[name].weights)), 4, true));
++    const mesh = new SkinnedMesh(g);
++    parts[0]!.parent!.add(mesh);
++    mesh.bind(parts[0]!.skeleton, parts[0]!.bindMatrix);
++    pieces.push({ mesh, zone, index: new Uint16Array(bytes(baked[name].index)) });
++  }
++  const at = (x: number, z: number, lean = 10): Posture => ({ ...REST, lean, gaze: new Vector3(x, MIDDLE.y, z), breath: 0.4 });
++  const poses: Posture[] = [
++    at(0.02, 0),
++    { ...at(-0.05, -0.05, 18), left: CHIN_REST },
++    { ...at(0.05, 0.02), left: SIDE_REST, right: handAt('right', new Vector3(0.05, MIDDLE.y + 0.09, 0.02), EASY, 0.012) },
++  ];
++  const out = poses.map((pose, rank) => {
++    body.pose(pose);
++    body.updateMatrixWorld(true);
++    const cells = new Map<string, number>();
++    const sums: { at: Vector3; n: number; normal: Vector3; zone: number }[] = [];
++    const tris: number[] = [];
++    for (const { mesh, zone, index } of pieces) {
++      const count = mesh.geometry.getAttribute('position')!.count;
++      const bind = mesh.geometry.getAttribute('position')!;
++      const ids = new Int32Array(count);
++      const p = new Vector3();
++      for (let v = 0; v < count; v += 1) {
++        mesh.getVertexPosition(v, p).applyMatrix4(mesh.matrixWorld);
++        const shoe = zone < 2 && bind.getY(v) < 0.118 ? 4 : zone;
++        // Une main garde ses doigts : ses cases sont plus fines.
++        const cell = zone < 2 && Math.abs(bind.getX(v)) > 0.6 ? CELL * 0.62 : CELL;
++        const key = `${shoe > 1 ? shoe : 0} ${cell === CELL ? '' : 'm'}${[p.x, p.y, p.z].map((c) => Math.floor(c / cell)).join()}`;
++        let id = cells.get(key);
++        if (id === undefined) { id = sums.length; cells.set(key, id); sums.push({ at: new Vector3(), n: 0, normal: new Vector3(), zone: shoe }); }
++        sums[id]!.at.add(p); sums[id]!.n += 1; ids[v] = id;
++      }
++      for (let t = 0; t < index.length; t += 3) {
++        const [a, b, c] = [ids[index[t]!]!, ids[index[t + 1]!]!, ids[index[t + 2]!]!];
++        if (a !== b && b !== c && a !== c) tris.push(a, b, c);
++      }
++    }
++    for (const s of sums) s.at.divideScalar(s.n);
++    const seen = new Set<string>();
++    const index: number[] = [];
++    for (let t = 0; t < tris.length; t += 3) {
++      const [a, b, c] = [tris[t]!, tris[t + 1]!, tris[t + 2]!];
++      const key = [a, b, c].sort((x, y) => x - y).join();
++      if (seen.has(key)) continue;
++      seen.add(key);
++      const n = sums[b]!.at.clone().sub(sums[a]!.at).cross(sums[c]!.at.clone().sub(sums[a]!.at));
++      for (const id of [a, b, c]) sums[id]!.normal.add(n);
++      index.push(a, b, c);
++    }
++    console.log('pose', rank, sums.length, 'points', index.length / 3, 'triangles');
++    const b64 = (array: Int16Array | Uint16Array | Int8Array | Uint8Array) => Buffer.from(array.buffer).toString('base64');
++    return {
++      position: b64(Int16Array.from(sums.flatMap(({ at: p }) => p.toArray()), (v) => Math.round(v * 16384))),
++      normal: b64(Int8Array.from(sums.flatMap(({ normal }) => normal.normalize().toArray()), (v) => Math.round(v * 127))),
++      zone: b64(Uint8Array.from(sums, ({ zone }) => zone)),
++      index: b64(Uint16Array.from(index)),
++    };
++  });
++  writeFileSync('apercu/scene/baked/crowd.json', JSON.stringify(out));
++}
+diff --git a/apercu/scene/bake/furniture.ts b/apercu/scene/bake/furniture.ts
+new file mode 100644
+index 0000000..436efeb
+--- /dev/null
++++ b/apercu/scene/bake/furniture.ts
+@@ -0,0 +1,49 @@
++// Allège les meubles gardés du « Ultimate House Interior Pack » de Quaternius (CC0) : positions et normales entières, une
++// couleur par matière. Les fichiers d'origine se donnent en argument : le dossier OBJ de l'archive.
++import { readFileSync, writeFileSync } from 'node:fs';
++import { type Mesh, Vector3, Box3 } from 'three';
++import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
++
++const KEPT = ['Bookshelf', 'Couch_Small1', 'Couch_Small2', 'Light_Floor1', 'Light_Floor2', 'Light_Floor4', 'Houseplant_1', 'Houseplant_2', 'Houseplant_3', 'Houseplant_4', 'Houseplant_5', 'Houseplant_7', 'Drawer_1', 'Drawer_3', 'Curtains_Double', 'Window_Large1', 'Window_Large2', 'Fireplace', 'Door_2', 'Light_Desk', 'Light_Stand1', 'NightStand_1', 'Table_RoundSmall2', 'Carpet_1'];
++const b64 = (array: Int16Array | Int8Array) => Buffer.from(array.buffer, array.byteOffset, array.byteLength).toString('base64');
++
++export async function bake(dir: string) {
++  const out: Record<string, unknown> = {};
++  for (const name of KEPT) {
++    const group = new OBJLoader().parse(readFileSync(`${dir}/${name}.obj`, 'utf8'));
++    const box = new Box3().setFromObject(group);
++    const size = box.getSize(new Vector3());
++    const parts: { material: string; position: string; normal: string; scale: number }[] = [];
++    let triangles = 0;
++    group.traverse((object) => {
++      const mesh = object as Mesh;
++      if (!mesh.isMesh) return;
++      const { position, normal } = mesh.geometry.attributes as any;
++      const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
++      const groups = mesh.geometry.groups.length ? mesh.geometry.groups : [{ start: 0, count: position.count, materialIndex: 0 }];
++      const scale = 32000 / Math.max(...box.min.toArray().map(Math.abs), ...box.max.toArray().map(Math.abs));
++      const byName = new Map<string, { at: number[]; to: number[] }>();
++      for (const { start, count, materialIndex } of groups) {
++        const key = materials[materialIndex ?? 0]!.name;
++        const list = byName.get(key) ?? { at: [], to: [] };
++        byName.set(key, list);
++        for (let i = start; i < start + count; i += 1) {
++          list.at.push(position.getX(i), position.getY(i), position.getZ(i));
++          list.to.push(normal.getX(i), normal.getY(i), normal.getZ(i));
++        }
++      }
++      for (const [material, { at, to }] of byName) {
++        triangles += at.length / 9;
++        parts.push({ material, scale, position: b64(Int16Array.from(at, (v) => Math.round(v * scale))), normal: b64(Int8Array.from(to, (v) => Math.round(v * 127))) });
++      }
++    });
++    console.log(name, triangles, size.toArray().map((v) => v.toFixed(2)).join('×'), 'bas', box.min.toArray().map((v) => v.toFixed(2)).join(','), parts.map((p) => p.material).join(' '));
++    if (name === 'Bookshelf') {
++      const ys = new Map<string, number>();
++      group.traverse((o) => { const m = o as Mesh; if (!m.isMesh) return; const p = m.geometry.attributes.position as any; for (let i = 0; i < p.count; i += 1) ys.set(p.getY(i).toFixed(2), (ys.get(p.getY(i).toFixed(2)) ?? 0) + 1); });
++      console.log([...ys].sort((a, b) => +a[0] - +b[0]).map(([y, n]) => `${y}(${n})`).join(' '));
++    }
++    out[name] = parts;
++  }
++  writeFileSync('apercu/scene/baked/furniture.json', JSON.stringify(out));
++}
+diff --git a/apercu/scene/bake/garments.ts b/apercu/scene/bake/garments.ts
+new file mode 100644
+index 0000000..38769ed
+--- /dev/null
++++ b/apercu/scene/bake/garments.ts
+@@ -0,0 +1,485 @@
++// Taille les vêtements sur le mannequin, dans la pose où sa maille est liée à ses os (les bras en croix) : une surface
++// lisse à quelques millimètres du corps, qui bouche les fentes de ses articulations, coupée aux poignets, à la taille, au
++// col et aux chevilles, et menée par les mêmes os que la peau d'à côté.
++import { writeFileSync } from 'node:fs';
++import { MathUtils, type SkinnedMesh, Vector3 } from 'three';
++import { loadPlayerModel } from '../../../test/player-model';
++import { isSkinned } from '../../../src/scene/skeleton';
++
++const { smoothstep, clamp, lerp } = MathUtils;
++type Fn = (x: number, y: number, z: number) => number;
++
++let seed = 7;
++const random = () => {
++  seed = (seed * 16807) % 2147483647;
++  return seed / 2147483647;
++};
++
++interface Sample { at: Vector3; bone: string; weights: [number, number][] }
++
++const ARM = { y: 1.326, z: -0.0615 };
++const LEG = { x: 0.082 };
++
++function sampleSkin(meshes: SkinnedMesh[]): { samples: Sample[]; bones: string[] } {
++  const bones = meshes[0]!.skeleton.bones.map(({ name }) => name.replace('DEF-', ''));
++  const samples: Sample[] = [];
++  for (const { geometry } of meshes) {
++    const { position, skinIndex, skinWeight } = geometry.attributes as Record<string, any>;
++    const index = geometry.index!;
++    const [a, b, c] = [new Vector3(), new Vector3(), new Vector3()];
++    for (let t = 0; t < index.count; t += 3) {
++      const ids = [index.getX(t), index.getX(t + 1), index.getX(t + 2)];
++      [a, b, c].forEach((v, k) => v.fromBufferAttribute(position, ids[k]!));
++      if (Math.min(Math.abs(a.x), Math.abs(b.x), Math.abs(c.x)) > 0.72) continue;
++      const area = b.clone().sub(a).cross(c.clone().sub(a)).length() / 2;
++      const wanted = area / 9e-6;
++      const count = Math.floor(wanted) + (random() < wanted % 1 ? 1 : 0);
++      for (let n = 0; n < count; n += 1) {
++        let [u, v] = [random(), random()];
++        if (u + v > 1) [u, v] = [1 - u, 1 - v];
++        const shares = [1 - u - v, u, v];
++        const at = new Vector3().addScaledVector(a, shares[0]!).addScaledVector(b, u).addScaledVector(c, v);
++        const mixed = new Map<number, number>();
++        ids.forEach((id, k) => {
++          for (let s = 0; s < 4; s += 1) {
++            const w = skinWeight.getComponent(id, s) * shares[k]!;
++            if (w > 0) mixed.set(skinIndex.getComponent(id, s), (mixed.get(skinIndex.getComponent(id, s)) ?? 0) + w);
++          }
++        });
++        const weights = [...mixed].sort((one, other) => other[1] - one[1]);
++        samples.push({ at, bone: bones[weights[0]![0]]!, weights });
++      }
++    }
++  }
++  return { samples, bones };
++}
++
++/** Une forme tournée autour d'un axe, lue sur la peau : son rayon à chaque angle et à chaque hauteur, lissé, les fentes bouchées. */
++class Loft {
++  static readonly AROUND = 72;
++  private readonly rows: Float64Array[] = [];
++  constructor(points: { s: number; u: number; v: number }[], readonly from: number, to: number, readonly pitch = 0.006, close = 4, soft = 2) {
++    const count = Math.ceil((to - from) / pitch) + 1;
++    const raw = Array.from({ length: count }, () => new Float64Array(Loft.AROUND));
++    for (const { s, u, v } of points) {
++      const row = raw[Math.round((s - from) / pitch)];
++      if (!row) continue;
++      const k = Math.floor(((Math.atan2(v, u) / (2 * Math.PI) + 1) % 1) * Loft.AROUND);
++      row[k] = Math.max(row[k]!, Math.hypot(u, v));
++    }
++    // Un trou prend le rayon de ses voisins.
++    for (const row of raw) {
++      for (let pass = 0; pass < Loft.AROUND && row.some((r) => r === 0); pass += 1) {
++        const old = row.slice();
++        old.forEach((r, k) => { if (r === 0) row[k] = Math.max(old[(k + 1) % Loft.AROUND]!, old.at(k - 1)!); });
++      }
++    }
++    for (let i = 1; i < count; i += 1) if (raw[i]!.every((r) => r === 0)) raw[i] = raw[i - 1]!.slice();
++    for (let i = count - 2; i >= 0; i -= 1) if (raw[i]!.every((r) => r === 0)) raw[i] = raw[i + 1]!.slice();
++    const along = (rows: Float64Array[], pick: (values: number[]) => number, reach: number) =>
++      rows.map((row, i) => row.map((_, k) => pick(Array.from({ length: 2 * reach + 1 }, (__, d) => rows[clamp(i + d - reach, 0, count - 1)]![k]!))));
++    let rows = along(along(raw, (values) => Math.max(...values), close), (values) => Math.min(...values), close);
++    const blur = (values: number[]) => {
++      const mid = (values.length - 1) / 2;
++      let [sum, total] = [0, 0];
++      values.forEach((value, i) => { const w = Math.exp(-(((i - mid) / (mid * 0.6 + 1e-9)) ** 2)); sum += w * value; total += w; });
++      return sum / total;
++    };
++    rows = along(rows, blur, soft + 2);
++    rows = rows.map((row) => row.map((_, k) => blur(Array.from({ length: 2 * soft + 3 }, (__, d) => row[(k + d - soft - 1 + Loft.AROUND) % Loft.AROUND]!))));
++    this.rows = rows;
++  }
++  radius(s: number, u: number, v: number): number {
++    const f = clamp((s - this.from) / this.pitch, 0, this.rows.length - 1.001);
++    const k = ((Math.atan2(v, u) / (2 * Math.PI) + 1) % 1) * Loft.AROUND - 0.5 + Loft.AROUND;
++    const [i, j] = [Math.floor(f), Math.floor(k)];
++    const at = (a: number, b: number) => this.rows[Math.min(a, this.rows.length - 1)]![b % Loft.AROUND]!;
++    return lerp(lerp(at(i, j), at(i, j + 1), k - j), lerp(at(i + 1, j), at(i + 1, j + 1), k - j), f - i);
++  }
++}
++
++const smin = (a: number, b: number, k: number) => {
++  const h = clamp(0.5 + (0.5 * (b - a)) / k, 0, 1);
++  return lerp(b, a, h) - k * h * (1 - h);
++};
++const bump = (x: number, at: number, wide: number) => Math.exp(-(((x - at) / wide) ** 2));
++/** Un bruit doux de -1 à 1. */
++const noise: Fn = (x, y, z) =>
++  (Math.sin(x * 1.7 + 1.3 * Math.sin(y * 1.1 + 0.7)) + Math.sin(y * 1.9 + 1.7 * Math.sin(z * 1.3 + x)) + Math.sin(z * 2.1 + 1.1 * Math.sin(x * 1.2 + y * 0.7))) / 3;
++
++interface Mesh { positions: number[]; normals: number[]; index: number[] }
++
++/** La surface où cette fonction passe par zéro, une case à la fois, puis ramenée exactement dessus. */
++function surface(field: Fn, box: [number, number, number, number, number, number], h: number): Mesh {
++  const [x0, x1, y0, y1, z0, z1] = box;
++  const [nx, ny, nz] = [Math.ceil((x1 - x0) / h), Math.ceil((y1 - y0) / h), Math.ceil((z1 - z0) / h)];
++  const values = new Float32Array((nx + 1) * (ny + 1) * (nz + 1));
++  const key = (i: number, j: number, k: number) => i + (nx + 1) * (j + (ny + 1) * k);
++  for (let k = 0; k <= nz; k += 1) for (let j = 0; j <= ny; j += 1) for (let i = 0; i <= nx; i += 1) values[key(i, j, k)] = field(x0 + i * h, y0 + j * h, z0 + k * h);
++  const cells = new Map<number, number>();
++  const positions: number[] = [];
++  const corners = [0, 1, 2, 3, 4, 5, 6, 7].map((n) => [n & 1, (n >> 1) & 1, (n >> 2) & 1] as const);
++  const edges: [number, number][] = [];
++  for (let a = 0; a < 8; a += 1) for (const bit of [1, 2, 4]) if (!(a & bit)) edges.push([a, a | bit]);
++  for (let k = 0; k < nz; k += 1) for (let j = 0; j < ny; j += 1) for (let i = 0; i < nx; i += 1) {
++    const at = corners.map(([a, b, c]) => values[key(i + a, j + b, k + c)]!);
++    const inside = at.filter((value) => value < 0).length;
++    if (inside === 0 || inside === 8) continue;
++    const sum = [0, 0, 0];
++    let count = 0;
++    for (const [a, b] of edges) {
++      const [one, other] = [at[a]!, at[b]!];
++      if (one < 0 === other < 0) continue;
++      const t = one / (one - other);
++      for (let axis = 0; axis < 3; axis += 1) sum[axis]! += corners[a]![axis]! + t * (corners[b]![axis]! - corners[a]![axis]!);
++      count += 1;
++    }
++    cells.set(key(i, j, k), positions.length / 3);
++    positions.push(x0 + (i + sum[0]! / count) * h, y0 + (j + sum[1]! / count) * h, z0 + (k + sum[2]! / count) * h);
++  }
++  const index: number[] = [];
++  const quad = (a: number, b: number, c: number, d: number, flip: boolean) => {
++    const ids = [a, b, c, d].map((cell) => cells.get(cell));
++    if (ids.some((id) => id === undefined)) return;
++    const [p, q, r, s] = ids as [number, number, number, number];
++    index.push(...(flip ? [p, r, q, p, s, r] : [p, q, r, p, r, s]));
++  };
++  for (let k = 1; k < nz; k += 1) for (let j = 1; j < ny; j += 1) for (let i = 1; i < nx; i += 1) {
++    const here = values[key(i, j, k)]! < 0;
++    if (here !== values[key(i + 1, j, k)]! < 0) quad(key(i, j - 1, k - 1), key(i, j, k - 1), key(i, j, k), key(i, j - 1, k), !here);
++    if (here !== values[key(i, j + 1, k)]! < 0) quad(key(i - 1, j, k - 1), key(i - 1, j, k), key(i, j, k), key(i, j, k - 1), !here);
++    if (here !== values[key(i, j, k + 1)]! < 0) quad(key(i - 1, j - 1, k), key(i, j - 1, k), key(i, j, k), key(i - 1, j, k), !here);
++  }
++  const normals: number[] = [];
++  const e = 0.0015;
++  for (let v = 0; v < positions.length; v += 3) {
++    let [x, y, z] = [positions[v]!, positions[v + 1]!, positions[v + 2]!];
++    let [gx, gy, gz] = [0, 0, 0];
++    for (let pass = 0; pass < 3; pass += 1) {
++      gx = (field(x + e, y, z) - field(x - e, y, z)) / (2 * e);
++      gy = (field(x, y + e, z) - field(x, y - e, z)) / (2 * e);
++      gz = (field(x, y, z + e) - field(x, y, z - e)) / (2 * e);
++      const g2 = gx * gx + gy * gy + gz * gz + 1e-9;
++      const move = clamp(field(x, y, z) / g2, -h / 2, h / 2) * 0.7;
++      x -= move * gx; y -= move * gy; z -= move * gz;
++    }
++    positions[v] = x; positions[v + 1] = y; positions[v + 2] = z;
++    const length = Math.hypot(gx, gy, gz) || 1;
++    normals.push(gx / length, gy / length, gz / length);
++  }
++  // Le sens des faces se lit sur les normales.
++  const [a, b, c] = [0, 1, 2].map((n) => new Vector3().fromArray(positions, 3 * index[n]!)) as [Vector3, Vector3, Vector3];
++  const face = b.sub(a).cross(c.sub(a));
++  if (face.dot(new Vector3().fromArray(normals, 3 * index[0]!)) < 0) for (let t = 0; t < index.length; t += 3) [index[t + 1], index[t + 2]] = [index[t + 2]!, index[t + 1]!];
++  return { positions, normals, index };
++}
++
++/**
++ * Coupe la surface où `cut` passe au-dessus de zéro : le bord suit exactement la ligne de coupe, puis se retourne vers
++ * l'intérieur, comme un ourlet épais de `thick`.
++ */
++function trim({ positions, normals, index }: Mesh, cut: Fn, thick = 0.007): Mesh {
++  const out: Mesh = { positions: [...positions], normals: [...normals], index: [] };
++  const values = Array.from({ length: positions.length / 3 }, (_, v) => cut(positions[3 * v]!, positions[3 * v + 1]!, positions[3 * v + 2]!));
++  const made = new Map<string, number>();
++  const rim: [number, number][] = [];
++  const split = (a: number, b: number) => {
++    const key = a < b ? `${a},${b}` : `${b},${a}`;
++    const known = made.get(key);
++    if (known !== undefined) return known;
++    // La coupe n'est pas toujours plate : on la cherche le long de l'arête.
++    let [low, high] = values[a]! < 0 ? [a, b] : [b, a];
++    let t0 = 0; let t1 = 1;
++    const at = (t: number) => [0, 1, 2].map((k) => lerp(positions[3 * low + k]!, positions[3 * high + k]!, t)) as [number, number, number];
++    for (let i = 0; i < 12; i += 1) { const t = (t0 + t1) / 2; if (cut(...at(t)) < 0) t0 = t; else t1 = t; }
++    const id = out.positions.length / 3;
++    out.positions.push(...at(t0));
++    const normal = new Vector3(...([0, 1, 2].map((k) => lerp(normals[3 * low + k]!, normals[3 * high + k]!, t0)) as [number, number, number])).normalize();
++    out.normals.push(...normal.toArray());
++    made.set(key, id);
++    return id;
++  };
++  for (let t = 0; t < index.length; t += 3) {
++    const ids = [index[t]!, index[t + 1]!, index[t + 2]!];
++    const inside = ids.filter((id) => values[id]! < 0).length;
++    if (inside === 3) out.index.push(...ids);
++    if (inside === 0 || inside === 3) continue;
++    // On tourne le triangle pour que le sommet seul de son côté soit le premier.
++    const lone = ids.findIndex((id) => (values[id]! < 0) === (inside === 1));
++    const [a, b, c] = [ids[lone]!, ids[(lone + 1) % 3]!, ids[(lone + 2) % 3]!];
++    const [p, q] = [split(a, b), split(a, c)];
++    if (inside === 1) { out.index.push(a, p, q); rim.push([p, q]); }
++    else { out.index.push(p, b, c, p, c, q); rim.push([q, p]); }
++  }
++  // L'ourlet : le bord du tissu, vu par la tranche, puis son revers.
++  const e = 0.001;
++  const inner = new Map<string, number>();
++  const point = (v: number, depth: number, kind: string) => {
++    const key = `${v}${kind}`;
++    const known = inner.get(key);
++    if (known !== undefined) return known;
++    const [x, y, z] = [0, 1, 2].map((k) => out.positions[3 * v + k]!) as [number, number, number];
++    const normal = new Vector3(...([0, 1, 2].map((k) => out.normals[3 * v + k]!) as [number, number, number]));
++    const away = new Vector3(cut(x + e, y, z) - cut(x - e, y, z), cut(x, y + e, z) - cut(x, y - e, z), cut(x, y, z + e) - cut(x, y, z - e)).normalize();
++    const at = new Vector3(x, y, z).addScaledVector(normal, -depth).addScaledVector(away, kind === 'b' ? -0.004 : depth === 0 ? 0.0 : 0.0008);
++    const id = out.positions.length / 3;
++    out.positions.push(...at.toArray());
++    out.normals.push(...(kind === 'a' ? away.clone().addScaledVector(normal, 0.6) : kind === 'c' ? away.clone().addScaledVector(normal, -0.3) : normal.clone().negate()).normalize().toArray());
++    inner.set(key, id);
++    return id;
++  };
++  for (const [p, q] of rim) {
++    const ring = [[point(p, 0, 'a'), point(q, 0, 'a')], [point(p, thick * 0.6, 'c'), point(q, thick * 0.6, 'c')], [point(p, thick, 'b'), point(q, thick, 'b')]] as const;
++    for (let k = 0; k < 2; k += 1) out.index.push(ring[k]![1], ring[k]![0], ring[k + 1]![0], ring[k]![1], ring[k + 1]![0], ring[k + 1]![1]);
++  }
++  // Seuls les sommets qui servent restent.
++  const used = new Map<number, number>();
++  const kept: Mesh = { positions: [], normals: [], index: [] };
++  for (const id of out.index) {
++    if (!used.has(id)) {
++      used.set(id, kept.positions.length / 3);
++      kept.positions.push(...out.positions.slice(3 * id, 3 * id + 3));
++      kept.normals.push(...out.normals.slice(3 * id, 3 * id + 3));
++    }
++    kept.index.push(used.get(id)!);
++  }
++  return kept;
++}
++
++/** Les os qui mènent chaque point du tissu : ceux de la peau d'à côté, mêlés. */
++class Skin {
++  private readonly cells = new Map<string, Sample[]>();
++  private static readonly CELL = 0.02;
++  constructor(samples: Sample[], private readonly bones: string[]) {
++    for (const sample of samples) {
++      const id = this.id(sample.at.x, sample.at.y, sample.at.z).join();
++      const cell = this.cells.get(id) ?? [];
++      this.cells.set(id, cell);
++      cell.push(sample);
++    }
++  }
++  private id(x: number, y: number, z: number) { return [x, y, z].map((value) => Math.floor(value / Skin.CELL)); }
++  weigh(x: number, y: number, z: number, only: (bone: string) => string | undefined): [number, number][] {
++    const [i, j, k] = this.id(x, y, z) as [number, number, number];
++    for (const reach of [2, 4, 7]) {
++      const sums = new Map<string, number>();
++      let nearest = Infinity;
++      const close: { d: number; sample: Sample }[] = [];
++      for (let a = -reach; a <= reach; a += 1) for (let b = -reach; b <= reach; b += 1) for (let c = -reach; c <= reach; c += 1) {
++        for (const sample of this.cells.get([i + a, j + b, k + c].join()) ?? []) {
++          const d = Math.hypot(sample.at.x - x, sample.at.y - y, sample.at.z - z);
++          if (d < Skin.CELL * reach && only(sample.bone)) { close.push({ d, sample }); nearest = Math.min(nearest, d); }
++        }
++      }
++      if (close.length < 12) continue;
++      for (const { d, sample } of close) {
++        const w = Math.exp(-(((d - nearest) / 0.014) ** 2));
++        for (const [bone, share] of sample.weights) {
++          const name = only(this.bones[bone]!);
++          if (name) sums.set(name, (sums.get(name) ?? 0) + w * share);
++        }
++      }
++      const best = [...sums].sort((one, other) => other[1] - one[1]).slice(0, 4);
++      const total = best.reduce((sum, [, w]) => sum + w, 0);
++      return best.map(([name, w]) => [this.bones.indexOf(name), w / total]);
++    }
++    throw new Error(`rien près de ${x.toFixed(2)} ${y.toFixed(2)} ${z.toFixed(2)}`);
++  }
++}
++
++const b64 = (array: Int16Array | Uint16Array | Int8Array | Uint8Array) => Buffer.from(array.buffer).toString('base64');
++
++function pack(name: string, { positions, normals, index }: Mesh, weigh: (x: number, y: number, z: number) => [number, number][]) {
++  const count = positions.length / 3;
++  const joints = new Uint8Array(4 * count);
++  const weights = new Uint8Array(4 * count);
++  for (let v = 0; v < count; v += 1) {
++    const found = weigh(positions[3 * v]!, positions[3 * v + 1]!, positions[3 * v + 2]!);
++    let left = 255;
++    found.forEach(([bone, w], s) => {
++      const value = s === found.length - 1 ? left : Math.min(left, Math.round(w * 255));
++      joints[4 * v + s] = bone; weights[4 * v + s] = value; left -= value;
++    });
++  }
++  console.log(name, count, 'points', index.length / 3, 'triangles');
++  return {
++    position: b64(Int16Array.from(positions, (value) => Math.round(value * 16384))),
++    normal: b64(Int8Array.from(normals, (value) => Math.round(value * 127))),
++    joints: b64(joints), weights: b64(weights), index: b64(Uint16Array.from(index)),
++  };
++}
++
++export async function bake() {
++  const model = await loadPlayerModel();
++  const meshes: SkinnedMesh[] = [];
++  model.traverse((part) => { if (isSkinned(part)) meshes.push(part); });
++  const { samples, bones } = sampleSkin(meshes);
++  console.log(samples.length, 'points de peau');
++  const has = (names: RegExp) => samples.filter(({ bone }) => names.test(bone));
++
++  // Les volumes du corps.
++  const arm = new Loft(has(/^(upper_arm|forearm|shoulder)[LR]$/).filter(({ at }) => Math.abs(at.x) > 0.13)
++    .map(({ at }) => ({ s: Math.abs(at.x), u: at.y - ARM.y, v: at.z - ARM.z })), 0.12, 0.69);
++  const axis = (y: number) => lerp(lerp(-0.012, -0.02, smoothstep(y, 0.9, 1.3)), -0.036, smoothstep(y, 1.32, 1.41));
++  const trunk = new Loft(has(/^(hips|spine\d+|shoulder[LR]|thigh[LR]|neck)$/).filter(({ at }) => at.y > 0.8 && Math.abs(at.x) < 0.2)
++    .map(({ at }) => ({ s: at.y, u: at.x, v: at.z - axis(at.y) })), 0.8, 1.45, 0.006, 4, 2);
++  /** L'encolure : un plan penché vers l'avant, plus haut dans la nuque. */
++  const collarAt = (z: number, up = 0) => 1.408 + up - 0.26 * (z + 0.035);
++  const legAxis = (y: number) => lerp(-0.022, 0, smoothstep(y, 0.1, 0.8));
++  const leg = new Loft(has(/^(thigh|shin)[LR]$/).map(({ at }) => ({ s: at.y, u: Math.abs(at.x) - LEG.x, v: at.z - legAxis(at.y) })), 0.09, 0.9);
++  for (const y of [0.85, 0.95, 1.05, 1.15, 1.25, 1.3, 1.35, 1.38, 1.4, 1.42, 1.44]) console.log('tronc', y, [0, 90, 180, 270].map((a) => trunk.radius(y, Math.cos(a * Math.PI / 180), Math.sin(a * Math.PI / 180)).toFixed(3)).join(' '));
++  for (const x of [0.14, 0.2, 0.3, 0.43, 0.5, 0.6, 0.66]) console.log('bras', x, [0, 90, 180, 270].map((a) => arm.radius(x, Math.cos(a * Math.PI / 180), Math.sin(a * Math.PI / 180)).toFixed(3)).join(' '));
++  for (const y of [0.12, 0.2, 0.3, 0.49, 0.6, 0.8]) console.log('jambe', y, [0, 90, 180, 270].map((a) => leg.radius(y, Math.cos(a * Math.PI / 180), Math.sin(a * Math.PI / 180)).toFixed(3)).join(' '));
++
++  const inTrunk: Fn = (x, y, z) => {
++    const w = z - axis(y);
++    return Math.hypot(x, w) - trunk.radius(y, x, w);
++  };
++  const inArm: Fn = (x, y, z) => {
++    const [u, v] = [y - ARM.y, z - ARM.z];
++    return Math.max(Math.hypot(u, v) - arm.radius(Math.abs(x), u, v), 0.13 - Math.abs(x));
++  };
++  const inLeg: Fn = (x, y, z) => {
++    const [u, v] = [Math.abs(x) - LEG.x, z - legAxis(y)];
++    return Math.max(Math.hypot(u, v) - leg.radius(y, u, v), y - 0.9);
++  };
++  const fold: Fn = (x, y, z) => noise(x * 26, y * 34, z * 30);
++  /** Les plis d'une manche : autour du coude, et un peu vers le poignet et l'aisselle. */
++  const sleeveFolds: Fn = (x, y, z) => {
++    const [s, turn] = [Math.abs(x), Math.atan2(z - ARM.z, y - ARM.y)];
++    const wave = Math.sin(s * 170 + 1.9 * Math.sin(turn + 0.6) + 1.1 * Math.sin(2 * turn));
++    return wave * (0.0026 * bump(s, 0.43, 0.055) + 0.0016 * bump(s, 0.585, 0.04) + 0.0014 * bump(s, 0.23, 0.05)) + 0.0012 * fold(x, y, z);
++  };
++  const waistFolds: Fn = (x, y, z) => {
++    const turn = Math.atan2(z, x);
++    return 0.0024 * Math.sin(y * 95 + 1.6 * Math.sin(2 * turn + 0.5) + 0.8 * Math.sin(3 * turn)) * bump(y, 1.0, 0.07) + 0.0016 * fold(x * 0.7, y * 0.7, z * 0.7);
++  };
++  // Dessous, l'avant-bras se pose sur la table : le tissu y est plus près de la peau.
++  const under = (x: number, y: number) => 1 - 0.55 * smoothstep(Math.abs(x), 0.3, 0.42) * smoothstep(ARM.y - y, 0.0, 0.035);
++
++  interface Garment { field: Fn; cut: Fn }
++  /** Un haut à manches longues. */
++  const top = ({ body, sleeve, cuff, band, wrist, hem, tight, puff, folds, ring, neck }: Record<'body' | 'sleeve' | 'cuff' | 'band' | 'wrist' | 'hem' | 'tight' | 'puff' | 'folds' | 'ring' | 'neck', number>): Garment => ({
++    field: (x, y, z) => {
++      const s = Math.abs(x);
++      const arms = inArm(x, y, z) - under(x, y) * (lerp(sleeve, tight, smoothstep(s, cuff - 0.006, cuff + 0.004)) + puff * bump(s, cuff - 0.022, 0.018)) - folds * sleeveFolds(x, y, z) * (1 - smoothstep(s, cuff - 0.012, cuff));
++      const low = smoothstep(band + 0.006 - y, 0, 0.01);
++      const high = smoothstep(y - collarAt(z, neck), -0.06, -0.02);
++      const band2 = ring * smoothstep(y - collarAt(z, neck), -0.032, -0.014);
++      const chest = inTrunk(x, y, z) - lerp(lerp(body + puff * 0.8 * bump(y, band + 0.025, 0.02), tight + 0.001, low), 0.0055, high) - band2 - folds * waistFolds(x, y, z) * (1 - low) * (1 - high);
++      return smin(chest, arms, 0.03);
++    },
++    cut: (x, y, z) => Math.max(Math.abs(x) - wrist, hem - y, y - collarAt(z, neck) - 0.4 * Math.max(0, Math.abs(x) - 0.12)),
++  });
++
++  const sweater = top({ body: 0.0095, sleeve: 0.0085, cuff: 0.622, band: 0.925, wrist: 0.662, hem: 0.888, tight: 0.0065, puff: 0.005, folds: 1, ring: 0.004, neck: 0.012 });
++  const shirt = top({ body: 0.0055, sleeve: 0.0085, cuff: 0.618, band: 0.8, wrist: 0.664, hem: 0.9, tight: 0.0065, puff: 0.004, folds: 1.25, ring: 0, neck: 0 });
++  const vest: Garment = {
++    field: (x, y, z) => smin(inTrunk(x, y, z) - 0.0125 - 0.5 * waistFolds(x, y, z), inArm(x, y, z) - 0.0125, 0.03),
++    cut: (x, y, z) => {
++      const s = Math.abs(x);
++      const armhole = s - (0.15 + 0.6 * Math.max(0, 1.262 - y));
++      const opening = z > -0.03 ? (0.36 * (y - 1.155) - s) / 1.06 : -1;
++      const point = 0.888 - 0.022 * bump(s, 0.05, 0.03) * (z > 0 ? 1 : 0) + 0.02 * bump(s, 0, 0.014) * (z > 0 ? 1 : 0);
++      return Math.max(armhole, opening, point - y, y - (collarAt(z) - 0.01 + 0.02 * smoothstep(s, 0.085, 0.105)));
++    },
++  };
++  const trousers: Garment = { cut: (_, y) => Math.max(0.1 - y, y - 0.94), field: (x, y, z) => {
++    const calm = smoothstep(y, 0.62, 0.42);
++    const leg1 = inLeg(x, y, z);
++    // Droit sous le genou : le tissu tombe, il ne suit plus le mollet.
++    const [u, v] = [Math.abs(x) - LEG.x, z - legAxis(y) - 0.004];
++    const tube = Math.hypot(u, v) - lerp(0.05, 0.061, calm);
++    const knee = 0.0022 * Math.sin(y * 130 + 1.7 * Math.sin(Math.atan2(v, u) + 0.4)) * (bump(y, 0.5, 0.05) + 0.7 * bump(y, 0.16, 0.05) + 0.7 * bump(y, 0.8, 0.05));
++    const legs = smin(leg1 - 0.008, Math.max(tube, y - 0.55), 0.02) - knee;
++    const hips = inTrunk(x, y, z) - lerp(0.006, 0.002, smoothstep(y, 0.85, 0.885));
++    return smin(legs, Math.max(hips, 0.815 - y), 0.02);
++  } };
++
++  const skin = new Skin(samples, bones);
++  const topBones = (bone: string) => (/^hand|^thumb|^f_/.test(bone) ? `forearm${bone.at(-1)!}` : bone === 'head' ? 'neck' : /^thigh/.test(bone) ? 'hips' : bone);
++  const legBones = (bone: string) => (/^(foot|toe)/.test(bone) ? `shin${bone.at(-1)!}` : /^(spine|hips|thigh|shin)/.test(bone) ? bone : undefined);
++  const H = 0.0125;
++  const upper: [number, number, number, number, number, number] = [-0.69, 0.69, 0.86, 1.45, -0.19, 0.19];
++  const out: Record<string, unknown> = {};
++  for (const [name, field, box, only] of [
++    ['pull', sweater, upper, topBones],
++    ['chemise', shirt, upper, topBones],
++    ['gilet', vest, [-0.23, 0.23, 0.84, 1.45, -0.19, 0.19], topBones],
++    ['pantalon', trousers, [-0.2, 0.2, 0.08, 0.96, -0.19, 0.19], legBones],
++  ] as const) {
++    const mesh = trim(surface(field.field, box as typeof upper, H), field.cut);
++    out[name] = pack(name, mesh, (x, y, z) => skin.weigh(x, y, z, only as (bone: string) => string | undefined));
++  }
++
++  // Le col de la chemise : une bande qui monte le long du cou, se rabat, et finit en deux pointes.
++  const strip: Mesh = { positions: [], normals: [], index: [] };
++  const [turns, across] = [72, 12];
++  const profile = (share: number, t: number) => {
++    // t va de 0, devant à gauche, à 1, devant à droite, par la nuque.
++    const front = Math.abs(2 * t - 1) ** 6;
++    const angle = lerp(0.12, 1 - 0.12, t) * 2 * Math.PI + Math.PI / 2;
++    const [c, s] = [Math.cos(angle), Math.sin(angle)];
++    const tall = lerp(0.034, 0.03, front);
++    const fall = lerp(0.036, 0.062, front);
++    const [up, out1] = share < 0.4 ? [tall * (share / 0.4), 0.0005 + 0.002 * (share / 0.4)]
++      : [tall - fall * smoothstepLinear((share - 0.46) / 0.54) + 0.0025 * Math.sin(Math.PI * clamp((share - 0.4) / 0.12, 0, 1)), 0.0035 + (share > 0.46 ? 0.0035 + (0.016 + 0.012 * front) * ((share - 0.46) / 0.54) ** 1.2 : 0.003 * (share - 0.4) / 0.06)];
++    // Le pied du col suit l'encolure, et le reste le cou au-dessus.
++    let z = axis(1.42) + s * 0.075;
++    const foot = collarAt(z) - 0.012;
++    const y = foot + up;
++    const r = trunk.radius(Math.max(y, foot + 0.01), c, s) + 0.0065 + out1 + 0.003 * front;
++    z = axis(y) + s * r;
++    return new Vector3(c * r, y, z);
++  };
++  function smoothstepLinear(value: number) { return clamp(value, 0, 1); }
++  /** Le même, posé sur le gilet au lieu d'y entrer. */
++  const laid = (share: number, t: number) => {
++    const at = profile(share, t);
++    const wanted = 0.0045 * smoothstep(share, 0.5, 0.75);
++    for (let pass = 0; pass < 6 && wanted > 0; pass += 1) {
++      const e = 0.002;
++      const [x, y, z] = at.toArray();
++      const depth = vest.field(x, y, z) - wanted;
++      if (depth >= 0) break;
++      const away = new Vector3(vest.field(x + e, y, z) - vest.field(x - e, y, z), vest.field(x, y + e, z) - vest.field(x, y - e, z), vest.field(x, y, z + e) - vest.field(x, y, z - e)).normalize();
++      at.addScaledVector(away, -depth * 0.8);
++    }
++    return at;
++  };
++  for (let i = 0; i <= turns; i += 1) for (let j = 0; j <= across; j += 1) {
++    const at = laid(j / across, i / turns);
++    const du = laid(j / across, Math.min(1, i / turns + 0.01)).sub(laid(j / across, Math.max(0, i / turns - 0.01)));
++    const dv = laid(Math.min(1, j / across + 0.03), i / turns).sub(laid(Math.max(0, j / across - 0.03), i / turns));
++    const normal = du.cross(dv).normalize();
++    strip.positions.push(...at.toArray());
++    strip.normals.push(...normal.toArray());
++  }
++  for (let i = 0; i < turns; i += 1) for (let j = 0; j < across; j += 1) {
++    const a = i * (across + 1) + j;
++    strip.index.push(a, a + across + 1, a + 1, a + 1, a + across + 1, a + across + 2);
++  }
++  out.col = pack('col', strip, (x, y, z) => skin.weigh(x, y, z, topBones));
++
++  // Ce qui reste du corps sous les vêtements : la tête, le cou, les mains et les pieds.
++  const kept = meshes.map(({ geometry }) => {
++    const { position } = geometry.attributes as Record<string, any>;
++    const index = geometry.index!;
++    const keep: number[] = [];
++    const at = new Vector3();
++    for (let t = 0; t < index.count; t += 3) {
++      const ids = [index.getX(t), index.getX(t + 1), index.getX(t + 2)];
++      const hidden = ids.every((id) => {
++        at.fromBufferAttribute(position, id);
++        const s = Math.abs(at.x);
++        if (s > 0.2) return s < 0.648 && at.y > 1.2;
++        if (at.y > 1.3) return at.y < collarAt(at.z) - 0.004 || s > 0.115;
++        return at.y > 0.112;
++      });
++      if (!hidden) keep.push(...ids);
++    }
++    console.log('corps gardé', keep.length / 3, 'sur', index.count / 3);
++    return b64(Uint16Array.from(keep));
++  });
++  writeFileSync('apercu/scene/baked/garments.json', JSON.stringify({ bones, kept, ...out }));
++}
+diff --git a/apercu/scene/bake/run.mjs b/apercu/scene/bake/run.mjs
+new file mode 100644
+index 0000000..f9d8eaa
+--- /dev/null
++++ b/apercu/scene/bake/run.mjs
+@@ -0,0 +1,8 @@
++// Lance un module de cuisson par Vite, comme `scripts/look/motion-report.ts` : `node apercu/scene/bake/run.mjs strike`.
++import { fileURLToPath } from 'node:url';
++import { runnerImport } from 'vite';
++const root = fileURLToPath(new URL('../../..', import.meta.url));
++const { module } = await runnerImport(fileURLToPath(new URL(`${process.argv[2]}.ts`, import.meta.url)), {
++  root, configFile: false, logLevel: 'error',
++});
++await module.bake(...process.argv.slice(3));
+diff --git a/apercu/scene/bake/sounds.py b/apercu/scene/bake/sounds.py
+new file mode 100644
+index 0000000..bd8eb14
+--- /dev/null
++++ b/apercu/scene/bake/sounds.py
+@@ -0,0 +1,122 @@
++"""Taille les trois sons, en deux versions : tirés d'enregistrements CC0, et fabriqués par calcul.
++python3 -I apercu/scene/bake/sounds.py <dossier des archives ouvertes> [image de contrôle]"""
++import base64, glob, json, subprocess, sys
++import numpy as np
++
++FS = 44100
++D = sys.argv[1]
++
++
++def load(pattern):
++    path = glob.glob(f'{D}/{pattern}', recursive=True)[0]
++    raw = subprocess.run(['ffmpeg', '-loglevel', 'error', '-i', path, '-ac', '1', '-ar', str(FS), '-f', 'f32le', '-'], capture_output=True, check=True).stdout
++    x = np.frombuffer(raw, np.float32).astype(float)
++    level = np.abs(x)
++    first = np.argmax(level > 0.06 * level.max())
++    return x[max(0, first - 60):] / level.max()
++
++
++def cut(x, seconds, fade):
++    n = min(len(x), int(seconds * FS))
++    y = x[:n].copy()
++    f = min(n, int(fade * FS))
++    y[n - f:] *= 0.5 + 0.5 * np.cos(np.linspace(0, np.pi, f))
++    y[:30] *= np.linspace(0, 1, 30)
++    return y
++
++
++def pitch(x, by):
++    return np.interp(np.arange(0, len(x) - 1, by), np.arange(len(x)), x)
++
++
++def low(x, hz, passes=1):
++    a = 1 - np.exp(-2 * np.pi * hz / FS)
++    for _ in range(passes):
++        y, last = np.empty_like(x), 0.0
++        for i, v in enumerate(x):
++            last += a * (v - last)
++            y[i] = last
++        x = y
++    return x
++
++
++def mix(*layers):
++    n = max(int(at * FS) + len(x) for x, at, _ in layers)
++    out = np.zeros(n)
++    for x, at, gain in layers:
++        i = int(at * FS)
++        out[i:i + len(x)] += gain * x
++    return out
++
++
++def loud(x, rms):
++    """La même force à l'oreille, à peu près : la moyenne des 40 ms les plus fortes ; jamais plus de 0,8 en crête."""
++    w = int(0.04 * FS)
++    p = np.sqrt(np.max(np.convolve(x ** 2, np.ones(w) / w, 'valid')))
++    x = x * rms / p
++    return x * min(1, 0.8 / np.abs(x).max())
++
++
++rng = np.random.default_rng(4)
++
++
++def struck(modes, seconds, noise=(0.0, 1.0, 1.0), attack=0.0006):
++    """Un corps frappé : des modes amortis [fréquence, amortissement en s, force], et le choc lui-même."""
++    t = np.arange(int(seconds * FS)) / FS
++    x = sum(g * np.exp(-t / d) * np.sin(2 * np.pi * f * t * (1 + 0.012 * np.exp(-t / 0.006)) + rng.uniform(0, 1)) for f, d, g in modes)
++    gain, decay, hz = noise
++    if gain:
++        x = x + gain * low(rng.standard_normal(len(t)), hz, 2) * np.exp(-t / decay) * 3
++    return x * np.minimum(1, t / attack)
++
++
++# ——— Enregistrés ———
++knock = cut(load('x_100wood/**/wood_hit_05.ogg'), 0.17, 0.09)
++die = cut(load('x_kenney*/**/die-throw-1.ogg'), 0.13, 0.07)
++switch = cut(load('x_UI_SFX_Set/**/switch22.wav'), 0.17, 0.08)
++recorded = {
++    'place': loud(low(knock, 5200), 0.17),
++    'capture': loud(mix((pitch(die, 1.18), 0, 1.0), (low(knock, 5200), 0.075, 0.75)), 0.2),
++    'clock': loud(mix((switch, 0, 1.0), (low(pitch(knock, 0.8), 1400), 0.0, 0.3)), 0.19),
++}
++# ——— Fabriqués ———
++felt = struck([(310, 0.024, 0.9), (512, 0.02, 1.0), (905, 0.013, 0.8), (1480, 0.008, 0.5), (2350, 0.005, 0.28)], 0.16, (0.5, 0.0022, 2600))
++clack = struck([(1240, 0.009, 1.0), (1985, 0.007, 0.8), (3120, 0.0045, 0.45), (640, 0.013, 0.5)], 0.1, (0.6, 0.0014, 5200))
++tick = struck([(1720, 0.006, 0.7), (2890, 0.009, 0.6), (4310, 0.006, 0.4), (560, 0.012, 0.7)], 0.1, (0.7, 0.0012, 7000))
++body = struck([(188, 0.03, 1.0), (355, 0.022, 0.7), (720, 0.01, 0.3)], 0.16, (0.4, 0.003, 1500))
++spring = struck([(2210, 0.028, 0.3), (3540, 0.02, 0.2), (5230, 0.012, 0.12)], 0.14)
++made = {
++    'place': loud(cut(felt, 0.16, 0.05), 0.17),
++    'capture': loud(cut(mix((clack, 0, 0.8), (clack, 0.021, 0.3), (felt, 0.08, 1.0)), 0.25, 0.06), 0.2),
++    'clock': loud(cut(mix((body, 0, 0.9), (tick, 0.002, 0.7), (tick, 0.034, 0.5), (spring, 0.034, 0.5)), 0.2, 0.07), 0.19),
++}
++out = {}
++for name, sounds in (('enregistres', recorded), ('fabriques', made)):
++    out[name] = {}
++    for kind, x in sounds.items():
++        out[name][kind] = base64.b64encode((np.clip(x, -1, 1) * 32767).astype('<i2').tobytes()).decode()
++        S = np.abs(np.fft.rfft(x, 32768)) ** 2
++        f = np.fft.rfftfreq(32768, 1 / FS)
++        print(f'{name:12s} {kind:8s} {1000 * len(x) / FS:4.0f} ms  crête {np.abs(x).max():.2f}  centre {np.sum(S * f) / S.sum():5.0f} Hz')
++json.dump({'rate': FS, **out}, open('apercu/scene/baked/sounds.json', 'w'))
++if len(sys.argv) > 2:
++    # Une image de contrôle : la forme de chaque son, puis son spectre dans le temps.
++    H, W = 90, 300
++    rows = []
++    for sounds in (recorded, made):
++        for kind, x in sounds.items():
++            x = np.pad(x, (0, max(0, int(0.26 * FS) - len(x))))[:int(0.26 * FS)]
++            pic = np.full((H, W), 255, np.uint8)
++            cols = np.array_split(x, W)
++            for i, c in enumerate(cols):
++                a, b = int(H / 2 - c.max() * H / 2), int(H / 2 - c.min() * H / 2)
++                pic[max(0, a):min(H, b + 1), i] = 30
++            spec = np.empty((H, W), np.uint8)
++            for i in range(W):
++                j = int(i * (len(x) - 512) / W)
++                m = np.abs(np.fft.rfft(x[j:j + 512] * np.hanning(512)))
++                db = 20 * np.log10(np.interp(np.linspace(8000, 0, H), np.linspace(0, FS / 2, len(m)), m) + 1e-6)
++                spec[:, i] = np.clip(255 - (db + 35) * 4.2, 0, 255)
++            rows.append(np.hstack([pic, spec]))
++    img = np.vstack([np.vstack([r, np.zeros((2, r.shape[1]), np.uint8)]) for r in rows])
++    subprocess.run(['ffmpeg', '-loglevel', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'gray', '-s', f'{img.shape[1]}x{img.shape[0]}', '-i', '-', sys.argv[2]], input=img.tobytes(), check=True)
+diff --git a/apercu/scene/bake/strike-hand.ts b/apercu/scene/bake/strike-hand.ts
+new file mode 100644
+index 0000000..c6e4074
+--- /dev/null
++++ b/apercu/scene/bake/strike-hand.ts
+@@ -0,0 +1,99 @@
++// Cherche comment la main droite de chacun se pose sur son bouton de la pendule : le bout de l'index et du majeur
++// dessus, le poignet le moins cassé possible, sans rien traverser.
++import { MathUtils, type Object3D, Vector3 } from 'three';
++import type { HandPosture } from '../../../src/scene/arm';
++import type { Body } from '../../../src/scene/body';
++import { MIDDLE } from '../../../src/scene/habits';
++import { turned } from '../../../src/scene/grasp';
++import { REST } from '../../../src/scene/seat';
++import { TABLE } from '../../../src/scene/table';
++import { boneAt } from '../../../test/player-model';
++import type { SeatedTable } from '../../../test/seated-table';
++
++/** Le haut d'un bouton levé, et enfoncé, au-dessus de la table ; et où il est, vu des blancs. */
++export const BUTTON = { x: -0.309, z: 0.034, up: 0.104, down: 0.097 };
++
++export interface Found { hand: HandPosture; strain: number; touch: number; cost: number; spec: Record<string, number>; hover: HandPosture }
++
++export function strikeHands(table: SeatedTable, wanted: readonly ('w' | 'b')[] = ['w', 'b']): Record<string, Found> {
++  const out: Record<string, Found> = {};
++  for (const color of wanted) {
++    const body: Body = color === 'w' ? table.white : table.black;
++    const turn = color === 'w' ? 1 : -1;
++    const see = (at: Vector3) => new Vector3(turn * at.x, at.y, turn * at.z);
++    const button = new Vector3(turn * BUTTON.x, TABLE.height + BUTTON.down, BUTTON.z);
++    // Sans la pendule : la pulpe touche son bouton, et c'est voulu.
++    const { obstacle } = table.pieces;
++    table.pieces.obstacle = undefined;
++    const solids = table.pieces.solids(0.004);
++    const seen = new Vector3();
++    const tipsOf = (hand: HandPosture) => {
++      body.attempt({ right: hand, left: REST.left, lean: 10, gaze: MIDDLE.clone(), breath: 0 });
++      (body as unknown as Object3D).updateWorldMatrix(true, true);
++      const mid = see(boneAt(body, 'f_index03R-tip')).lerp(see(boneAt(body, 'f_middle03R-tip')), 0.5);
++      let low = Infinity;
++      body.feel('right', (p) => { if (Math.hypot(p.x - mid.x, p.z - mid.z) < 0.016) low = Math.min(low, p.y); });
++      return mid.setY(low);
++    };
++    const all: Found[] = [];
++    for (const yaw of color === 'w' ? [-0.2, 0, 0.2, 0.4, 0.6, 0.8, 1, 1.2] : [-0.6, -0.4, -0.2, 0, 0.2, 0.4])
++      for (const dive of [0.1, 0.25, 0.4, 0.55, 0.7, 0.85, 1])
++        for (const roll of [-0.25, 0, 0.25])
++          for (const flat of [0.35, 0.7])
++            for (const twist of [0, 0.2])
++              for (const elbow of [-1.1, -0.8, -0.5, -0.2, 0.1]) {
++                let hand: HandPosture = {
++                  grip: button.clone(), turn: turned(yaw, dive, roll), flat, fist: 0, open: 0.1, held: 0.004, elbow, behind: 0, chin: 0, lean: 0, twist,
++                };
++                for (let i = 0; i < 4; i += 1) hand = { ...hand, grip: hand.grip.clone().add(button).sub(tipsOf(hand)) };
++                tipsOf(hand);
++                const strain = MathUtils.radToDeg(body.strainOf('right'));
++                if (strain > 50) continue;
++                const elbowAt = see(boneAt(body, 'forearmR'));
++                let touch = 0;
++                body.feel('right', (p) => { touch += solids(seen.set(turn * p.x, p.y - TABLE.height, turn * p.z)); });
++                // La pulpe touche le bouton, c'est voulu : de quoi l'excuser.
++                const high = Math.max(0, elbowAt.y - 0.98);
++                const cost = strain + 900 * Math.max(0, touch - 0.0) + 300 * high + 8 * Math.abs(roll) + 6 * twist + (flat > 0.5 ? 2 : 0);
++                all.push({ hand, hover: hand, strain, touch, cost, spec: { yaw, dive, roll, flat, twist, elbow, ey: elbowAt.y } });
++              }
++    table.pieces.obstacle = obstacle;
++    all.sort((a, b) => a.cost - b.cost);
++    console.log(color, all.length);
++    for (const { strain, touch, cost, spec } of all.slice(0, 12)) console.log(cost.toFixed(1), 'poignet', strain.toFixed(1), 'touche', touch.toFixed(4), JSON.stringify(spec));
++    out[color] = all[0]!;
++  }
++  return out;
++}
++
++/** La main choisie de chacun, sur son bouton enfoncé, et la même juste au-dessus, les doigts un peu relevés. */
++const CHOSEN = {
++  w: { yaw: 1, dive: 0.2, roll: 0, flat: 0.6, elbow: -0.3 },
++  b: { yaw: 0.15, dive: 0.2, roll: 0.12, flat: 0.6, elbow: -0.3 },
++};
++
++export function handsFor(table: SeatedTable): Record<'w' | 'b', Found> {
++  const make = (color: 'w' | 'b'): Found => {
++    const body: Body = color === 'w' ? table.white : table.black;
++    const turn = color === 'w' ? 1 : -1;
++    const see = (at: Vector3) => new Vector3(turn * at.x, at.y, turn * at.z);
++    const button = new Vector3(turn * BUTTON.x, TABLE.height + BUTTON.down, BUTTON.z);
++    const { yaw, dive, roll, flat, elbow } = CHOSEN[color];
++    let hand: HandPosture = { grip: button.clone(), turn: turned(yaw, dive, roll), flat, fist: 0, open: 0.1, held: 0.004, elbow, behind: 0, chin: 0, lean: 0, twist: 0 };
++    const tip = () => {
++      body.attempt({ right: hand, left: REST.left, lean: 10, gaze: MIDDLE.clone(), breath: 0 });
++      (body as unknown as Object3D).updateWorldMatrix(true, true);
++      const mid = see(boneAt(body, 'f_index03R-tip')).lerp(see(boneAt(body, 'f_middle03R-tip')), 0.5);
++      let low = Infinity;
++      body.feel('right', (p) => { if (Math.hypot(p.x - mid.x, p.z - mid.z) < 0.016) low = Math.min(low, p.y); });
++      return mid.setY(low);
++    };
++    for (let i = 0; i < 5; i += 1) hand = { ...hand, grip: hand.grip.clone().add(button).sub(tip()) };
++    tip();
++    const strain = MathUtils.radToDeg(body.strainOf('right'));
++    const hover = { ...hand, grip: hand.grip.clone().add(new Vector3(0, 0.05, 0.012)), turn: turned(yaw, dive - 0.2, roll) };
++    console.log(color, 'poignet sur le bouton', strain.toFixed(1), 'dos', body.leanOf({ right: hand, left: REST.left, lean: 10, gaze: MIDDLE.clone(), breath: 0 }).toFixed(1));
++    return { hand, hover, strain, touch: 0, cost: 0, spec: {} };
++  };
++  return { w: make('w'), b: make('b') };
++}
+diff --git a/apercu/scene/bake/strike.ts b/apercu/scene/bake/strike.ts
+new file mode 100644
+index 0000000..b188a03
+--- /dev/null
++++ b/apercu/scene/bake/strike.ts
+@@ -0,0 +1,171 @@
++// Joue deux coups des blancs et deux des noirs, chacun suivi de la frappe de la pendule, et en garde les postures à
++// soixante images par seconde : la page n'a plus qu'à les relire.
++import { mkdirSync, writeFileSync } from 'node:fs';
++import { MathUtils, Vector3 } from 'three';
++import type { Color } from 'chess.js';
++import { loadPlayerModel, boneAt, wristAt } from '../../../test/player-model';
++import { SeatedTable } from '../../../test/seated-table';
++import { EXAMPLES } from '../../../src/game/examples';
++import { asideAfter, positionAfter, readPgn } from '../../../src/game/pgn';
++import { STEP_SECONDS } from '../../../src/game/steps';
++import type { HandPosture } from '../../../src/scene/arm';
++import { between } from '../../../src/scene/grasp';
++import type { PieceMesh } from '../../../src/scene/pieces';
++import { finish } from '../../../src/scene/search';
++import { type Trip, handOf } from '../../../src/scene/trip';
++import { BUTTON, type Found, handsFor } from './strike-hand';
++
++const FIRST = 30;
++const PLIES = 4;
++const EVERY = 4;
++/** La main arrive au-dessus du bouton, de tant, puis frappe en tant de secondes, et y reste un instant. */
++const STRIKE = { over: 0.05, seconds: 0.17, power: 1.7, stay: 0.07, flick: 0.22, before: 0.1 };
++const THINK = 0.55;
++
++/* eslint-disable @typescript-eslint/no-explicit-any */
++export async function bake() {
++  const game = readPgn(EXAMPLES[1]!.pgn);
++  const model = await loadPlayerModel();
++  const table = new SeatedTable(model, positionAfter(game, FIRST));
++  const { play, pieces } = table;
++  play.show(positionAfter(game, FIRST), asideAfter(game, FIRST), 'w');
++  const hands = handsFor(table);
++  const seats = (play as any).seats as Record<Color, any>;
++
++  const meshes = () => [...pieces.children, ...pieces.aside.children] as PieceMesh[];
++  const ids = meshes();
++  const start = ids.map(({ piece, position }) => ({ type: piece.type, color: piece.color, at: position.toArray() }));
++  const tracks = ids.map(() => [] as number[]);
++  const frames: number[] = [];
++  const events: { at: number; kind: string; color: Color }[] = [];
++  const press: number[] = [];
++  let step = 0;
++  let air: PieceMesh[] = [];
++  let pressed = 0;
++  let near = 0;
++  let capture = false;
++  let color: Color = 'w';
++  const worst = { strain: { w: 0, b: 0 }, strike: { w: 0, b: 0 }, elbow: 0 };
++  let elbows: Vector3[] | undefined;
++
++  const pack = (hand: HandPosture) => [
++    ...hand.grip.toArray(), ...hand.turn.toArray(), hand.flat, hand.fist, hand.open, hand.held, hand.elbow, hand.behind,
++    hand.chin, hand.lean / 64, hand.twist ?? 0,
++  ];
++  const record = (striking: boolean) => {
++    const now = [...pieces.inAir];
++    for (const mesh of air) {
++      if (now.includes(mesh)) continue;
++      const taken = mesh.piece.color !== color;
++      events.push({ at: step * STEP_SECONDS, kind: taken ? 'aside' : capture ? 'capture' : 'place', color });
++    }
++    air = now;
++    if (step % EVERY === 0) {
++      for (const seat of [seats.w, seats.b]) {
++        const { posture } = seat;
++        frames.push(...pack(posture.right), ...pack(posture.left), posture.lean / 64, ...posture.gaze.toArray());
++      }
++      ids.forEach((mesh, index) => tracks[index]!.push(...mesh.position.toArray(), mesh.scale.x));
++      press.push(pressed, near);
++      table.measure(`${(step * STEP_SECONDS).toFixed(2)} s${striking ? ' frappe' : ''}`);
++      const body = color === 'w' ? table.white : table.black;
++      const strain = wristAt(body, 'right');
++      worst.strain[color] = Math.max(worst.strain[color], strain);
++      if (striking) worst.strike[color] = Math.max(worst.strike[color], strain);
++      if (process.env.TRACE && step % 12 === 0) console.log((step * STEP_SECONDS).toFixed(2), color, striking ? 'F' : ' ', strain.toFixed(0), body.leanOf(seats[color].posture).toFixed(0), wristAt(color==='w'?table.black:table.white,'right').toFixed(0));
++      const at = [table.white, table.black].map((one) => boneAt(one, 'forearmR'));
++      if (elbows) worst.elbow = Math.max(worst.elbow, ...at.map((one, index) => one.distanceTo(elbows![index]!)));
++      elbows = at;
++    }
++    step += 1;
++  };
++  const wait = (seconds: number) => {
++    for (let rest = Math.round(seconds / STEP_SECONDS); rest > 0; rest -= 1) { play.live(STEP_SECONDS); record(false); }
++  };
++
++  // Le coup joué, la main ne rentre pas : elle va d'abord au-dessus du bouton.
++  let left: any;
++  (play as any).leave = function* leave(lead: any) {
++    left = lead;
++    lead.seat.habits.pass(0, false);
++  };
++
++  let cut = 0;
++  for (const [rank, { color: mover, gestures }] of game.plies.slice(FIRST, FIRST + PLIES).entries()) {
++    // Au milieu, tout le monde rentre et attend : la page peut s'y arrêter.
++    if (rank === 2) { wait(0.3); cut = step * STEP_SECONDS; wait(0.1); }
++    color = mover;
++    capture = gestures.length > 1;
++    left = undefined;
++    for (const [index, gesture] of gestures.entries()) {
++      play.begin(gesture, gestures[index + 1]);
++      while (!play.step()) { play.live(STEP_SECONDS); record(false); }
++      play.live(STEP_SECONDS);
++      record(false);
++    }
++    const { seat, side, mesh } = left;
++    const { hand: down } = hands[mover] as Found;
++    const { hover } = hands[mover] as Found;
++    const { obstacle } = pieces;
++    finish(seat.goTo(side, hover, [mesh]));
++    const trip = seat.trips[side] as Trip;
++    const total = trip.steps - trip.step;
++    const strike = Math.round(STRIKE.seconds / STEP_SECONDS);
++    const contact = total - Math.round(STRIKE.before / STEP_SECONDS);
++    seat.trips[side] = undefined;
++    const from = { ...trip };
++    const stay = Math.round(STRIKE.stay / STEP_SECONDS);
++    for (let at = 1; at <= contact + stay; at += 1) {
++      play.live(STEP_SECONDS);
++      const base = handOf(from, Math.min(at, contact));
++      const u = MathUtils.clamp((at - contact + strike) / strike, 0, 1);
++      const hand = { ...base, grip: base.grip.clone(), turn: base.turn.clone() };
++      if (u > 0) {
++        const share = u ** STRIKE.power;
++        const reached = between(base, down, u >= 1 ? 1 : MathUtils.smoothstep(u, 0, 1));
++        Object.assign(hand, reached);
++        hand.grip = base.grip.clone().lerp(new Vector3(down.grip.x, base.grip.y, down.grip.z), MathUtils.smoothstep(u, 0, 0.8));
++        hand.grip.y = MathUtils.lerp(base.grip.y, down.grip.y, share);
++        hand.lean = MathUtils.lerp(base.lean, down.lean, share);
++        // Le bouton suit le doigt dès qu'il le touche.
++        const gap = hand.grip.y - down.grip.y;
++        pressed = MathUtils.clamp(1 - gap / (BUTTON.up - BUTTON.down), 0, 1);
++      }
++      near = MathUtils.smoothstep(at, contact - 2.5 * strike, contact - strike * 0.5);
++      if (at === contact) events.push({ at: step * STEP_SECONDS, kind: 'clock', color: mover });
++      seat.put(side, hand);
++      record(true);
++    }
++    void obstacle;
++    // Elle rentre, et l'autre réfléchit.
++    (play as any).lead = undefined;
++    finish(seat.goHome(side));
++    const home = seat.trips[side] as Trip;
++    const all = Math.round(THINK / STEP_SECONDS);
++    for (let rest = 0; rest < all || (mover === 'b' && seat.moving); rest += 1) {
++      const gone = Math.min(1, (rest * STEP_SECONDS) / 0.25);
++      near = 1 - gone;
++      pressed = rest > 6 ? 0 : 1;
++      play.live(STEP_SECONDS);
++      record(rest < home.steps);
++    }
++  }
++  // Tout le monde rentre.
++  wait(0.5);
++  while (Object.values(seats).some((seat: any) => seat.moving)) wait(0.1);
++
++  const count = frames.length / 72;
++  console.log('coupe', cut.toFixed(2), 'durée', (step * STEP_SECONDS).toFixed(2), 's', count, 'images');
++  console.log('poignet', worst.strain, 'frappe', worst.strike, 'coude par image', worst.elbow.toFixed(4));
++  console.log('traversées', JSON.stringify(table.worst));
++  console.log(events.map(({ at, kind, color: who }) => `${at.toFixed(2)} ${who} ${kind}`).join(' | '));
++  const moving = tracks.map((track, id) => ({ id, track })).filter(({ track }) => track.some((value, index) => Math.abs(value - track[index % 4]!) > 1e-6));
++  const ints = (values: readonly number[], scale: number) => Buffer.from(Int16Array.from(values, (value) => Math.round(value * scale)).buffer).toString('base64');
++  mkdirSync('apercu/scene/baked', { recursive: true });
++  writeFileSync('apercu/scene/baked/strike.json', JSON.stringify({
++    fps: 60, count, cut, start, events, button: BUTTON,
++    frames: ints(frames, 8192),
++    press: ints(press, 8192),
++    tracks: moving.map(({ id, track }) => ({ id, track: ints(track, 16384) })),
++  }));
++}
+diff --git a/apercu/scene/build.mjs b/apercu/scene/build.mjs
+new file mode 100644
+index 0000000..e0d79f7
+--- /dev/null
++++ b/apercu/scene/build.mjs
+@@ -0,0 +1,38 @@
++// Construit la page en un seul fichier : node apercu/scene/build.mjs [sortie.html]
++import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
++import { dirname } from 'node:path';
++import { fileURLToPath } from 'node:url';
++import { build } from 'vite';
++const here = fileURLToPath(new URL('.', import.meta.url));
++const out = process.argv[2] ?? `${here}dist/scene.html`;
++const { output } = [await build({
++  root: here, configFile: false, logLevel: 'warn', publicDir: false,
++  build: { write: false, target: 'es2022', minify: true, assetsInlineLimit: 1e9, lib: { entry: `${here}src/main.ts`, formats: ['iife'], name: 'Apercu', fileName: () => 'main.js' } },
++})].flat(2)[0];
++const [chunk] = output;
++if (output.length !== 1) throw new Error(`un seul fichier attendu : ${output.map(({ fileName }) => fileName).join(', ')}`);
++const three = readFileSync(`${here}../../node_modules/three/LICENSE`, 'utf8');
++const palm = readFileSync(`${here}../../src/scene/assets/player-license.txt`, 'utf8');
++const licences = `<!--
++Ce que cette page contient et qui vient d'ailleurs.
++
++three.js, https://threejs.org :
++${three}
++${palm}
++Meubles (bibliothèque, fauteuil, lampadaire, rideaux, fenêtre, cheminée, commode, plantes) : « LowPoly House Interior Pack »,
++de Quaternius, https://opengameart.org/content/lowpoly-house-interior-pack, sous CC0 1.0, recolorés et allégés.
++
++Sons enregistrés, tous sous CC0 1.0, retaillés et mêlés :
++- wood_hit_05.ogg, de « 100 CC0 metal and wood SFX », de rubberduck, https://opengameart.org/content/100-cc0-metal-and-wood-sfx
++- die-throw-1.ogg, de « 54 Casino sound effects », de Kenney, https://opengameart.org/content/54-casino-sound-effects-cards-dice-chips
++- switch22.wav, de « 51 UI sound effects », de Kenney, https://opengameart.org/content/51-ui-sound-effects-buttons-switches-and-clicks
++CC0 1.0 : https://creativecommons.org/publicdomain/zero/1.0/
++Les sons « fabriqués », les vêtements, les pendules, les murs, les tapis et les images des murs sont faits pour cette page.
++-->`;
++const code = chunk.code.replaceAll('</script', '<\\/script').replaceAll('<!--', '<\\!--');
++const html = readFileSync(`${here}page.html`, 'utf8')
++  .replace('<!--LICENCES-->', () => licences)
++  .replace('<!--CODE-->', () => `<script>${code}</script>`);
++mkdirSync(dirname(out), { recursive: true });
++writeFileSync(out, html);
++console.log(out, (html.length / 1e6).toFixed(2), 'Mo');
+diff --git a/apercu/scene/check.mjs b/apercu/scene/check.mjs
+new file mode 100644
+index 0000000..e37ba2a
+--- /dev/null
++++ b/apercu/scene/check.mjs
+@@ -0,0 +1,59 @@
++// Ouvre la page construite comme un téléphone et comme un ordinateur, touche tout, et photographie : node apercu/scene/check.mjs page.html dossier
++import { mkdirSync } from 'node:fs';
++import { createServer } from 'node:http';
++import { readFileSync } from 'node:fs';
++import { devices } from 'playwright-core';
++import { launchChromium } from '../../scripts/chromium.ts';
++const [file, out, only] = process.argv.slice(2);
++mkdirSync(out, { recursive: true });
++// Servie seule, sous une politique aussi stricte que celle d'un artefact : tout ce qu'elle irait chercher échouerait.
++const server = createServer((_, answer) => {
++  answer.setHeader('content-type', 'text/html; charset=utf-8');
++  answer.setHeader('content-security-policy', "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'");
++  answer.end(readFileSync(file));
++}).listen(0);
++const url = `http://127.0.0.1:${server.address().port}/`;
++const browser = await launchChromium();
++const sizes = { telephone: devices['Pixel 7'], ordinateur: { viewport: { width: 1280, height: 720 } }, couche: { ...devices['Pixel 7 landscape'] } };
++try {
++  await Promise.all(Object.entries(sizes).filter(([name]) => !only || only.includes(name)).map(async ([name, device]) => {
++    const context = await browser.newContext(device);
++    const page = await context.newPage();
++    page.on('pageerror', (e) => console.log(name, 'ERREUR', e.message));
++    page.on('console', (m) => { if (['error', 'warning'].includes(m.type()) && !m.text().includes('GPU stall') && !m.text().includes('favicon')) console.log(name, m.type(), m.text().slice(0, 300)); });
++    const began = Date.now();
++    await page.goto(url);
++    await page.waitForSelector('body[data-ready]', { timeout: 60000 });
++    console.log(name, 'prête en', Date.now() - began, 'ms');
++    const shot = (what) => page.screenshot({ path: `${out}/${name}-${what}.png` });
++    const small = await page.$$eval('button', (all) => all.filter((b) => b.getBoundingClientRect().height < 44).map((b) => `${b.textContent} ${b.getBoundingClientRect().height}`));
++    if (small.length) console.log(name, 'trop petits', small);
++    const cut = await page.$$eval('button', (all) => all.filter((b) => b.scrollWidth > b.clientWidth + 1 || b.scrollHeight > b.clientHeight + 1).map((b) => b.textContent));
++    if (cut.length) console.log(name, 'coupés', cut);
++    console.log(name, 'scène', await page.$eval('#stage', (s) => `${s.clientWidth}×${s.clientHeight} sur ${innerWidth}×${innerHeight}`));
++    await page.waitForTimeout(700);
++    await shot('salon');
++    const tap = async (text) => page.getByRole('button', { name: text, exact: true }).or(page.getByRole('tab', { name: text, exact: true })).first().click();
++    if (name === 'couche') return;
++    await tap('Tournoi'); await tap('Tenue'); await tap('Chemise et gilet');
++    await page.waitForTimeout(500); await shot('tournoi');
++    await page.locator('#options, #tabs').first().waitFor();
++    await page.getByRole('tab', { name: 'Pendule' }).click(); await tap('Balancier');
++    await page.locator('#views button', { hasText: 'Pendule' }).click();
++    await page.waitForTimeout(3500); await shot('pendule');
++    await page.locator('#mute').click();
++    await page.locator('#go').click();
++    await page.waitForTimeout(400);
++    await page.getByRole('tab', { name: 'Sons' }).click(); await tap('♪ Prise'); await tap('Faits par calcul'); await tap('♪ Pendule');
++    await shot('sons');
++    await page.locator('#go:not([disabled])').waitFor({ timeout: 120000 });
++    await page.locator('#views button', { hasText: 'À la place' }).click();
++    await page.waitForTimeout(3500); await shot('joueur');
++    console.log(name, JSON.stringify(await page.evaluate(() => {
++      const a = window.apercu; const n = 60; const t = performance.now();
++      for (let i = 0; i < n; i += 1) { a.state.film = 3 + i / 60; a.pose(); }
++      const pose = (performance.now() - t) / n;
++      return { pose: pose.toFixed(2), film: a.state.film, dessins: a.renderer.info.render };
++    })));
++  }));
++} finally { await browser.close(); server.close(); }
+diff --git a/apercu/scene/dev.html b/apercu/scene/dev.html
+new file mode 100644
+index 0000000..f31a61d
+--- /dev/null
++++ b/apercu/scene/dev.html
+@@ -0,0 +1,71 @@
++<!doctype html>
++<html lang="fr">
++<head>
++<meta charset="utf-8">
++<title>Le lieu, la tenue et la pendule</title>
++<meta name="claude:search" content="Aperçu en 3D d’une partie d’échecs jouée par deux mannequins assis à une table. On y choisit le lieu (le vide actuel, un salon le soir, une salle de tournoi), la tenue des joueurs et l’allure de la pendule. Un bouton fait jouer un coup puis frapper la pendule, et trois sons s’écoutent en deux versions.">
++<meta name="viewport" content="width=device-width, initial-scale=1">
++<!--LICENCES-->
++<style>
++:root { color-scheme: dark; --ground: #171412; --panel: #211d1a; --line: #3a332d; --ink: #f3ece1; --soft: #b9ad9d; --accent: #e0a85a; --on: #2a1d0c; }
++* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
++html, body { margin: 0; height: 100%; background: var(--ground); color: var(--ink); font: 15px/1.35 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overflow: hidden; }
++body { display: flex; flex-direction: column; height: 100dvh; }
++#stage { position: relative; flex: 1 1 0; min-height: 0; min-width: 0; }
++canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; transition: opacity .24s; }
++canvas:active { cursor: grabbing; }
++#note { position: absolute; inset: 0; margin: auto; height: fit-content; text-align: center; color: var(--soft); padding: 24px; pointer-events: none; }
++body[data-ready="1"] #note { display: none; }
++button { font: inherit; color: inherit; min-height: 44px; border-radius: 10px; border: 1px solid var(--line); background: #2b2622; padding: 6px 8px; cursor: pointer; line-height: 1.15; }
++button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
++button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on); font-weight: 600; }
++#views { position: absolute; left: 8px; right: 8px; top: 8px; display: flex; gap: 6px; }
++#views button { flex: 1 1 auto; font-size: 13px; background: rgb(23 20 18 / .66); border-color: rgb(255 255 255 / .16); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); padding: 4px 8px; }
++#views button[aria-pressed="true"] { background: rgb(243 236 225 / .92); color: #1d1814; border-color: transparent; }
++#panel { flex: none; background: var(--panel); border-top: 1px solid var(--line); padding: 0 10px calc(10px + env(safe-area-inset-bottom)); display: grid; gap: 8px; }
++#tabs { display: flex; border-bottom: 1px solid var(--line); margin: 0 -10px; padding: 0 6px; }
++#tabs button { flex: 1; border: 0; background: none; border-radius: 0; color: var(--soft); border-bottom: 3px solid transparent; padding: 6px 2px 4px; }
++#tabs button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); font-weight: 600; }
++#options { display: flex; gap: 6px; font-size: 14px; }
++#options button { padding: 6px 4px; }
++#options.sounds { display: grid; gap: 6px; }
++#options button, .row button { flex: 1 1 0; min-width: 0; }
++.row { display: flex; gap: 6px; }
++#about { margin: 0; color: var(--soft); font-size: 13.5px; height: 42px; }
++#about[hidden] { display: none; }
++#play { display: flex; gap: 6px; }
++#go { flex: 1; background: var(--ink); color: #1d1814; border-color: var(--ink); font-weight: 600; min-height: 48px; }
++#go:disabled { opacity: .6; cursor: default; }
++#mute { flex: 0 0 104px; font-size: 14px; }
++@media (min-width: 760px) {
++  body { flex-direction: row; }
++  #panel { width: 330px; border-top: 0; border-left: 1px solid var(--line); align-content: start; padding: 0 16px 16px; gap: 14px; overflow: auto; }
++  #tabs { margin: 0 -16px; padding: 8px 10px 0; }
++  #options { flex-direction: column; }
++  #options.sounds button { padding: 6px 4px; }
++  #options > button { flex: none; text-align: left; padding: 8px 14px; min-height: 48px; font-size: 15px; }
++  #about { height: auto; min-height: 56px; }
++  #views { left: 12px; right: auto; top: 12px; }
++  #views button { padding: 4px 14px; }
++}
++@media (max-height: 460px) and (min-width: 560px) {
++  body { flex-direction: row; }
++  #panel { width: 290px; border-top: 0; border-left: 1px solid var(--line); align-content: start; overflow: auto; }
++}
++</style>
++</head>
++<body>
++<div id="stage">
++  <canvas aria-label="Deux joueurs d’échecs à table, en 3D : glisser pour tourner autour"></canvas>
++  <div id="views" role="group" aria-label="Vues"></div>
++  <p id="note">La scène se prépare…</p>
++</div>
++<div id="panel">
++  <div id="tabs" role="tablist" aria-label="Ce qu’on choisit"></div>
++  <div id="options"></div>
++  <p id="about"></p>
++  <div id="play"><button type="button" id="go">Jouer un coup et frapper</button><button type="button" id="mute">Son coupé</button></div>
++</div>
++<script type="module" src="./src/main.ts"></script>
++</body>
++</html>
+diff --git a/apercu/scene/page.html b/apercu/scene/page.html
+new file mode 100644
+index 0000000..830a423
+--- /dev/null
++++ b/apercu/scene/page.html
+@@ -0,0 +1,71 @@
++<!doctype html>
++<html lang="fr">
++<head>
++<meta charset="utf-8">
++<title>Le lieu, la tenue et la pendule</title>
++<meta name="claude:search" content="Aperçu en 3D d’une partie d’échecs jouée par deux mannequins assis à une table. On y choisit le lieu (le vide actuel, un salon le soir, une salle de tournoi), la tenue des joueurs et l’allure de la pendule. Un bouton fait jouer un coup puis frapper la pendule, et trois sons s’écoutent en deux versions.">
++<meta name="viewport" content="width=device-width, initial-scale=1">
++<!--LICENCES-->
++<style>
++:root { color-scheme: dark; --ground: #171412; --panel: #211d1a; --line: #3a332d; --ink: #f3ece1; --soft: #b9ad9d; --accent: #e0a85a; --on: #2a1d0c; }
++* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
++html, body { margin: 0; height: 100%; background: var(--ground); color: var(--ink); font: 15px/1.35 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overflow: hidden; }
++body { display: flex; flex-direction: column; height: 100dvh; }
++#stage { position: relative; flex: 1 1 0; min-height: 0; min-width: 0; }
++canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; transition: opacity .24s; }
++canvas:active { cursor: grabbing; }
++#note { position: absolute; inset: 0; margin: auto; height: fit-content; text-align: center; color: var(--soft); padding: 24px; pointer-events: none; }
++body[data-ready="1"] #note { display: none; }
++button { font: inherit; color: inherit; min-height: 44px; border-radius: 10px; border: 1px solid var(--line); background: #2b2622; padding: 6px 8px; cursor: pointer; line-height: 1.15; }
++button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
++button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on); font-weight: 600; }
++#views { position: absolute; left: 8px; right: 8px; top: 8px; display: flex; gap: 6px; }
++#views button { flex: 1 1 auto; font-size: 13px; background: rgb(23 20 18 / .66); border-color: rgb(255 255 255 / .16); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); padding: 4px 8px; }
++#views button[aria-pressed="true"] { background: rgb(243 236 225 / .92); color: #1d1814; border-color: transparent; }
++#panel { flex: none; background: var(--panel); border-top: 1px solid var(--line); padding: 0 10px calc(10px + env(safe-area-inset-bottom)); display: grid; gap: 8px; }
++#tabs { display: flex; border-bottom: 1px solid var(--line); margin: 0 -10px; padding: 0 6px; }
++#tabs button { flex: 1; border: 0; background: none; border-radius: 0; color: var(--soft); border-bottom: 3px solid transparent; padding: 6px 2px 4px; }
++#tabs button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); font-weight: 600; }
++#options { display: flex; gap: 6px; font-size: 14px; }
++#options button { padding: 6px 4px; }
++#options.sounds { display: grid; gap: 6px; }
++#options button, .row button { flex: 1 1 0; min-width: 0; }
++.row { display: flex; gap: 6px; }
++#about { margin: 0; color: var(--soft); font-size: 13.5px; height: 42px; }
++#about[hidden] { display: none; }
++#play { display: flex; gap: 6px; }
++#go { flex: 1; background: var(--ink); color: #1d1814; border-color: var(--ink); font-weight: 600; min-height: 48px; }
++#go:disabled { opacity: .6; cursor: default; }
++#mute { flex: 0 0 104px; font-size: 14px; }
++@media (min-width: 760px) {
++  body { flex-direction: row; }
++  #panel { width: 330px; border-top: 0; border-left: 1px solid var(--line); align-content: start; padding: 0 16px 16px; gap: 14px; overflow: auto; }
++  #tabs { margin: 0 -16px; padding: 8px 10px 0; }
++  #options { flex-direction: column; }
++  #options.sounds button { padding: 6px 4px; }
++  #options > button { flex: none; text-align: left; padding: 8px 14px; min-height: 48px; font-size: 15px; }
++  #about { height: auto; min-height: 56px; }
++  #views { left: 12px; right: auto; top: 12px; }
++  #views button { padding: 4px 14px; }
++}
++@media (max-height: 460px) and (min-width: 560px) {
++  body { flex-direction: row; }
++  #panel { width: 290px; border-top: 0; border-left: 1px solid var(--line); align-content: start; overflow: auto; }
++}
++</style>
++</head>
++<body>
++<div id="stage">
++  <canvas aria-label="Deux joueurs d’échecs à table, en 3D : glisser pour tourner autour"></canvas>
++  <div id="views" role="group" aria-label="Vues"></div>
++  <p id="note">La scène se prépare…</p>
++</div>
++<div id="panel">
++  <div id="tabs" role="tablist" aria-label="Ce qu’on choisit"></div>
++  <div id="options"></div>
++  <p id="about"></p>
++  <div id="play"><button type="button" id="go">Jouer un coup et frapper</button><button type="button" id="mute">Son coupé</button></div>
++</div>
++<!--CODE-->
++</body>
++</html>
+diff --git a/apercu/scene/shots.mjs b/apercu/scene/shots.mjs
+new file mode 100644
+index 0000000..415e9c6
+--- /dev/null
++++ b/apercu/scene/shots.mjs
+@@ -0,0 +1,35 @@
++// Des images de l'aperçu, côte à côte : node apercu/scene/shots.mjs sortie.png largeur hauteur colonnes '[{"place":"salon","outfit":"pull","clock":"bois","film":0,"view":{…}},…]'
++import { launchChromium } from '../../scripts/chromium.ts';
++import { servePage } from '../../scripts/look/serve.ts';
++import { mkdirSync, writeFileSync } from 'node:fs';
++const [out, w, h, columns, list] = process.argv.slice(2);
++const shots = JSON.parse(list);
++const server = await servePage();
++const browser = await launchChromium();
++try {
++  const page = await browser.newPage({ viewport: { width: +w, height: +h } });
++  page.on('pageerror', (e) => console.log('ERREUR', e.message));
++  page.on('console', (m) => { if (['error', 'warning'].includes(m.type())) console.log(m.type(), m.text().slice(0, 400)); });
++  await page.goto(`${server.url}apercu/scene/dev.html?fige`);
++  await page.waitForSelector('body[data-ready]', { timeout: 60000 });
++  const url = await page.evaluate(async ({ shots, w, h, columns }) => {
++    const a = window.apercu;
++    const sheet = document.createElement('canvas');
++    sheet.width = w * columns; sheet.height = h * Math.ceil(shots.length / columns);
++    const ink = sheet.getContext('2d');
++    for (const [i, s] of shots.entries()) {
++      if (s.place) a.setPlace(s.place);
++      if (s.outfit) a.setOutfit(s.outfit);
++      if (s.clock) a.setClock(s.clock);
++      if (s.film !== undefined) a.state.film = s.film;
++      if (s.life !== undefined) a.state.life = s.life;
++      if (s.view) a.place({ x: 0, z: 0, ...s.view });
++      a.draw(w, h); if (s.view) a.place({ x: 0, z: 0, ...s.view }); a.pose();
++      a.draw(w, h);
++      ink.drawImage(document.querySelector('#stage canvas'), (i % columns) * w, Math.floor(i / columns) * h, w, h);
++    }
++    return { url: sheet.toDataURL('image/png'), info: a.renderer.info.render };
++  }, { shots, w: +w, h: +h, columns: +columns });
++  writeFileSync(out, Buffer.from(url.url.split(',')[1], 'base64'));
++  console.log(out, JSON.stringify(url.info));
++} finally { await browser.close(); await server.close(); }
+diff --git a/apercu/scene/src/builder.ts b/apercu/scene/src/builder.ts
+new file mode 100644
+index 0000000..9745eb4
+--- /dev/null
++++ b/apercu/scene/src/builder.ts
+@@ -0,0 +1,87 @@
++// De quoi assembler un décor en peu de mailles : tout ce qu'on y ajoute finit dans une seule, une couleur par sommet.
++import { BoxGeometry, BufferAttribute, type BufferGeometry, BufferGeometry as Geometry, Color, Euler, Matrix4, Quaternion, Vector3 } from 'three';
++import furniture from '../baked/furniture.json';
++import { bytesOf } from './bytes';
++
++export interface Spot { x?: number; y?: number; z?: number; turn?: number; tilt?: number; roll?: number; scale?: number | [number, number, number] }
++
++const matrixOf = ({ x = 0, y = 0, z = 0, turn = 0, tilt = 0, roll = 0, scale = 1 }: Spot) =>
++  new Matrix4().compose(new Vector3(x, y, z), new Quaternion().setFromEuler(new Euler(tilt, turn, roll, 'YXZ')), Array.isArray(scale) ? new Vector3(...scale) : new Vector3(scale, scale, scale));
++
++interface Part { material: string; scale: number; position: string; normal: string }
++const PARTS = new Map<string, { material: string; geometry: BufferGeometry }[]>();
++function partsOf(name: string) {
++  const known = PARTS.get(name);
++  if (known) return known;
++  const made = (furniture as unknown as Record<string, Part[]>)[name]!.map(({ material, scale, position, normal }) => {
++    const geometry = new Geometry();
++    geometry.setAttribute('position', new BufferAttribute(Float32Array.from(new Int16Array(bytesOf(position)), (value) => value / scale), 3));
++    geometry.setAttribute('normal', new BufferAttribute(Float32Array.from(new Int8Array(bytesOf(normal)), (value) => value / 127), 3));
++    return { material, geometry };
++  });
++  // Les deux rideaux s'écartent, et leur tringle s'allonge d'autant.
++  if (name === 'Curtains_Double') for (const { material, geometry } of made) {
++    const at = geometry.getAttribute('position');
++    for (let i = 0; i < at.count; i += 1) at.setX(i, material === 'LightMetal' ? at.getX(i) * 1.32 : at.getX(i) + 0.55 * Math.sign(at.getX(i)));
++  }
++  PARTS.set(name, made);
++  return made;
++}
++
++export class Builder {
++  private readonly at: number[] = [];
++  private readonly to: number[] = [];
++  private readonly ink: number[] = [];
++  private outer = new Matrix4();
++
++  /** Ce qu'on ajoute ensuite se pose dans ce repère. */
++  within(spot: Spot): this {
++    this.outer = matrixOf(spot);
++    return this;
++  }
++
++  add(geometry: BufferGeometry, color: number | ((x: number, y: number, z: number) => number), spot: Spot = {}): this {
++    const placed = (geometry.index ? geometry.toNonIndexed() : geometry.clone()).applyMatrix4(matrixOf(spot));
++    const own = placed.getAttribute('position').clone();
++    placed.applyMatrix4(this.outer);
++    const [position, normal] = [placed.getAttribute('position'), placed.getAttribute('normal')];
++    const shade = new Color();
++    for (let i = 0; i < position.count; i += 1) {
++      this.at.push(position.getX(i), position.getY(i), position.getZ(i));
++      this.to.push(normal.getX(i), normal.getY(i), normal.getZ(i));
++      shade.set(typeof color === 'number' ? color : color(own.getX(i), own.getY(i), own.getZ(i)));
++      this.ink.push(shade.r, shade.g, shade.b);
++    }
++    return this;
++  }
++
++  box(width: number, height: number, depth: number, color: number, spot: Spot = {}): this {
++    return this.add(new BoxGeometry(width, height, depth), color, spot);
++  }
++
++  /** Un meuble de Quaternius, recoloré matière par matière. */
++  model(name: string, colors: Record<string, number>, spot: Spot = {}): this {
++    for (const { material, geometry } of partsOf(name)) {
++      const color = colors[material];
++      if (color !== undefined && color >= 0) this.add(geometry, color, spot);
++    }
++    return this;
++  }
++
++  build(): BufferGeometry {
++    const geometry = new Geometry();
++    geometry.setAttribute('position', new BufferAttribute(new Float32Array(this.at), 3));
++    geometry.setAttribute('normal', new BufferAttribute(new Int8Array(this.to.map((value) => Math.round(value * 127))), 3, true));
++    geometry.setAttribute('color', new BufferAttribute(new Uint8Array(this.ink.map((value) => Math.round(Math.sqrt(value) * 255))), 3, true));
++    return geometry;
++  }
++}
++
++/** Des nombres qui ont l'air tirés au sort, toujours les mêmes. */
++export function dice(seed: number): (from?: number, to?: number) => number {
++  let state = seed;
++  return (from = 0, to = 1) => {
++    state = (state * 16807) % 2147483647;
++    return from + ((to - from) * state) / 2147483647;
++  };
++}
+diff --git a/apercu/scene/src/bytes.ts b/apercu/scene/src/bytes.ts
+new file mode 100644
+index 0000000..8ddabb2
+--- /dev/null
++++ b/apercu/scene/src/bytes.ts
+@@ -0,0 +1,7 @@
++/** Des octets écrits en base64 dans la page : elle ne va rien chercher ailleurs. */
++export function bytesOf(text: string): ArrayBuffer {
++  const raw = atob(text);
++  const bytes = new Uint8Array(raw.length);
++  for (let i = 0; i < raw.length; i += 1) bytes[i] = raw.charCodeAt(i);
++  return bytes.buffer;
++}
+diff --git a/apercu/scene/src/clocks.ts b/apercu/scene/src/clocks.ts
+new file mode 100644
+index 0000000..d2f3100
+--- /dev/null
++++ b/apercu/scene/src/clocks.ts
+@@ -0,0 +1,444 @@
++// Quatre pendules à la même place : l'actuelle, et trois allures nouvelles. Chacune, tournée comme l'actuelle, a ses x
++// positifs du côté des noirs et regarde l'échiquier. Le haut de ses boutons est à la hauteur du geste cuit, à `raise` près.
++import {
++  BoxGeometry, BufferGeometry, CanvasTexture, CapsuleGeometry, CircleGeometry, CylinderGeometry, ExtrudeGeometry, Group, LatheGeometry, type Material, Mesh,
++  MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, SRGBColorSpace, Shape, ShapeGeometry, SphereGeometry, type Texture, TorusGeometry, Vector2,
++} from 'three';
++import { TableClock } from '../../../src/scene/clock';
++import { TABLE } from '../../../src/scene/table';
++import recorded from '../baked/strike.json';
++
++export type ClockName = 'actuelle' | 'bois' | 'numerique' | 'laiton';
++export type Camp = 'w' | 'b';
++export type Times = Record<Camp, number>;
++export interface ClockModel {
++  group: Group;
++  /** De combien ses boutons sont plus hauts que ceux du geste cuit, en mètres. */
++  raise: number;
++  /** `lean` va de -1, le bouton des blancs enfoncé, à 1, celui des noirs. */
++  show(times: Times, running: Camp | null, lean: number): void;
++}
++
++const { up: UP, down: DOWN } = recorded.button;
++const AT = 0.034;
++const SIDES = [['w', -1], ['b', 1]] as const;
++
++function part(geometry: BufferGeometry, material: Material, x = 0, y = 0, z = 0): Mesh {
++  const mesh = new Mesh(geometry, material);
++  mesh.position.set(x, y, z);
++  mesh.castShadow = true;
++  mesh.receiveShadow = true;
++  return mesh;
++}
++
++function canvas(width: number, height: number, draw: (ink: CanvasRenderingContext2D) => void): CanvasTexture {
++  const sheet = document.createElement('canvas');
++  sheet.width = width;
++  sheet.height = height;
++  draw(sheet.getContext('2d')!);
++  const texture = new CanvasTexture(sheet);
++  texture.colorSpace = SRGBColorSpace;
++  texture.anisotropy = 8;
++  return texture;
++}
++
++/** Un rectangle aux coins ronds, centré en x, posé à y = 0. */
++function plate(width: number, height: number, round: number, topRound = round): Shape {
++  const [w, h] = [width / 2, height];
++  const shape = new Shape();
++  shape.moveTo(-w + round, 0).lineTo(w - round, 0).quadraticCurveTo(w, 0, w, round);
++  shape.lineTo(w, h - topRound).quadraticCurveTo(w, h, w - topRound, h).lineTo(-w + topRound, h);
++  shape.quadraticCurveTo(-w, h, -w, h - topRound).lineTo(-w, round).quadraticCurveTo(-w, 0, -w + round, 0);
++  return shape;
++}
++function slab(shape: Shape, depth: number, bevel: number): ExtrudeGeometry {
++  const geometry = new ExtrudeGeometry(shape, { depth: depth - 2 * bevel, bevelEnabled: bevel > 0, bevelSize: bevel, bevelThickness: bevel, bevelOffset: -bevel, bevelSegments: 3, curveSegments: 8 });
++  geometry.translate(0, 0, -depth / 2 + bevel);
++  return geometry;
++}
++
++// ——— L'actuelle ———
++function current(): ClockModel {
++  const clock = new TableClock();
++  const rocker = clock.getObjectByName('clock-rocker')!;
++  return {
++    group: clock,
++    raise: -0.0045,
++    show(times, running, lean) {
++      clock.show(times, running);
++      rocker.rotation.z = 0.065 * -lean;
++    },
++  };
++}
++
++// ——— Les cadrans à aiguilles ———
++interface Face { ground: string; ink: string; numerals: 'arabes' | 'romains'; rim: string }
++function dialTexture({ ground, ink, numerals, rim }: Face): Texture {
++  return canvas(512, 512, (pen) => {
++    pen.fillStyle = rim;
++    pen.fillRect(0, 0, 512, 512);
++    pen.translate(256, 256);
++    const glow = pen.createRadialGradient(-40, -60, 20, 0, 0, 260);
++    glow.addColorStop(0, '#fffdf4');
++    glow.addColorStop(1, ground);
++    pen.fillStyle = glow;
++    pen.beginPath();
++    pen.arc(0, 0, 250, 0, 7);
++    pen.fill();
++    pen.strokeStyle = ink;
++    pen.fillStyle = ink;
++    for (let minute = 0; minute < 60; minute += 1) {
++      pen.save();
++      pen.rotate((minute * Math.PI) / 30);
++      const strong = minute % 5 === 0;
++      pen.lineWidth = strong ? 11 : 4;
++      pen.beginPath();
++      pen.moveTo(0, -238);
++      pen.lineTo(0, strong ? -208 : -222);
++      pen.stroke();
++      pen.restore();
++    }
++    pen.lineWidth = 3;
++    pen.beginPath();
++    pen.arc(0, 0, 240, 0, 7);
++    pen.stroke();
++    const words = numerals === 'arabes' ? ['12', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11'] : ['XII', 'I', 'II', 'III', 'IIII', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI'];
++    pen.textAlign = 'center';
++    pen.textBaseline = 'middle';
++    pen.font = numerals === 'arabes' ? '600 62px "Helvetica Neue", Arial, sans-serif' : '600 58px Georgia, "Times New Roman", serif';
++    words.forEach((word, hour) => {
++      const angle = (hour * Math.PI) / 6;
++      if (numerals === 'arabes') pen.fillText(word, 168 * Math.sin(angle), -168 * Math.cos(angle) + 4);
++      else {
++        pen.save();
++        pen.rotate(angle);
++        pen.scale(0.86, 1);
++        pen.fillText(word, 0, -172);
++        pen.restore();
++      }
++    });
++  });
++}
++
++/** Une aiguille qui pointe vers y, sur son axe. */
++function hand(length: number, wide: number, tail: number): ShapeGeometry {
++  return new ShapeGeometry(new Shape([
++    new Vector2(-wide * 0.45, -tail), new Vector2(wide * 0.45, -tail), new Vector2(wide / 2, length * 0.55), new Vector2(0, length), new Vector2(-wide / 2, length * 0.55),
++  ]));
++}
++
++/** Un cadran à aiguilles, qui regarde les z positifs : midi, c'est le temps écoulé. */
++class Analog {
++  readonly group = new Group();
++  private readonly hour: Mesh;
++  private readonly minute: Mesh;
++  private readonly second: Mesh;
++  private readonly flag: Mesh;
++  private readonly face: MeshStandardMaterial;
++
++  constructor(radius: number, texture: Texture, colors: { hands: number; second: number }) {
++    this.face = new MeshStandardMaterial({ map: texture, roughness: 0.35, emissiveMap: texture, emissive: 0xffffff, emissiveIntensity: 0 });
++    const face = part(new CircleGeometry(radius, 48), this.face);
++    face.castShadow = false;
++    const steel = new MeshStandardMaterial({ color: colors.hands, roughness: 0.35, metalness: 0.2 });
++    const red = new MeshStandardMaterial({ color: colors.second, roughness: 0.4 });
++    this.hour = part(hand(radius * 0.52, radius * 0.13, radius * 0.1), steel, 0, 0, 0.0006);
++    this.minute = part(hand(radius * 0.84, radius * 0.1, radius * 0.14), steel, 0, 0, 0.001);
++    this.second = part(new BoxGeometry(radius * 0.03, radius * 1.02, 0.0002), red, 0, 0, 0.0014);
++    this.second.geometry.translate(0, radius * 0.3, 0);
++    // Le drapeau que l'aiguille des minutes soulève à trois minutes de la fin.
++    this.flag = part(new ShapeGeometry(new Shape([new Vector2(0, 0), new Vector2(0, -radius * 0.3), new Vector2(-radius * 0.17, -radius * 0.24)])), red, -radius * 0.02, radius * 0.86, 0.0008);
++    const hub = part(new CylinderGeometry(radius * 0.07, radius * 0.07, 0.0022, 16), steel, 0, 0, 0.001);
++    hub.rotation.x = Math.PI / 2;
++    for (const one of [this.hour, this.minute, this.second, this.flag, hub]) one.castShadow = false;
++    this.group.add(face, this.hour, this.minute, this.second, this.flag, hub);
++  }
++
++  show(left: number, running: boolean): void {
++    this.hour.rotation.z = (left / 43_200_000) * 2 * Math.PI;
++    this.minute.rotation.z = (left / 3_600_000) * 2 * Math.PI;
++    this.second.rotation.z = ((left / 60_000) % 1) * 2 * Math.PI;
++    this.flag.rotation.z = left < 180_000 ? 1.4 * (1 - left / 180_000) : 0;
++    this.face.emissiveIntensity = running ? 0.16 : 0;
++    this.face.color.setScalar(running ? 1 : 0.8);
++  }
++}
++
++/** Un bouton de laiton au bout d'une tige ; son haut est à la hauteur donnée. */
++function plunger(material: Material, wide: number, tall: number, top: number): Group {
++  const knob = new Group();
++  const profile = [[0, 0], [wide * 0.92, 0], [wide, -tall * 0.25], [wide, -tall * 0.75], [wide * 0.9, -tall], [0.0032, -tall], [0.0032, -tall - 0.022]].map(([x, y]) => new Vector2(x, y! + (x === 0 ? 0.0006 : 0)));
++  knob.add(part(new LatheGeometry(profile.reverse(), 28), material));
++  knob.position.y = top;
++  return knob;
++}
++
++const press = (lean: number, sign: -1 | 1) => DOWN + ((UP - DOWN) * (1 - sign * lean)) / 2;
++
++// ——— En bois, à deux cadrans ———
++function wooden(env: Texture): ClockModel {
++  const group = new Group();
++  const grain = canvas(512, 256, (pen) => {
++    pen.fillStyle = '#7a4526';
++    pen.fillRect(0, 0, 512, 256);
++    for (let n = 0; n < 220; n += 1) {
++      const y = (n * 37.7) % 256;
++      pen.strokeStyle = `rgba(${n % 3 ? '48,22,10' : '178,112,66'},${0.05 + 0.12 * ((n * 0.37) % 1)})`;
++      pen.lineWidth = 0.6 + ((n * 0.61) % 1) * 2.6;
++      pen.beginPath();
++      for (let x = 0; x <= 512; x += 16) pen.lineTo(x, y + 9 * Math.sin(x / 90 + y / 40) + 4 * Math.sin(x / 31 + n));
++      pen.stroke();
++    }
++  });
++  grain.wrapS = grain.wrapT = 1000;
++  grain.repeat.set(9, 14);
++  const wood = new MeshStandardMaterial({ map: grain, roughness: 0.38, envMap: env, envMapIntensity: 0.35 });
++  const dark = new MeshStandardMaterial({ color: 0x35190d, roughness: 0.45, envMap: env, envMapIntensity: 0.3 });
++  const brass = new MeshStandardMaterial({ color: 0xd9a94e, roughness: 0.24, metalness: 1, envMap: env, envMapIntensity: 1 });
++  // Un caisson aux épaules rondes, sur un socle plus sombre.
++  const base = part(slab(plate(0.118, 0.009, 0.002), 0.06, 0.0015), dark);
++  const box = part(slab(plate(0.111, 0.075, 0.002, 0.013), 0.05, 0.0025), wood, 0, 0.0085);
++  group.add(base, box);
++  const texture = dialTexture({ ground: '#f1e6cc', ink: '#241a12', numerals: 'arabes', rim: '#cdbf9f' });
++  const faces = {} as Record<Camp, Analog>;
++  const knobs = {} as Record<Camp, Group>;
++  for (const [camp, sign] of SIDES) {
++    const face = new Analog(0.0212, texture, { hands: 0x15110d, second: 0xb3261e });
++    face.group.position.set(sign * 0.0265, 0.0425, 0.0254);
++    const bezel = part(new TorusGeometry(0.0218, 0.0017, 12, 48), brass, sign * 0.0265, 0.0425, 0.0258);
++    faces[camp] = face;
++    const knob = plunger(brass, 0.0088, 0.0055, UP);
++    knob.position.x = sign * AT;
++    const collar = part(new CylinderGeometry(0.0058, 0.0066, 0.003, 24), brass, sign * AT, 0.0845);
++    knobs[camp] = knob;
++    // Au dos, les clés qui la remontent.
++    const stem = part(new CylinderGeometry(0.0022, 0.0022, 0.008, 12), brass, sign * 0.0265, 0.0425, -0.029);
++    stem.rotation.x = Math.PI / 2;
++    const key = part(new CapsuleGeometry(0.003, 0.011, 4, 10), brass, sign * 0.0265, 0.0425, -0.033);
++    key.rotation.z = Math.PI / 2 + 0.5 * sign;
++    key.scale.z = 0.4;
++    group.add(face.group, bezel, knob, collar, stem, key);
++  }
++  return {
++    group,
++    raise: 0,
++    show(times, running, lean) {
++      for (const [camp, sign] of SIDES) {
++        faces[camp].show(times[camp], running === camp);
++        knobs[camp].position.y = press(lean, sign);
++      }
++    },
++  };
++}
++
++// ——— Numérique ———
++const BARS: Record<string, readonly [number, number, number, number]> = {
++  a: [0, 0, 1, 0], b: [1, 0, 1, 1], c: [1, 1, 1, 2], d: [0, 2, 1, 2], e: [0, 1, 0, 2], f: [0, 0, 0, 1], g: [0, 1, 1, 1],
++};
++const LIT = ['abcdef', 'bc', 'abged', 'abgcd', 'fgbc', 'afgcd', 'afgedc', 'abc', 'abcdefg', 'abcdfg'];
++
++function digital(env: Texture): ClockModel {
++  const group = new Group();
++  const shell = new MeshStandardMaterial({ color: 0xe6e2d9, roughness: 0.55, envMap: env, envMapIntensity: 0.25 });
++  const graphite = new MeshStandardMaterial({ color: 0x23252a, roughness: 0.4, envMap: env, envMapIntensity: 0.35 });
++  const steel = new MeshStandardMaterial({ color: 0xd8dade, roughness: 0.28, metalness: 1, envMap: env, envMapIntensity: 1.1 });
++  const orange = new MeshBasicMaterial({ color: 0xff7a2f });
++  // Un galet couché, dont les deux faces penchent : on le lit des deux côtés de la table.
++  const [foot, top, tall] = [0.033, 0.017, 0.078];
++  const side = new Shape();
++  side.moveTo(-foot + 0.004, 0).lineTo(foot - 0.004, 0).quadraticCurveTo(foot, 0, foot - 0.0008, 0.005);
++  side.lineTo(top + 0.0022, tall - 0.009).quadraticCurveTo(top, tall, top - 0.009, tall).lineTo(-top + 0.009, tall);
++  side.quadraticCurveTo(-top, tall, -top - 0.0022, tall - 0.009).lineTo(-foot + 0.0008, 0.005).quadraticCurveTo(-foot, 0, -foot + 0.004, 0);
++  const body = part(slab(side, 0.112, 0.004), shell);
++  body.rotation.y = Math.PI / 2;
++  group.add(body, part(new BoxGeometry(0.104, 0.003, 0.058), graphite, 0, 0.0008));
++
++  const screen = canvas(1024, 512, () => undefined);
++  const pen = (screen.image as HTMLCanvasElement).getContext('2d')!;
++  const glass = new MeshStandardMaterial({ color: 0x050607, roughness: 0.12, envMap: env, envMapIntensity: 0.5, emissive: 0xffffff, emissiveMap: screen, emissiveIntensity: 1 });
++  const slope = Math.atan((foot - top) / tall);
++  const panels: Mesh[] = [];
++  for (const turn of [0, Math.PI]) {
++    const face = new Group();
++    const flip = new Group();
++    const window1 = part(new ShapeGeometry(plate(0.1, 0.05, 0.005), 8), glass, 0, -0.025, 0.0005);
++    const uv = window1.geometry.getAttribute('uv');
++    const at = window1.geometry.getAttribute('position');
++    for (let i = 0; i < uv.count; i += 1) uv.setXY(i, at.getX(i) / 0.1 + 0.5, at.getY(i) / 0.05);
++    window1.castShadow = false;
++    face.add(window1);
++    face.position.set(0, 0.0385, (foot + top) / 2 + 0.0004);
++    face.rotation.x = -slope;
++    flip.rotation.y = turn;
++    flip.add(face);
++    group.add(flip);
++    panels.push(window1);
++  }
++  // Vue de l'autre côté, chacun garde son temps devant lui : l'image s'y retourne.
++  const other = canvas(1024, 512, () => undefined);
++  const pen2 = (other.image as HTMLCanvasElement).getContext('2d')!;
++  const glass2 = glass.clone();
++  glass2.emissiveMap = other;
++  panels[1]!.material = glass2;
++
++  // La bascule : une barre d'aluminium d'un seul tenant, au-dessus d'un joint sombre.
++  const lever = new Group();
++  const bar = part(slab(plate(0.1, 0.0075, 0.0035), 0.022, 0.0018), steel, 0, 0);
++  lever.add(bar);
++  const dots = {} as Record<Camp, Mesh>;
++  for (const [camp, sign] of SIDES) {
++    const dot = part(new CylinderGeometry(0.0022, 0.0022, 0.0004, 16), orange, sign * 0.043, 0.0077, 0);
++    dot.castShadow = false;
++    dots[camp] = dot;
++    lever.add(dot);
++  }
++  lever.position.y = tall + 0.0125;
++  group.add(lever, part(new BoxGeometry(0.03, 0.016, 0.012), graphite, 0, tall + 0.004));
++
++  const write = (ink: CanvasRenderingContext2D, text: string, x: number, bright: string, ghost: string) => {
++    const [w, h, step, colon] = [58, 92, 96, 50];
++    const total = 4 * step + colon - (step - w);
++    let left = x - total / 2;
++    for (const char of text.padStart(5, ' ')) {
++      if (char === ':') {
++        ink.fillStyle = bright;
++        for (const dy of [0.55, 1.45]) { ink.beginPath(); ink.arc(left + colon / 2 - 19, 172 + dy * h, 10, 0, 7); ink.fill(); }
++        left += colon;
++        continue;
++      }
++      for (const [bar1, [x1, y1, x2, y2]] of Object.entries(BARS)) {
++        const on = char !== ' ' && LIT[Number(char)]!.includes(bar1);
++        ink.strokeStyle = on ? bright : ghost;
++        ink.lineWidth = 17;
++        ink.lineCap = 'butt';
++        const [dx, dy] = [Math.sign(x2 - x1) * 11, Math.sign(y2 - y1) * 11];
++        ink.beginPath();
++        ink.moveTo(left + x1 * w + dx, 172 + y1 * h + dy);
++        ink.lineTo(left + x2 * w - dx, 172 + y2 * h - dy);
++        ink.stroke();
++      }
++      left += step;
++    }
++  };
++  const paint = (ink: CanvasRenderingContext2D, order: readonly Camp[], texts: Record<Camp, string>, running: Camp | null) => {
++    ink.fillStyle = '#07090b';
++    ink.fillRect(0, 0, 1024, 512);
++    order.forEach((camp, rank) => {
++      const [x, on] = [262 + 500 * rank, running === camp];
++      if (on) {
++        const glow = ink.createLinearGradient(0, 0, 0, 512);
++        glow.addColorStop(0, '#2a2118');
++        glow.addColorStop(1, '#120e0b');
++        ink.fillStyle = glow;
++        ink.beginPath();
++        ink.roundRect(x - 236, 26, 472, 460, 34);
++        ink.fill();
++      }
++      // Le camp, un rond clair ou sombre ; et un trait qui dit qui réfléchit.
++      ink.beginPath();
++      ink.arc(x - 178, 92, 25, 0, 7);
++      ink.lineWidth = 6;
++      ink.strokeStyle = on ? '#f5ead6' : '#77736b';
++      ink.fillStyle = camp === 'w' ? (on ? '#f5ead6' : '#77736b') : '#0a0c0e';
++      ink.fill();
++      ink.stroke();
++      write(ink, texts[camp], x, on ? '#ffc27a' : '#8f949a', on ? '#2b2219' : '#101316');
++      if (on) {
++        ink.fillStyle = '#ff8a3c';
++        ink.beginPath();
++        ink.roundRect(x - 195, 428, 390, 14, 7);
++        ink.fill();
++      }
++    });
++  };
++  let shown = '';
++  return {
++    group,
++    raise: -0.0065,
++    show(times, running, lean) {
++      const text = (left: number) => {
++        const seconds = Math.ceil(left / 1000);
++        return `${String(Math.floor(seconds / 60))}:${String(seconds % 60).padStart(2, '0')}`;
++      };
++      const texts = { w: text(times.w), b: text(times.b) };
++      const key = `${texts.w} ${texts.b} ${String(running)}`;
++      if (key !== shown) {
++        shown = key;
++        paint(pen, ['w', 'b'], texts, running);
++        paint(pen2, ['b', 'w'], texts, running);
++        screen.needsUpdate = true;
++        other.needsUpdate = true;
++      }
++      lever.rotation.z = (-lean * (UP - DOWN)) / 2 / AT;
++      for (const [camp] of SIDES) dots[camp].visible = running === camp;
++    },
++  };
++}
++
++// ——— Le balancier de laiton ———
++function balance(env: Texture): ClockModel {
++  const group = new Group();
++  const brass = new MeshStandardMaterial({ color: 0xd8a548, roughness: 0.2, metalness: 1, envMap: env, envMapIntensity: 1.05 });
++  const aged = new MeshStandardMaterial({ color: 0xa87a34, roughness: 0.34, metalness: 1, envMap: env, envMapIntensity: 0.9 });
++  const bakelite = new MeshStandardMaterial({ color: 0x1c0f0b, roughness: 0.16, envMap: env, envMapIntensity: 0.6 });
++  const turned = (points: [number, number][], material: Material, around = 40) => part(new LatheGeometry(points.map(([x, y]) => new Vector2(x, y)), around), material);
++  // Un socle de bakélite, en deux marches, et une colonne.
++  const steps = turned([[0, 0], [0.034, 0], [0.036, 0.002], [0.036, 0.0055], [0.033, 0.008], [0.0285, 0.0085], [0.0275, 0.0125], [0.024, 0.0145], [0, 0.0145]], bakelite, 56);
++  steps.scale.set(1.45, 1, 0.78);
++  const line = turned([[0.0362, 0.003], [0.0368, 0.0037], [0.0362, 0.0044]], brass, 56);
++  line.scale.copy(steps.scale);
++  const column = turned([[0.0095, 0.014], [0.0095, 0.0155], [0.006, 0.0175], [0.0042, 0.021], [0.0046, 0.0265], [0.0062, 0.029], [0.0062, 0.031], [0, 0.0315]], brass);
++  group.add(steps, line, column);
++  // Le balancier, et deux montres qui basculent avec lui.
++  const beam = new Group();
++  beam.position.y = 0.032;
++  const bar = part(slab(plate(0.074, 0.0055, 0.0026), 0.011, 0.0012), brass, 0, -0.003);
++  const pin = part(new CylinderGeometry(0.0046, 0.0046, 0.0145, 24), aged, 0, 0, 0);
++  pin.rotation.x = Math.PI / 2;
++  beam.add(bar, pin);
++  const texture = dialTexture({ ground: '#f3ead6', ink: '#1a1f33', numerals: 'romains', rim: '#cdbf9f' });
++  const faces = {} as Record<Camp, Analog[]>;
++  for (const [camp, sign] of SIDES) {
++    const watch = new Group();
++    watch.position.set(sign * 0.0285, 0.0295, 0);
++    const radius = 0.0248;
++    const drum = turned([[0, -0.0105], [radius - 0.0035, -0.0105], [radius - 0.0025, -0.0118], [radius - 0.0006, -0.0112], [radius, -0.0092], [radius - 0.0007, -0.0075], [radius - 0.0007, 0.0075], [radius, 0.0092], [radius - 0.0006, 0.0112], [radius - 0.0025, 0.0118], [radius - 0.0035, 0.0105], [0, 0.0105]], brass, 56);
++    drum.rotation.x = Math.PI / 2;
++    // Un cadran de chaque côté, comme une horloge de quai.
++    faces[camp] = [0, Math.PI].map((turn) => {
++      const face = new Analog(radius - 0.003, texture, { hands: 0x1c2f5c, second: 0xa8241c });
++      const side = new Group();
++      side.rotation.y = turn;
++      face.group.position.z = 0.0107;
++      side.add(face.group);
++      watch.add(side);
++      return face;
++    });
++    const foot = part(new CylinderGeometry(0.0036, 0.005, 0.006, 20), brass, 0, -radius - 0.001);
++    // Le champignon qu'on frappe, sur le dessus.
++    const strike = turned([[0.0026, 0], [0.0026, 0.0055], [0.0082, 0.0068], [0.0098, 0.0086], [0.0088, 0.0108], [0.005, 0.0122], [0, 0.0126]], brass, 32);
++    strike.position.set(sign * (AT - 0.0285), radius - 0.0022, 0);
++    watch.add(drum, foot, strike);
++    beam.add(watch);
++  }
++  group.add(beam);
++  const top = 0.032 + 0.0295 + 0.0248 - 0.0022 + 0.0126;
++  return {
++    group,
++    raise: top - (UP + DOWN) / 2,
++    show(times, running, lean) {
++      for (const [camp] of SIDES) for (const face of faces[camp]) face.show(times[camp], running === camp);
++      beam.rotation.z = (-lean * (UP - DOWN)) / 2 / AT;
++    },
++  };
++}
++
++export function createClocks(env: Texture): Record<ClockName, ClockModel> {
++  const clocks = { actuelle: current(), bois: wooden(env), numerique: digital(env), laiton: balance(env) };
++  for (const { group } of Object.values(clocks)) {
++    group.position.set(recorded.button.x, TABLE.height, 0);
++    group.rotation.y = Math.PI / 2;
++  }
++  return clocks;
++}
++void PlaneGeometry; void SphereGeometry;
+diff --git a/apercu/scene/src/main.ts b/apercu/scene/src/main.ts
+new file mode 100644
+index 0000000..4c4050e
+--- /dev/null
++++ b/apercu/scene/src/main.ts
+@@ -0,0 +1,181 @@
++import { Group, MathUtils, type Object3D, PMREMGenerator, Vector3, WebGLRenderer } from 'three';
++import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
++import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
++import { TableCamera } from '../../../src/scene/camera';
++import { createScene } from '../../../src/scene/scene';
++import { SETTINGS, type View } from '../../../src/scene/settings';
++import player from '../baked/player.json';
++import { bytesOf } from './bytes';
++import { type ClockName, createClocks } from './clocks';
++import type { Outfit } from './outfits';
++import { type PlaceName, createPlaces } from './places';
++import { type Kind, Sounds } from './sounds';
++import { Film, seatTwo, setPieces } from './table';
++import { startPanel } from './panel';
++
++export interface Shot extends View { fov?: number; distance?: number }
++
++async function start() {
++  const canvas = document.querySelector('canvas')!;
++  const renderer = new WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
++  renderer.shadowMap.enabled = true;
++
++  const { set, meshes } = setPieces();
++  const scene = createScene(set, SETTINGS.light);
++  const film = new Film(meshes);
++  const { scene: model } = await new GLTFLoader().parseAsync(bytesOf(player.glb), '');
++  const { group, players } = seatTwo(model);
++  scene.add(group);
++  const heads = { w: players.w.body.getObjectByName('DEF-head')!, b: players.b.body.getObjectByName('DEF-head')! };
++  const places = createPlaces(scene);
++  const pmrem = new PMREMGenerator(renderer);
++  const clocks = createClocks(pmrem.fromScene(new RoomEnvironment(), 0.03).texture);
++  const stand = new Group();
++  scene.add(stand);
++  const sounds = new Sounds();
++  const camera = new TableCamera(SETTINGS.far, canvas);
++
++  const state = {
++    place: 'vide' as PlaceName, outfit: 'nu' as Outfit, clock: 'actuelle' as ClockName,
++    /** Où en est le film, en secondes, et jusqu'où il va ; rien ne se joue sinon. */
++    film: 0, until: undefined as number | undefined, life: 0,
++    times: { w: 23 * 60e3 + 40e3, b: 41 * 60e3 + 15e3 }, running: 'w' as 'w' | 'b', lean: 1,
++  };
++
++  const setPlace = (name: PlaceName) => { places[state.place].leave(); state.place = name; places[name].enter(renderer, scene); };
++  const setOutfit = (name: Outfit) => { state.outfit = name; players.w.wardrobe.put(name); players.b.wardrobe.put(name); };
++  const setClock = (name: ClockName) => { state.clock = name; stand.clear(); stand.add(clocks[name].group); };
++
++  const eye = new Vector3();
++  const pose = () => {
++    const { near, pressed } = film.pressAt(state.film);
++    const clock = clocks[state.clock];
++    for (const color of ['w', 'b'] as const) {
++      const turn = color === 'w' ? 0 : 0.43;
++      const breaths = state.life / 3.8 + turn;
++      const posture = film.posture(state.film, color, near * clock.raise, 0.5 - 0.5 * Math.cos(2 * Math.PI * breaths));
++      // Un regard qui se promène un peu.
++      posture.gaze.x += 0.045 * Math.sin(state.life * 0.31 + 9 * turn);
++      posture.gaze.z += 0.05 * Math.sin(state.life * 0.23 + 5 * turn);
++      players[color].body.pose(posture);
++      // Vue de sa place, la tête du joueur est autour de la caméra : elle ne se dessine pas.
++      const head: Object3D = heads[color];
++      head.scale.setScalar(1);
++      head.getWorldPosition(eye);
++      if (eye.y += 0.08, eye.distanceTo(camera.position) < 0.3) head.scale.setScalar(0.001);
++    }
++    film.pieces(state.film);
++    // Qui vient de frapper a son côté enfoncé ; pendant l'appui, la bascule suit le doigt.
++    const strikes = film.events.filter(({ kind }) => kind === 'clock');
++    const last = strikes.filter(({ at }) => at <= state.film + 0.001).at(-1);
++    state.running = last?.color === 'w' ? 'b' : 'w';
++    const settled = state.running === 'b' ? -1 : 1;
++    const next = strikes.find(({ at }) => at > state.film);
++    state.lean = next && pressed > 0 && next.at - state.film < 0.3 ? settled * (1 - 2 * pressed) : settled;
++    clock.show(state.times, state.running, state.lean);
++  };
++
++  let ratio = Math.min(devicePixelRatio, 2);
++  const size = { width: 0, height: 0, ratio: 0 };
++  const draw = (width = canvas.parentElement!.clientWidth, height = canvas.parentElement!.clientHeight) => {
++    if (width === 0 || height === 0) return;
++    if (size.width !== width || size.height !== height || size.ratio !== ratio) {
++      Object.assign(size, { width, height, ratio });
++      renderer.setPixelRatio(ratio);
++      renderer.setSize(width, height, false);
++      camera.resize(width / height);
++    }
++    places[state.place].tick(state.life, camera);
++    renderer.render(scene, camera);
++  };
++
++  /** Une vue se donne par son rayon, ou par la distance de l'œil. */
++  const viewOf = ({ fov = 35, distance, ...view }: Shot): { fov: number; view: View } => {
++    if (distance === undefined) return { fov, view };
++    const vertical = MathUtils.degToRad(fov / 2);
++    const half = Math.min(vertical, Math.atan(Math.tan(vertical) * camera.aspect));
++    return { fov, view: { ...view, radius: distance * Math.sin(half) } };
++  };
++  const place = (shot: Shot) => {
++    const { fov, view } = viewOf(shot);
++    camera.fov = fov;
++    camera.updateProjectionMatrix();
++    camera.place(view);
++  };
++  let travel: { from: Shot; to: Shot; share: number } | undefined;
++  /** Va à cette vue en douceur. */
++  const goTo = (shot: Shot) => {
++    const { fov, view } = viewOf(shot);
++    const half = (angle: number) => { const vertical = MathUtils.degToRad(angle / 2); return Math.sin(Math.min(vertical, Math.atan(Math.tan(vertical) * camera.aspect))); };
++    const { current } = camera;
++    const azimuth = current.azimuth + (MathUtils.euclideanModulo(view.azimuth - current.azimuth + 180, 360) - 180);
++    travel = {
++      from: { ...current, fov: camera.fov, distance: current.radius / half(camera.fov) },
++      to: { ...view, azimuth, fov, distance: view.radius / half(fov) }, share: 0,
++    };
++  };
++  canvas.addEventListener('pointerdown', () => { travel = undefined; });
++  canvas.addEventListener('wheel', () => { travel = undefined; }, { passive: true });
++
++  const loud: Record<string, [Kind, number]> = { place: ['place', 1], capture: ['capture', 1], aside: ['place', 0.45], clock: ['clock', 1] };
++  /** Joue la suite du film : un coup des blancs, puis un des noirs, chacun suivi de sa frappe. */
++  const play = () => {
++    if (state.until !== undefined) return;
++    if (state.film < film.duration - 0.01) {
++      state.until = state.film < film.cut - 0.01 ? film.cut : film.duration;
++      return;
++    }
++    // Au bout, la partie reprend quatre demi-coups plus tôt : l'image s'éteint le temps de tout remettre.
++    canvas.style.opacity = '0';
++    setTimeout(() => {
++      state.film = 0;
++      state.until = film.cut;
++      canvas.style.opacity = '1';
++    }, 260);
++  };
++
++  let before = performance.now();
++  let slow = 0;
++  const frame = (now: number) => {
++    const seconds = Math.min((now - before) / 1000, 0.1);
++    // Une image plus coûteuse que ce que la machine peut : moins de points, jamais moins de fluidité.
++    slow = MathUtils.clamp(slow + (now - before > 38 ? 1 : -2), 0, 60);
++    if (slow === 60 && ratio > 1) { ratio = Math.max(1, ratio - 0.25); slow = 0; }
++    before = now;
++    state.life += seconds;
++    state.times[state.running] = Math.max(0, state.times[state.running] - 1000 * seconds);
++    if (state.until !== undefined) {
++      const was = state.film;
++      state.film = Math.min(state.film + seconds, state.until);
++      for (const { at, kind } of film.events) if (at > was && at <= state.film && sounds.on) sounds.play(...loud[kind]!);
++      if (state.film >= state.until) { state.until = undefined; panel.idle(); }
++    }
++    if (travel) {
++      travel.share = Math.min(1, travel.share + seconds / 1.1);
++      const s = MathUtils.smootherstep(travel.share, 0, 1);
++      const mix = (key: keyof Shot) => MathUtils.lerp(travel!.from[key]!, travel!.to[key]!, s);
++      place({ azimuth: mix('azimuth'), elevation: mix('elevation'), radius: 0, x: mix('x'), z: mix('z'), fov: mix('fov'), distance: mix('distance') });
++      if (travel.share === 1) travel = undefined;
++    }
++    pose();
++    draw();
++    requestAnimationFrame(frame);
++  };
++
++  const panel = startPanel({ setPlace, setOutfit, setClock, goTo, play, sounds, playing: () => state.until !== undefined });
++  setPlace('salon'); setOutfit('pull'); setClock('bois');
++  draw();
++  place(panel.first());
++  pose();
++  draw();
++  Object.assign(window, { apercu: { state, setPlace, setOutfit, setClock, pose, camera, scene, renderer, film, place, play, sounds, draw: (w: number, h: number) => { size.width = 0; draw(w, h); }, freeze: false } });
++  document.body.dataset.ready = '1';
++  if (!location.search.includes('fige')) requestAnimationFrame(frame);
++}
++
++start().catch((error: unknown) => {
++  document.body.dataset.ready = 'erreur';
++  const note = document.querySelector('#note');
++  if (note) note.textContent = `La scène ne s’est pas ouverte sur cet appareil : ${error instanceof Error ? error.message : String(error)}`;
++  console.error(error);
++});
+diff --git a/apercu/scene/src/outfits.ts b/apercu/scene/src/outfits.ts
+new file mode 100644
+index 0000000..d46f517
+--- /dev/null
++++ b/apercu/scene/src/outfits.ts
+@@ -0,0 +1,153 @@
++// Les tenues : ce que `bake/garments.ts` a taillé, posé sur les mêmes os que la peau. Les zones (côtes, boutons, col)
++// se dessinent dans la pose liée aux os, au pixel, sans texture.
++import {
++  BufferAttribute, BufferGeometry, Color, DoubleSide, MeshStandardMaterial, type Object3D, SkinnedMesh, type WebGLProgramParametersWithUniforms,
++} from 'three';
++import baked from '../baked/garments.json';
++import { bytesOf } from './bytes';
++
++export type Outfit = 'nu' | 'pull' | 'gilet';
++type Camp = 'w' | 'b';
++interface Packed { position: string; normal: string; joints: string; weights: string; index: string }
++
++const GEOMETRIES = new Map<string, BufferGeometry>();
++function geometryOf(name: string): BufferGeometry {
++  const known = GEOMETRIES.get(name);
++  if (known) return known;
++  const { position, normal, joints, weights, index } = (baked as unknown as Record<string, Packed>)[name]!;
++  const geometry = new BufferGeometry();
++  const at = new Int16Array(bytesOf(position));
++  geometry.setAttribute('position', new BufferAttribute(Float32Array.from(at, (value) => value / 16384), 3));
++  geometry.setAttribute('normal', new BufferAttribute(new Int8Array(bytesOf(normal)), 3, true));
++  geometry.setAttribute('skinIndex', new BufferAttribute(new Uint8Array(bytesOf(joints)), 4));
++  geometry.setAttribute('skinWeight', new BufferAttribute(new Uint8Array(bytesOf(weights)), 4, true));
++  geometry.setIndex(new BufferAttribute(new Uint16Array(bytesOf(index)), 1));
++  GEOMETRIES.set(name, geometry);
++  return geometry;
++}
++
++/** Une matière dont la couleur se calcule d'après l'endroit du corps, les bras en croix ; `code` change `tint`. */
++function cloth(color: number, roughness: number, code: string, colors: Record<string, number> = {}): MeshStandardMaterial {
++  const material = new MeshStandardMaterial({ color, roughness, side: DoubleSide });
++  material.onBeforeCompile = (shader: WebGLProgramParametersWithUniforms) => {
++    for (const [name, value] of Object.entries(colors)) shader.uniforms[name] = { value: new Color(value) };
++    shader.vertexShader = shader.vertexShader
++      .replace('#include <common>', '#include <common>\nvarying vec3 vBind;')
++      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvBind = position;');
++    shader.fragmentShader = shader.fragmentShader
++      .replace('#include <common>', `#include <common>
++varying vec3 vBind;
++${Object.keys(colors).map((name) => `uniform vec3 ${name};`).join('\n')}
++float line(float d, float w) { float a = fwidth(d) + 1e-5; return (1.0 - smoothstep(w - a, w + a, abs(d))) * clamp(1.6 * w / a - 0.4, 0.0, 1.0); }
++float disc(vec2 d, float r) { float l = length(d); float a = fwidth(l) + 1e-5; return 1.0 - smoothstep(r - a, r + a, l); }
++float rib(float angle, float n) { float p = angle * n; float f = clamp(fwidth(p) * 0.6, 0.0, 1.0); return mix(0.5 + 0.5 * sin(p), 0.62, f); }`)
++      .replace('#include <color_fragment>', `#include <color_fragment>
++{ vec3 p = vBind; vec3 tint = diffuseColor.rgb; float s = abs(p.x); ${code} diffuseColor.rgb = tint; }`);
++  };
++  material.customProgramCacheKey = () => code;
++  return material;
++}
++
++const SWEATER = /* glsl */ `
++  float arm = atan(p.z + 0.0615, p.y - 1.326), waist = atan(p.z + 0.015, p.x), neck = atan(p.z + 0.035, p.x);
++  float col = 1.420 - 0.26 * (p.z + 0.035) - p.y;
++  bool atNeck = s < 0.13 && col < 0.021;
++  float knit = rib(waist, 118.0);
++  if (s > 0.2) knit = rib(arm, 38.0);
++  tint *= mix(0.95, 1.02, knit);
++  if (s > 0.622) tint *= mix(0.62, 1.0, rib(arm, 21.0)) * (1.0 - 0.35 * line(s - 0.622, 0.0016));
++  else if (p.y < 0.925) tint *= mix(0.62, 1.0, rib(waist, 58.0)) * (1.0 - 0.35 * line(p.y - 0.925, 0.0016));
++  else if (atNeck) tint *= mix(0.62, 1.0, rib(neck, 38.0)) * (1.0 - 0.35 * line(col - 0.021, 0.0016));
++`;
++const SHIRT = /* glsl */ `
++  float front = step(0.0, p.z);
++  tint *= 1.0 - 0.22 * front * line(s - 0.013, 0.0009) * step(p.y, 1.37);
++  float k = mod(p.y - 0.955, 0.075) - 0.0375;
++  tint = mix(tint, bouton, front * disc(vec2(p.x, k), 0.0052) * step(p.y, 1.36));
++  tint *= 1.0 - 0.3 * line(s - 0.618, 0.0012) - 0.16 * line(s - 0.624, 0.0009);
++`;
++const VEST = /* glsl */ `
++  float front = step(0.0, p.z);
++  tint *= mix(0.965, 1.03, rib(p.y + p.x * 0.55, 900.0));
++  tint *= 1.0 - 0.5 * front * line(p.x - 0.017, 0.0013) * step(p.y, 1.2);
++  float k = mod(p.y - 0.925, 0.056) - 0.028;
++  float b = disc(vec2(p.x, k), 0.0068) * step(p.y, 1.17) * step(0.925, p.y);
++  tint = mix(tint, bouton * (0.75 + 0.4 * smoothstep(-0.006, 0.006, k)), front * b);
++  float edge = s - (0.36 * (p.y - 1.155) + 0.0085);
++  tint *= 1.0 - 0.35 * front * line(edge, 0.0011) * step(1.16, p.y) * step(p.y, 1.39);
++  vec2 q = vec2(s - 0.078, p.y - 0.985 - 0.12 * (s - 0.078));
++  tint *= 1.0 - 0.5 * front * step(abs(q.x), 0.028) * line(q.y, 0.0014);
++  tint *= 1.0 - 0.3 * front * step(abs(q.x), 0.028) * line(q.y + 0.011, 0.001);
++`;
++const TROUSERS = /* glsl */ `
++  float crease = line(s - 0.082, 0.0013) * step(p.y, 0.8);
++  tint *= 1.0 + 0.16 * crease * step(0.0, p.z);
++  tint *= 1.0 - 0.3 * line(p.y - 0.122, 0.0012);
++`;
++
++/** Les couleurs de chaque camp : clair chez les blancs, sombre chez les noirs, dans toutes les tenues. */
++const LOOKS: Record<Camp, Record<'pull' | 'gilet', Record<string, number>>> = {
++  w: {
++    pull: { haut: 0xdfd4bb, bas: 0x6d5a47, chaussure: 0x3d2a1e, peau: 0xcdb08c, joints: 0x6b5a48 },
++    gilet: { haut: 0xe9e4d8, gilet: 0xa3845c, bas: 0x7d6a54, chaussure: 0x3d2a1e, peau: 0xcdb08c, joints: 0x6b5a48, bouton: 0xd9cfba, laiton: 0x5a3b22 },
++  },
++  b: {
++    pull: { haut: 0x24384a, bas: 0x34363b, chaussure: 0x15130f, peau: 0x4b5a62, joints: 0xb08a5a },
++    gilet: { haut: 0x56697a, gilet: 0x23262d, bas: 0x2b2d33, chaussure: 0x15130f, peau: 0x4b5a62, joints: 0xb08a5a, bouton: 0x2a333b, laiton: 0xc79a52 },
++  },
++};
++
++/** Les vêtements d'un joueur assis : on en change d'un coup. */
++export class Wardrobe {
++  private readonly skins: { mesh: SkinnedMesh; bare: { geometry: BufferGeometry; material: MeshStandardMaterial }; dressed: { geometry: BufferGeometry; materials: Record<'pull' | 'gilet', MeshStandardMaterial> } }[] = [];
++  private readonly clothes: { mesh: SkinnedMesh; worn: Outfit }[] = [];
++
++  constructor(body: Object3D, camp: Camp) {
++    const parts: SkinnedMesh[] = [];
++    body.traverse((part) => { if (part instanceof SkinnedMesh) parts.push(part); });
++    parts.forEach((mesh, rank) => {
++      const bare = { geometry: mesh.geometry as BufferGeometry, material: mesh.material as MeshStandardMaterial };
++      const geometry = new BufferGeometry();
++      for (const [name, attribute] of Object.entries(bare.geometry.attributes)) geometry.setAttribute(name, attribute);
++      geometry.setIndex(new BufferAttribute(new Uint16Array(bytesOf((baked.kept as string[])[rank]!)), 1));
++      const joints = bare.material.name === 'M_Joints';
++      const skin = (look: Record<string, number>) => cloth(joints ? look.joints! : look.peau!, 0.65, `
++  // La peau s'arrête net sous le tissu : au col et aux poignets.
++  if (s < 0.2 && p.y > 1.2 && p.y < 1.4055 - 0.26 * (p.z + 0.035)) discard;
++  if (s > 0.2 && s < 0.653) discard;
++  if (p.y < 0.118) tint = chaussure;`, { chaussure: look.chaussure! });
++      this.skins.push({ mesh, bare, dressed: { geometry, materials: { pull: skin(LOOKS[camp].pull), gilet: skin(LOOKS[camp].gilet) } } });
++    });
++    const [first] = parts;
++    if (!first) throw new Error('pas de corps à habiller');
++    const wear = (worn: 'pull' | 'gilet', name: string, material: MeshStandardMaterial) => {
++      const mesh = new SkinnedMesh(geometryOf(name), material);
++      mesh.name = `${worn}-${name}`;
++      mesh.castShadow = true;
++      mesh.receiveShadow = true;
++      mesh.frustumCulled = false;
++      mesh.visible = false;
++      first.parent!.add(mesh);
++      mesh.position.copy(first.position);
++      mesh.quaternion.copy(first.quaternion);
++      mesh.scale.copy(first.scale);
++      mesh.bind(first.skeleton, first.bindMatrix);
++      this.clothes.push({ mesh, worn });
++    };
++    const { pull, gilet } = LOOKS[camp];
++    wear('pull', 'pull', cloth(pull.haut!, 0.95, SWEATER));
++    wear('pull', 'pantalon', cloth(pull.bas!, 0.9, TROUSERS));
++    wear('gilet', 'chemise', cloth(gilet.haut!, 0.8, SHIRT, { bouton: gilet.bouton! }));
++    wear('gilet', 'col', cloth(gilet.haut!, 0.8, ' '));
++    wear('gilet', 'gilet', cloth(gilet.gilet!, 0.85, VEST, { bouton: gilet.laiton! }));
++    wear('gilet', 'pantalon', cloth(gilet.bas!, 0.9, TROUSERS));
++  }
++
++  put(outfit: Outfit): void {
++    for (const { mesh, worn } of this.clothes) mesh.visible = worn === outfit;
++    for (const { mesh, bare, dressed } of this.skins) {
++      mesh.geometry = outfit === 'nu' ? bare.geometry : dressed.geometry;
++      mesh.material = outfit === 'nu' ? bare.material : dressed.materials[outfit];
++    }
++  }
++}
+diff --git a/apercu/scene/src/panel.ts b/apercu/scene/src/panel.ts
+new file mode 100644
+index 0000000..c952e80
+--- /dev/null
++++ b/apercu/scene/src/panel.ts
+@@ -0,0 +1,125 @@
++// Les commandes de l'aperçu : quatre familles de choix, un geste à jouer, et quatre vues.
++import type { ClockName } from './clocks';
++import type { Shot } from './main';
++import type { Outfit } from './outfits';
++import type { PlaceName } from './places';
++import type { Kind, Set, Sounds } from './sounds';
++
++interface Actions {
++  setPlace(name: PlaceName): void;
++  setOutfit(name: Outfit): void;
++  setClock(name: ClockName): void;
++  goTo(shot: Shot): void;
++  play(): void;
++  playing(): boolean;
++  sounds: Sounds;
++}
++interface Choice<Name extends string> { name: Name; label: string; about: string }
++
++const PLACES: Choice<PlaceName>[] = [
++  { name: 'vide', label: 'Actuel', about: 'Le vide sombre d’aujourd’hui.' },
++  { name: 'salon', label: 'Salon, le soir', about: 'Une lampe basse, des livres, un tapis, la nuit à la fenêtre.' },
++  { name: 'tournoi', label: 'Tournoi', about: 'Une salle claire, d’autres parties en cours, l’échiquier au mur.' },
++];
++const OUTFITS: Choice<Outfit>[] = [
++  { name: 'nu', label: 'Actuel', about: 'Le mannequin d’aujourd’hui.' },
++  { name: 'pull', label: 'Pull', about: 'Un pull à côtes et un pantalon : clair chez les blancs, bleu nuit chez les noirs.' },
++  { name: 'gilet', label: 'Chemise et gilet', about: 'Une chemise à col, un gilet boutonné et un pantalon.' },
++];
++const CLOCKS: Choice<ClockName>[] = [
++  { name: 'actuelle', label: 'Actuelle', about: 'Celle d’aujourd’hui : deux temps l’un sur l’autre, une bascule.' },
++  { name: 'bois', label: 'Bois', about: 'Deux cadrans à aiguilles, deux boutons de laiton. Il reste le temps qui sépare l’aiguille de midi.' },
++  { name: 'numerique', label: 'Numérique', about: 'Deux temps côte à côte sur verre noir, lisibles des deux côtés. Celui qui tourne s’allume.' },
++  { name: 'laiton', label: 'Balancier', about: 'Deux montres de laiton sur un fléau : frapper l’une la fait descendre, et l’autre repart.' },
++];
++const SETS: Choice<Set>[] = [
++  { name: 'enregistres', label: 'Vrais enregistrements', about: '' },
++  { name: 'fabriques', label: 'Faits par calcul', about: '' },
++];
++const HEAR: { kind: Kind; label: string }[] = [
++  { kind: 'place', label: 'Pièce posée' }, { kind: 'capture', label: 'Prise' }, { kind: 'clock', label: 'Pendule' },
++];
++
++const tall = () => { const box = document.querySelector('#stage')!; return box.clientWidth < box.clientHeight; };
++const VIEWS: { label: string; shot: () => Shot }[] = [
++  { label: 'Ensemble', shot: () => (tall() ? { azimuth: 50, elevation: 17, radius: 0.93, x: 0, z: 0 } : { azimuth: 52, elevation: 19, radius: 0.98, x: 0, z: 0 }) },
++  { label: 'Joueurs', shot: () => (tall() ? { azimuth: 80, elevation: 12, radius: 0.72, x: 0, z: 0 } : { azimuth: 80, elevation: 12, radius: 0.52, x: 0, z: 0 }) },
++  { label: 'Pendule', shot: () => ({ azimuth: 112, elevation: 36, radius: tall() ? 0.112 : 0.118, fov: 17, x: -0.3, z: 0.004 }) },
++  { label: 'À la place des blancs', shot: () => ({ azimuth: 9, elevation: 29, radius: 0, distance: 0.7, fov: tall() ? 80 : 66, x: -0.1, z: -0.22 }) },
++];
++
++export function startPanel(actions: Actions): { idle(): void; first(): Shot } {
++  const { sounds } = actions;
++  const find = <E extends HTMLElement>(id: string) => document.getElementById(id) as E;
++  const [tabs, options, about, views, go, mute] = [find('tabs'), find('options'), find('about'), find('views'), find<HTMLButtonElement>('go'), find<HTMLButtonElement>('mute')];
++  const button = (label: string, pressed: boolean | undefined, click: () => void) => {
++    const one = document.createElement('button');
++    one.type = 'button';
++    one.textContent = label;
++    if (pressed !== undefined) one.setAttribute('aria-pressed', String(pressed));
++    one.addEventListener('click', click);
++    return one;
++  };
++
++  const chosen = { place: 'salon' as PlaceName, outfit: 'pull' as Outfit, clock: 'bois' as ClockName };
++  const radio = <Name extends string>(list: readonly Choice<Name>[], now: () => Name, pick: (name: Name) => void) => () => {
++    const show = () => {
++      options.replaceChildren(...list.map(({ name, label }) => button(label, name === now(), () => { pick(name); show(); })));
++      about.textContent = list.find(({ name }) => name === now())?.about ?? '';
++    };
++    show();
++  };
++  const hearing = () => {
++    const row = document.createElement('div');
++    row.className = 'row';
++    row.append(...HEAR.map(({ kind, label }) => button(`♪ ${label}`, undefined, () => { sounds.wake(); sounds.play(kind); })));
++    const pick = document.createElement('div');
++    pick.className = 'row';
++    pick.append(...SETS.map(({ name, label }) => button(label, sounds.set === name, () => { sounds.wake(); sounds.set = name; hearing(); })));
++    options.replaceChildren(pick, row);
++  };
++  const families = [
++    { label: 'Lieu', show: radio(PLACES, () => chosen.place, (name) => { chosen.place = name; actions.setPlace(name); }) },
++    { label: 'Tenue', show: radio(OUTFITS, () => chosen.outfit, (name) => { chosen.outfit = name; actions.setOutfit(name); }) },
++    { label: 'Pendule', show: radio(CLOCKS, () => chosen.clock, (name) => { chosen.clock = name; actions.setClock(name); }) },
++    { label: 'Sons', show: hearing },
++  ];
++  const open = (rank: number) => {
++    tabs.replaceChildren(...families.map(({ label }, index) => {
++      const tab = button(label, undefined, () => { open(index); });
++      tab.setAttribute('role', 'tab');
++      tab.setAttribute('aria-selected', String(index === rank));
++      return tab;
++    }));
++    options.classList.toggle('sounds', rank === 3);
++    about.hidden = rank === 3;
++    families[rank]!.show();
++  };
++  open(0);
++
++  const look = (rank: number, move = true) => {
++    views.replaceChildren(...VIEWS.map(({ label, shot }, index) => button(label, index === rank, () => { actions.goTo(shot()); look(index, false); })));
++    if (move) actions.goTo(VIEWS[rank]!.shot());
++  };
++  look(0, false);
++
++  const idle = () => { go.disabled = false; go.textContent = 'Jouer un coup et frapper'; };
++  go.addEventListener('click', () => {
++    if (sounds.on) sounds.wake();
++    actions.play();
++    go.disabled = true;
++    go.textContent = 'Regarde la main…';
++  });
++  const speak = () => {
++    mute.textContent = sounds.on ? 'Son allumé' : 'Son coupé';
++    mute.setAttribute('aria-pressed', String(sounds.on));
++  };
++  mute.addEventListener('click', () => {
++    sounds.on = !sounds.on;
++    if (sounds.on) { sounds.wake(); sounds.play('place', 0.8); }
++    speak();
++  });
++  speak();
++  idle();
++  return { idle, first: () => VIEWS[0]!.shot() };
++}
+diff --git a/apercu/scene/src/places.ts b/apercu/scene/src/places.ts
+new file mode 100644
+index 0000000..952b7be
+--- /dev/null
++++ b/apercu/scene/src/places.ts
+@@ -0,0 +1,714 @@
++// Trois lieux autour de la même table : celui d'aujourd'hui, un petit salon le soir, une salle de tournoi.
++import {
++  AdditiveBlending, BackSide, BufferAttribute, BufferGeometry, type Camera, CanvasTexture, Color, ConeGeometry, CylinderGeometry, DirectionalLight, DoubleSide, Fog, Group,
++  HemisphereLight, LatheGeometry, type Light, type Material, Mesh, MeshBasicMaterial, MeshLambertMaterial, MeshStandardMaterial, ShaderMaterial, NeutralToneMapping, NoToneMapping,
++  type Object3D, PlaneGeometry, PointLight, RepeatWrapping, SRGBColorSpace, type Scene, SphereGeometry, SpotLight, type Texture, TorusGeometry, Vector2, type WebGLRenderer,
++} from 'three';
++import { createPieceGeometry } from '../../../src/scene/piece-shapes';
++import crowd from '../baked/crowd.json';
++import recorded from '../baked/strike.json';
++import { Builder, dice } from './builder';
++import { bytesOf } from './bytes';
++
++export type PlaceName = 'vide' | 'salon' | 'tournoi';
++export interface Place {
++  enter(renderer: WebGLRenderer, scene: Scene): void;
++  leave(): void;
++  tick(time: number, camera: Camera): void;
++}
++
++function picture(width: number, height: number, draw: (pen: CanvasRenderingContext2D) => void, repeat?: [number, number]): CanvasTexture {
++  const sheet = document.createElement('canvas');
++  sheet.width = width;
++  sheet.height = height;
++  draw(sheet.getContext('2d')!);
++  const texture = new CanvasTexture(sheet);
++  texture.colorSpace = SRGBColorSpace;
++  texture.anisotropy = 8;
++  if (repeat) {
++    texture.wrapS = texture.wrapT = RepeatWrapping;
++    texture.repeat.set(...repeat);
++  }
++  return texture;
++}
++
++/** La matière d'un décor : une couleur par sommet, sans reflet, peu coûteuse. */
++const paint = () => {
++  const material = new MeshLambertMaterial({ vertexColors: true });
++  // Les couleurs sont gardées par leur racine : un octet suffit alors aux plus sombres.
++  material.onBeforeCompile = (shader) => {
++    shader.vertexShader = shader.vertexShader.replace('#include <color_vertex>', '#include <color_vertex>\nvColor.rgb *= vColor.rgb;');
++  };
++  return material;
++};
++const PAINT = paint();
++
++function solid(builder: Builder, shadows: { cast?: boolean; receive?: boolean } = {}): Mesh {
++  const mesh = new Mesh(builder.build(), PAINT);
++  mesh.castShadow = shadows.cast ?? false;
++  mesh.receiveShadow = shadows.receive ?? true;
++  return mesh;
++}
++function sheet(width: number, height: number, material: Material, x: number, y: number, z: number, turn = 0, flat = false): Mesh {
++  const mesh = new Mesh(new PlaneGeometry(width, height), material);
++  mesh.position.set(x, y, z);
++  mesh.rotation.set(flat ? -Math.PI / 2 : 0, flat ? 0 : turn, flat ? turn : 0);
++  return mesh;
++}
++
++/** Une ombre douce posée au sol : ce qui est loin de la table n'en projette pas de vraie. */
++const SOFT = () => picture(128, 128, (pen) => {
++  const fade = pen.createRadialGradient(64, 64, 4, 64, 64, 63);
++  fade.addColorStop(0, 'rgba(0,0,0,1)');
++  fade.addColorStop(0.45, 'rgba(0,0,0,0.62)');
++  fade.addColorStop(1, 'rgba(0,0,0,0)');
++  pen.fillStyle = fade;
++  pen.fillRect(0, 0, 128, 128);
++});
++
++/** Un groupe qu'on ne montre que si la caméra est du bon côté : entre elle et la table, il cacherait tout. */
++interface Side { group: Group; seen: (x: number, z: number) => boolean }
++
++function setting(scene: Scene, group: Group, lights: Light[], sides: Side[], tone: { mapping: typeof NoToneMapping | typeof NeutralToneMapping; exposure: number; background: number; fog?: Fog }, tick?: (time: number, camera: Camera) => void): Place {
++  group.visible = false;
++  scene.add(group);
++  for (const light of lights) light.visible = false;
++  return {
++    enter(renderer, stage) {
++      group.visible = true;
++      for (const light of lights) light.visible = true;
++      renderer.toneMapping = tone.mapping;
++      renderer.toneMappingExposure = tone.exposure;
++      stage.background = new Color(tone.background);
++      stage.fog = tone.fog ?? null;
++    },
++    leave() {
++      group.visible = false;
++      for (const light of lights) light.visible = false;
++      scene.fog = null;
++    },
++    tick(time, camera) {
++      for (const side of sides) side.group.visible = side.seen(camera.position.x, camera.position.z);
++      tick?.(time, camera);
++    },
++  };
++}
++
++// ——— Aujourd'hui ———
++function empty(scene: Scene): Place {
++  const own = ['floor', 'ambient-light', 'key-light'].map((name) => scene.getObjectByName(name)!);
++  return {
++    enter(renderer, stage) {
++      renderer.toneMapping = NoToneMapping;
++      stage.background = new Color(0x1d1a17);
++      for (const part of own) part.visible = true;
++    },
++    leave() { for (const part of own) part.visible = false; },
++    tick() { /* rien n'y bouge */ },
++  };
++}
++
++// ——— Le salon ———
++const ROOM = { x: 2.1, z: 2.2, height: 2.8 };
++
++function planks(): Texture {
++  const roll = dice(11);
++  return picture(1024, 1024, (pen) => {
++    const rows = 8;
++    for (let row = 0; row < rows; row += 1) {
++      let x = -roll(0, 400);
++      while (x < 1024) {
++        const long = roll(300, 520);
++        const tone = roll(0.82, 1.1);
++        pen.fillStyle = `rgb(${String(Math.round(118 * tone))},${String(Math.round(76 * tone))},${String(Math.round(46 * tone))})`;
++        pen.fillRect(x, row * 128, long, 128);
++        for (let n = 0; n < 16; n += 1) {
++          pen.strokeStyle = `rgba(48,26,12,${String(roll(0.04, 0.16))})`;
++          pen.lineWidth = roll(0.6, 2.4);
++          const y = row * 128 + roll(4, 124);
++          pen.beginPath();
++          pen.moveTo(x, y);
++          pen.bezierCurveTo(x + long * 0.3, y + roll(-7, 7), x + long * 0.6, y + roll(-7, 7), x + long, y + roll(-4, 4));
++          pen.stroke();
++        }
++        pen.fillStyle = 'rgba(22,11,5,0.75)';
++        pen.fillRect(x, row * 128, 2.5, 128);
++        x += long;
++      }
++      pen.fillStyle = 'rgba(22,11,5,0.75)';
++      pen.fillRect(0, row * 128, 1024, 3);
++    }
++  }, [2.6, 2.6]);
++}
++
++function rug(): Texture {
++  return picture(768, 1024, (pen) => {
++    const frame = (inset: number, color: string) => { pen.fillStyle = color; pen.fillRect(inset, inset, 768 - 2 * inset, 1024 - 2 * inset); };
++    frame(0, '#a8926b');
++    frame(12, '#5a2f28');
++    frame(30, '#9c8660');
++    frame(38, '#2f3b44');
++    // Une frise de losanges tout autour.
++    pen.fillStyle = '#8f7b58';
++    const diamond = (x: number, y: number, a: number, b = a) => { pen.beginPath(); pen.moveTo(x, y - b); pen.lineTo(x + a, y); pen.lineTo(x, y + b); pen.lineTo(x - a, y); pen.fill(); };
++    for (let x = 70; x <= 698; x += 44.86) for (const y of [70, 954]) diamond(x, y, 13);
++    for (let y = 114; y <= 910; y += 44.2) for (const x of [70, 698]) diamond(x, y, 13);
++    frame(102, '#9c8660');
++    frame(109, '#693a30');
++    pen.save();
++    pen.beginPath();
++    pen.rect(109, 109, 550, 806);
++    pen.clip();
++    for (let y = 109; y < 930; y += 78) for (let x = 120; x < 680; x += 78) {
++      pen.fillStyle = 'rgba(47,59,68,0.35)';
++      diamond(x + 29, y + 29, 15);
++      pen.fillStyle = 'rgba(168,146,107,0.32)';
++      diamond(x + 29, y + 29, 5);
++      diamond(x, y, 4);
++    }
++    pen.fillStyle = '#2f3b44';
++    diamond(384, 512, 210, 300);
++    pen.fillStyle = '#9c8660';
++    diamond(384, 512, 178, 256);
++    pen.fillStyle = '#5a2f28';
++    diamond(384, 512, 166, 240);
++    pen.restore();
++    // Le tissage : un grain fin.
++    const roll = dice(5);
++    for (let n = 0; n < 9000; n += 1) {
++      pen.fillStyle = `rgba(${n % 2 ? '255,235,200' : '20,8,4'},${String(roll(0.02, 0.08))})`;
++      pen.fillRect(roll(0, 768), roll(0, 1024), 5, 1.4);
++    }
++  });
++}
++
++/** Une bibliothèque remplie, contre un mur : ses livres, quelques creux, un ou deux objets. */
++function library(builder: Builder, seed: number, x: number, z: number): void {
++  const roll = dice(seed);
++  const [wide, tall, deep] = [1.1, 2.1, 0.32];
++  builder.within({ x, z, turn: Math.PI / 2 });
++  builder.model('Bookshelf', { White: 0x4a2c1a }, { scale: [wide / 2.32, tall / 4.44, deep / 0.76], y: 0.01 });
++  builder.box(wide + 0.05, 0.05, deep + 0.04, 0x55331f, { y: tall + 0.02 });
++  builder.box(wide - 0.04, tall, 0.01, 0x2c1a10, { y: tall / 2, z: -deep / 2 + 0.03 });
++  const colors = [0x7d4038, 0x63332f, 0x41574f, 0x3a4c5c, 0x8d7448, 0xb39f78, 0x574a5c, 0x4d583f, 0x9a6345, 0xc4b594, 0x333c44, 0x735640, 0x8c8573];
++  const levels = [0.02, 0.64, 1.27, 1.9, 2.52, 3.15, 3.78].map((level) => (level * tall) / 4.44 + 0.01);
++  levels.forEach((level, rank) => {
++    const room = tall / 7 - 0.03;
++    let left = -wide / 2 + 0.05;
++    const end = wide / 2 - 0.05;
++    while (left < end - 0.03) {
++      const gap = roll();
++      if (gap < 0.05 && left < end - 0.2) {
++        // Une pile couchée.
++        let y = level;
++        for (let n = 0; n < Math.floor(roll(2, 4.9)); n += 1) {
++          const thick = roll(0.022, 0.04);
++          builder.box(roll(0.15, 0.19), thick, 0.19, colors[Math.floor(roll(0, colors.length))]!, { x: left + 0.1, y: y + thick / 2, z: -0.01, turn: roll(-0.08, 0.08) });
++          y += thick + 0.001;
++        }
++        left += 0.21;
++        continue;
++      }
++      if (gap < 0.075) { left += roll(0.05, 0.13); continue; }
++      // Une série du même auteur, ou un livre seul.
++      const series = roll() < 0.3 ? Math.floor(roll(3, 7)) : 1;
++      const [color, thick, high, back] = [colors[Math.floor(roll(0, colors.length))]!, roll(0.018, 0.042), roll(0.62, 0.93) * room, roll(-0.02, 0.012)];
++      for (let n = 0; n < series && left + thick < end; n += 1) {
++        const tilt = series === 1 && roll() < 0.05 ? -0.16 : 0;
++        const tint = new Color(color).multiplyScalar(roll(0.86, 1.12)).getHex();
++        builder.box(thick * 0.96, high, 0.19, tint, { x: left + thick / 2 + (tilt ? 0.02 : 0), y: level + high / 2, z: 0.02 + back, roll: tilt });
++        if (thick > 0.026) builder.box(thick * 0.99, 0.007, 0.191, 0xc9a45c, { x: left + thick / 2, y: level + high * 0.8, z: 0.0205 + back, roll: 0 });
++        left += thick + 0.001 + (tilt ? 0.03 : 0);
++      }
++    }
++    void rank;
++  });
++  builder.within({});
++}
++
++function salon(scene: Scene): Place {
++  const all = new Group();
++  const { x: X, z: Z, height: H } = ROOM;
++  const soft = SOFT();
++  const shade = (wide: number, deep: number, x: number, z: number, power = 0.6, turn = 0) => {
++    const mesh = sheet(wide, deep, new MeshBasicMaterial({ map: soft, transparent: true, opacity: power, depthWrite: false }), x, 0.004, z, turn, true);
++    return mesh;
++  };
++  const wood = planks();
++  const floor = sheet(2 * X, 2 * Z, new MeshLambertMaterial({ map: wood }), 0, 0, 0, 0, true);
++  floor.receiveShadow = true;
++  const carpet = sheet(2.05, 2.85, new MeshLambertMaterial({ map: rug() }), 0, 0.012, 0, 0, true);
++  carpet.receiveShadow = true;
++  all.add(floor, carpet, shade(2.4, 3.2, 0, 0, 0.35));
++
++  // Les murs : un vert profond au-dessus d'un lambris.
++  const paper = picture(256, 256, (pen) => {
++    pen.fillStyle = '#4c5a4c';
++    pen.fillRect(0, 0, 256, 256);
++    pen.strokeStyle = 'rgba(178,176,132,0.16)';
++    pen.lineWidth = 3;
++    for (const [x, y] of [[64, 64], [192, 192]] as const) for (let k = 0; k < 4; k += 1) {
++      pen.save();
++      pen.translate(x, y);
++      pen.rotate((k * Math.PI) / 2);
++      pen.beginPath();
++      pen.moveTo(0, 0);
++      pen.quadraticCurveTo(26, -22, 0, -52);
++      pen.quadraticCurveTo(-26, -22, 0, 0);
++      pen.stroke();
++      pen.restore();
++    }
++  }, [2 * 6, 2.6 * 2.4]);
++  const walls = new MeshLambertMaterial({ map: paper });
++  const wall = (long: number, x: number, z: number, turn: number): Group => {
++    const group = new Group();
++    const side = new Group();
++    side.position.set(x, 0, z);
++    side.rotation.y = turn;
++    const upper = sheet(long, H - 0.86, walls, 0, 0.86 + (H - 0.86) / 2, 0);
++    const wainscot = new Builder();
++    wainscot.box(long, 0.86, 0.02, 0x4a2f1f, { y: 0.43, z: 0.0 });
++    wainscot.box(long, 0.035, 0.045, 0x5a3a26, { y: 0.87, z: 0.012 });
++    wainscot.box(long, 0.12, 0.035, 0x3f2819, { y: 0.06, z: 0.012 });
++    wainscot.box(long, 0.09, 0.05, 0x5a3a26, { y: H - 0.05, z: 0.012 });
++    const count = Math.round(long / 0.62);
++    for (let n = 0; n < count; n += 1) {
++      const at = -long / 2 + ((n + 0.5) * long) / count;
++      wainscot.box(long / count - 0.12, 0.56, 0.012, 0x573725, { x: at, y: 0.48, z: 0.012 });
++      wainscot.box(long / count - 0.18, 0.5, 0.012, 0x4a2f1f, { x: at, y: 0.48, z: 0.016 });
++    }
++    side.add(upper, solid(wainscot));
++    group.add(side);
++    all.add(group);
++    return group;
++  };
++  const west = wall(2 * Z, -X, 0, Math.PI / 2);
++  const north = wall(2 * X, 0, -Z, 0);
++  const east = wall(2 * Z, X, 0, -Math.PI / 2);
++  const south = wall(2 * X, 0, Z, Math.PI);
++  const ceiling = new Mesh(new PlaneGeometry(2 * X, 2 * Z), new MeshLambertMaterial({ color: 0x8d7f69 }));
++  ceiling.rotation.x = Math.PI / 2;
++  ceiling.position.y = H;
++  all.add(ceiling);
++
++  // À l'ouest, derrière la pendule : les livres.
++  const books = new Builder();
++  library(books, 21, -X + 0.18, -0.62);
++  library(books, 77, -X + 0.18, 0.49);
++  // Un cavalier de bois et un vase, posés au-dessus.
++  const knight = createPieceGeometry('n');
++  books.add(knight, 0xb98a4e, { x: -X + 0.2, y: 2.155, z: -0.3, turn: 0.6, scale: 3.4 });
++  books.model('Houseplant_4', { Black: 0x7a4a30, Brown: 0x3a2618, Plant_Green: 0x4f6b3c }, { x: -X + 0.2, y: 2.15, z: 0.74, scale: 0.5, turn: 1 });
++  west.add(solid(books), shade(0.75, 2.6, -X + 0.24, -0.07, 0.75));
++
++  // Au nord, derrière les noirs : la nuit à la fenêtre.
++  const night = picture(512, 512, (pen) => {
++    const sky = pen.createLinearGradient(0, 0, 0, 512);
++    sky.addColorStop(0, '#0b1530');
++    sky.addColorStop(0.62, '#22375c');
++    sky.addColorStop(1, '#3a4c6b');
++    pen.fillStyle = sky;
++    pen.fillRect(0, 0, 512, 512);
++    const roll = dice(9);
++    for (let n = 0; n < 60; n += 1) { pen.fillStyle = `rgba(230,238,255,${String(roll(0.2, 0.8))})`; pen.fillRect(roll(0, 512), roll(0, 260), 2, 2); }
++    const halo = pen.createRadialGradient(150, 130, 10, 150, 130, 120);
++    halo.addColorStop(0, 'rgba(240,240,220,0.55)');
++    halo.addColorStop(1, 'rgba(240,240,220,0)');
++    pen.fillStyle = halo;
++    pen.fillRect(0, 0, 512, 512);
++    pen.fillStyle = '#f4efd8';
++    pen.beginPath();
++    pen.arc(150, 130, 24, 0, 7);
++    pen.fill();
++    // Des toits, et quelques fenêtres allumées.
++    let x = 0;
++    while (x < 512) {
++      const [wide, tall] = [roll(50, 100), roll(90, 190)];
++      pen.fillStyle = '#0d1526';
++      pen.fillRect(x, 512 - tall, wide, tall);
++      pen.beginPath();
++      pen.moveTo(x - 6, 512 - tall);
++      pen.lineTo(x + wide / 2, 512 - tall - roll(18, 44));
++      pen.lineTo(x + wide + 6, 512 - tall);
++      pen.fill();
++      for (let y = 512 - tall + 18; y < 500; y += 30) for (let u = x + 10; u < x + wide - 14; u += 22) if (roll() < 0.3) { pen.fillStyle = `rgba(255,${String(Math.round(roll(180, 215)))},120,0.9)`; pen.fillRect(u, y, 9, 13); }
++      x += wide;
++    }
++  });
++  const pane = sheet(1.42, 1.32, new MeshBasicMaterial({ map: night }), -0.12, 1.55, -Z + 0.03);
++  const view = new Builder();
++  view.model('Window_Large1', { White: 0xd8ccb4 }, { x: -0.12, y: 0.86, z: -Z + 0.05, scale: [0.82, 0.82, 0.8] });
++  view.model('Curtains_Double', { LightMetal: 0xb08a4a, Couch_Blue: 0x6f3a31 }, { x: -0.13, y: 0.09, z: -Z + 0.2, scale: [0.5, 0.575, 0.42] });
++  view.box(1.58, 0.045, 0.12, 0xd8ccb4, { x: -0.12, y: 0.85, z: -Z + 0.07 });
++  north.add(pane, solid(view), shade(2.3, 0.5, -0.12, -Z + 0.12, 0.5));
++
++  // Dans le coin : un fauteuil, une lampe allumée, une petite table.
++  const corner = new Group();
++  const nook = new Builder();
++  nook.model('Couch_Small1', { Couch_Blue: 0x9a5a30, Black: 0x2a1a10 }, { x: -1.32, z: -1.5, turn: 0.72, scale: 0.36 });
++  nook.model('Light_Stand1', { LightMetal: 0x8a6a35, White: -1 }, { x: -1.78, z: -1.9, scale: 0.55 });
++  const shadeLamp = new Builder().model('Light_Stand1', { White: 0xffe2ae }, { x: -1.78, z: -1.9, scale: 0.55 });
++  const glowing = new Mesh(shadeLamp.build(), new MeshBasicMaterial({ color: 0xffd9a0 }));
++  const halo = sheet(1.25, 1.25, new MeshBasicMaterial({ map: picture(128, 128, (pen) => {
++    const fade = pen.createRadialGradient(64, 64, 2, 64, 64, 63);
++    fade.addColorStop(0, 'rgba(255,190,110,0.75)');
++    fade.addColorStop(0.35, 'rgba(255,160,80,0.22)');
++    fade.addColorStop(1, 'rgba(255,140,60,0)');
++    pen.fillStyle = fade;
++    pen.fillRect(0, 0, 128, 128);
++  }), transparent: true, blending: AdditiveBlending, depthWrite: false }), -1.78, 1.5, -1.9);
++  corner.add(solid(nook), glowing, halo, shade(1.5, 1.4, -1.32, -1.5, 0.75, 0.72), shade(0.5, 0.5, -1.78, -1.9, 0.6));
++  all.add(corner);
++
++  // À l'est, une cheminée et ses braises ; au-dessus, un tableau.
++  const hearth = new Builder();
++  hearth.model('Fireplace', { Marble: 0xa89a84 }, { x: X - 0.24, z: 0, turn: -Math.PI / 2, scale: [0.52, 0.48, 0.44] });
++  hearth.box(0.05, 0.62, 0.86, 0x120c09, { x: X - 0.16, y: 0.42, z: 0 });
++  for (const [dz, tilt] of [[-0.14, 0.3], [0.1, -0.25], [0, 0.05]] as const) hearth.add(new CylinderGeometry(0.035, 0.04, 0.42, 9), 0x3a2415, { x: X - 0.3, y: 0.24 + Math.abs(tilt) * 0.12, z: dz, tilt: Math.PI / 2, roll: tilt });
++  hearth.model('Houseplant_2', { Black: 0x8a5a3a, Brown: 0x3a2618, DarkGreen: 0x4f6b3c, LightOrange: 0xcfa35c }, { x: X - 0.24, y: 1.24, z: 0.6, scale: 0.7 });
++  hearth.add(knight, 0x2a1c14, { x: X - 0.24, y: 1.235, z: -0.58, turn: -1.2, scale: 2.6 });
++  hearth.box(0.03, 0.72, 0.98, 0x8a6a35, { x: X - 0.03, y: 1.9, z: 0 });
++  const hills = picture(256, 192, (pen) => {
++    pen.fillStyle = '#cfb98f'; pen.fillRect(0, 0, 256, 192);
++    for (const [color, y, k] of [['#a98f68', 96, 0.02], ['#6f7358', 122, 0.031], ['#3f4a3a', 150, 0.026]] as const) {
++      pen.fillStyle = color; pen.beginPath(); pen.moveTo(0, 192);
++      for (let x = 0; x <= 256; x += 8) pen.lineTo(x, y + 14 * Math.sin(x * k + y));
++      pen.lineTo(256, 192); pen.fill();
++    }
++    pen.fillStyle = '#e8c27a'; pen.beginPath(); pen.arc(186, 62, 17, 0, 7); pen.fill();
++  });
++  const canvasArt = new MeshLambertMaterial({ map: hills });
++  const embers = new MeshBasicMaterial({ color: 0xff7a2a });
++  const coals = new Builder();
++  const sparks = dice(3);
++  for (let n = 0; n < 26; n += 1) coals.add(new SphereGeometry(sparks(0.012, 0.03), 6, 5), 0xffffff, { x: X - 0.3 + sparks(-0.07, 0.07), y: 0.2, z: sparks(-0.24, 0.24) });
++  east.add(solid(hearth), new Mesh(coals.build(), embers), sheet(0.88, 0.62, canvasArt, X - 0.05, 1.9, 0, -Math.PI / 2), shade(0.9, 2, X - 0.3, 0, 0.6));
++
++  // Au sud, une commode, une plante, une petite lampe éteinte et deux cadres.
++  const chest = new Builder();
++  chest.model('Drawer_1', { Wood: 0x6b4228, Wood_Dark: 0x452818, Wood_Light: 0x7d5233 }, { x: -0.35, z: Z - 0.32, turn: Math.PI, scale: 0.55 });
++  chest.model('Houseplant_7', { Black: 0x9a6a48, Brown: 0x3a2618, Plant_Green: 0x55713f }, { x: -0.8, y: 0.74, z: Z - 0.32, scale: 0.45 });
++  chest.model('Houseplant_3', { Black: 0x8a5a3a, Brown: 0x3a2618, DarkGreen: 0x4a6638, LightOrange: 0xb7a25c }, { x: 1.5, z: Z - 0.4, scale: 1.25 });
++  chest.box(0.24, 0.05, 0.17, 0x7a2e26, { x: 0.05, y: 0.765, z: Z - 0.3, turn: 0.2 });
++  chest.box(0.21, 0.04, 0.15, 0x243a4d, { x: 0.05, y: 0.81, z: Z - 0.3, turn: -0.1 });
++  for (const [x, wide, tall] of [[-0.75, 0.42, 0.55], [-0.05, 0.6, 0.42]] as const) {
++    chest.box(wide, tall, 0.025, 0x3a2415, { x, y: 1.62, z: Z - 0.03 });
++    chest.box(wide - 0.06, tall - 0.06, 0.027, 0xd9caa8, { x, y: 1.62, z: Z - 0.031 });
++    chest.box(wide - 0.2, tall - 0.2, 0.029, x < -0.5 ? 0x5b6b58 : 0x8a4a35, { x, y: 1.62, z: Z - 0.032 });
++  }
++  south.add(solid(chest), shade(2, 0.9, -0.35, Z - 0.3, 0.7), shade(0.7, 0.7, 1.5, Z - 0.4, 0.6));
++
++  // La suspension, et sa lumière : la seule qui porte des ombres.
++  const lamp = new Group();
++  const [rim, tall] = [1.6, 0.15];
++  const shell = [[0.022, tall], [0.035, tall - 0.004], [0.06, tall - 0.02], [0.13, tall - 0.062], [0.185, tall - 0.112], [0.205, 0.0]].map(([x, y]) => new Vector2(x, y));
++  const dome = new Mesh(new LatheGeometry(shell, 48), new MeshStandardMaterial({ color: 0x2f5a48, roughness: 0.35, side: DoubleSide }));
++  const inside = new Mesh(new LatheGeometry(shell.map(({ x, y }) => new Vector2(x - 0.003, y - 0.003)), 48), new MeshBasicMaterial({ color: 0xffdda2, side: BackSide }));
++  inside.material.side = DoubleSide;
++  const lip = new Mesh(new TorusGeometry(0.205, 0.0035, 8, 64), new MeshStandardMaterial({ color: 0xc79a52, roughness: 0.4, metalness: 0.4 }));
++  lip.rotation.x = Math.PI / 2;
++  const bulb = new Mesh(new SphereGeometry(0.036, 20, 14), new MeshBasicMaterial({ color: 0xfff2d2 }));
++  bulb.position.y = 0.055;
++  const cord = new Mesh(new CylinderGeometry(0.004, 0.004, H - rim - tall, 8), new MeshLambertMaterial({ color: 0x1a120c }));
++  cord.position.y = tall + (H - rim - tall) / 2;
++  const cap = new Mesh(new CylinderGeometry(0.018, 0.026, 0.05, 20), lip.material);
++  cap.position.y = tall + 0.015;
++  const glow = new Mesh(new ConeGeometry(0.72, 0.84, 64, 1, true), new ShaderMaterial({
++    transparent: true, blending: AdditiveBlending, depthWrite: false, side: DoubleSide,
++    vertexShader: 'varying vec3 n; varying vec3 v; varying float h; void main() { vec4 p = modelViewMatrix * vec4(position, 1.0); n = normalMatrix * normal; v = -p.xyz; h = uv.y; gl_Position = projectionMatrix * p; }',
++    // Le bord du cône s'efface : on voit de l'air éclairé, pas une forme.
++    fragmentShader: 'varying vec3 n; varying vec3 v; varying float h; void main() { float e = abs(dot(normalize(n), normalize(v))); gl_FragColor = vec4(vec3(1.0, 0.8, 0.55) * 0.075 * e * e * h * h, 1.0); }',
++  }));
++  glow.position.y = -0.36;
++  lamp.add(dome, inside, lip, bulb, cord, cap, glow);
++  lamp.position.y = rim;
++  all.add(lamp);
++
++  const over = new SpotLight(0xffe8ce, 3.5, 0, 1.02, 0.85, 2);
++  over.position.set(0.07, rim + 0.05, 0.05);
++  over.target.position.set(0.02, 0, 0.01);
++  over.castShadow = true;
++  over.shadow.mapSize.set(2048, 2048);
++  over.shadow.camera.near = 0.25;
++  over.shadow.camera.far = 4;
++  over.shadow.normalBias = 0.004;
++  over.shadow.radius = 3;
++  const reading = new PointLight(0xffc080, 2.7, 7, 1.7);
++  reading.position.set(-1.7, 1.52, -1.8);
++  const air = new HemisphereLight(0xffe8cc, 0x6a5240, 0.95);
++  const fill = new DirectionalLight(0xffe0bc, 0.6);
++  fill.position.set(2.4, 2.2, 2);
++  const moon = new DirectionalLight(0x9db8ea, 0.5);
++  moon.position.set(0.6, 1.6, -2.4);
++  all.add(over, over.target, reading, air, fill, moon);
++
++  const [inX, inZ] = [X - 0.02, Z - 0.02];
++  return setting(scene, all, [over, reading, air, fill, moon], [
++    // Un mur s'efface dès que la caméra est au-dessus des meubles qu'il porte : ils lui cacheraient la table.
++    { group: west, seen: (x) => x > 0.5 - inX },
++    { group: east, seen: (x) => x < inX - 0.75 },
++    { group: north, seen: (_, z) => z > 0.4 - inZ },
++    { group: south, seen: (_, z) => z < inZ - 0.7 },
++    { group: corner, seen: (x, z) => x > -inX && z > -inZ && !(x < -0.9 && z < -0.9) },
++  ], { mapping: NeutralToneMapping, exposure: 1.05, background: 0x0e0a08 }, (time, camera) => {
++    halo.quaternion.copy(camera.quaternion);
++    halo.position.set(-1.78, 1.5, -1.9).lerp(camera.position, 0.45 / camera.position.distanceTo(halo.position.set(-1.78, 1.5, -1.9)));
++    embers.color.setHSL(0.055 + 0.01 * Math.sin(time * 2.1), 1, 0.52 + 0.06 * Math.sin(time * 3.7) + 0.04 * Math.sin(time * 9.1));
++    // Vue de haut, la suspension cacherait l'échiquier : elle s'efface.
++    const flat = Math.hypot(camera.position.x, camera.position.z);
++    const steep = Math.atan2(camera.position.y - 0.79, flat);
++    lamp.visible = steep < 0.92 && !(flat < 0.6);
++  });
++}
++
++// ——— La salle de tournoi ———
++interface Extra { position: string; normal: string; zone: string; index: string }
++function crowdGeometry(rank: number): { geometry: BufferGeometry; zones: Uint8Array } {
++  const { position, normal, zone, index } = (crowd as Extra[])[rank]!;
++  const geometry = new BufferGeometry();
++  geometry.setAttribute('position', new BufferAttribute(Float32Array.from(new Int16Array(bytesOf(position)), (value) => value / 16384), 3));
++  geometry.setAttribute('normal', new BufferAttribute(Float32Array.from(new Int8Array(bytesOf(normal)), (value) => value / 127), 3));
++  geometry.setIndex(new BufferAttribute(new Uint16Array(bytesOf(index)), 1));
++  return { geometry, zones: new Uint8Array(bytesOf(zone)) };
++}
++/** La même maille, une couleur par zone : tête et mains, articulations, haut, bas, chaussures. */
++function dressed(rank: number, colors: readonly number[]): BufferGeometry {
++  const { geometry, zones } = crowdGeometry(rank);
++  const ink = new Uint8Array(3 * zones.length);
++  const shade = new Color();
++  zones.forEach((zone, v) => { shade.set(colors[zone]!); ink.set([shade.r, shade.g, shade.b].map((value) => Math.round(Math.sqrt(value) * 255)), 3 * v); });
++  geometry.setAttribute('color', new BufferAttribute(ink, 3, true));
++  return geometry;
++}
++
++/** Des pièces simplifiées pour les échiquiers du fond, à la même taille que les vraies. */
++const FAR_SHAPES: Record<string, [number, number][]> = {
++  p: [[0.0125, 0], [0.012, 0.006], [0.0055, 0.014], [0.0045, 0.028], [0.008, 0.031], [0.007, 0.042], [0, 0.047]],
++  r: [[0.015, 0], [0.014, 0.008], [0.009, 0.016], [0.0085, 0.036], [0.0125, 0.042], [0.0125, 0.052], [0, 0.05]],
++  n: [[0.015, 0], [0.014, 0.008], [0.008, 0.016], [0.012, 0.034], [0.011, 0.05], [0, 0.06]],
++  b: [[0.015, 0], [0.014, 0.008], [0.007, 0.018], [0.006, 0.04], [0.01, 0.05], [0.007, 0.062], [0, 0.07]],
++  q: [[0.017, 0], [0.016, 0.009], [0.008, 0.02], [0.007, 0.055], [0.013, 0.074], [0.004, 0.08], [0, 0.084]],
++  k: [[0.017, 0], [0.016, 0.009], [0.008, 0.02], [0.0075, 0.06], [0.012, 0.078], [0.004, 0.083], [0.003, 0.095], [0, 0.095]],
++};
++const FAR_GAMES = [
++  'r1bq1rk1/pp2bppp/2n1pn2/2pp4/3P1B2/2PBPN2/PP1N1PPP/R2QK2R',
++  '2r2rk1/1b2qppp/p3pn2/1p6/3P4/PB3N2/1P3PPP/2RQR1K1',
++  '8/5pk1/4p1p1/3r3p/1R5P/5PP1/5K2/8',
++];
++
++function hall(scene: Scene): Place {
++  const all = new Group();
++  const [X, Z, H] = [7.4, 6.6, 4.2];
++  const soft = SOFT();
++  const roll = dice(41);
++
++  const carpet = picture(512, 512, (pen) => {
++    pen.fillStyle = '#8b929a';
++    pen.fillRect(0, 0, 512, 512);
++    for (let n = 0; n < 14000; n += 1) {
++      pen.fillStyle = `rgba(${n % 2 ? '255,255,255' : '20,28,40'},${String(roll(0.02, 0.09))})`;
++      pen.fillRect(roll(0, 512), roll(0, 512), 3, 3);
++    }
++    pen.strokeStyle = 'rgba(40,48,60,0.16)';
++    pen.lineWidth = 2;
++    pen.strokeRect(0, 0, 512, 512);
++  }, [2 * X, 2 * Z]);
++  const floor = sheet(2 * X, 2 * Z, new MeshLambertMaterial({ map: carpet }), 0, 0, 0, 0, true);
++  floor.receiveShadow = true;
++  all.add(floor);
++
++  // Les murs : clairs, un soubassement de bois blond ; de hautes fenêtres d'un côté, un échiquier de démonstration de l'autre.
++  const wall = (long: number, x: number, z: number, turn: number): { group: Group; side: Group; make: Builder } => {
++    const [group, side, make] = [new Group(), new Group(), new Builder()];
++    side.position.set(x, 0, z);
++    side.rotation.y = turn;
++    make.box(long, H - 1.1, 0.04, 0xd9d6cf, { y: 1.1 + (H - 1.1) / 2 });
++    make.box(long, 1.1, 0.06, 0xb08d66, { y: 0.55 });
++    make.box(long, 0.05, 0.09, 0x9a7852, { y: 1.12 });
++    make.box(long, 0.12, 0.09, 0x6b5a4a, { y: 0.06 });
++    for (let at = -long / 2 + 0.6; at < long / 2; at += 1.2) make.box(0.012, 1, 0.064, 0x8d6c49, { x: at, y: 0.56 });
++    make.box(long, 0.16, 0.12, 0xe6e4de, { y: H - 0.08 });
++    group.add(side);
++    all.add(group);
++    return { group, side, make };
++  };
++  const west = wall(2 * Z, -X, 0, Math.PI / 2);
++  const north = wall(2 * X, 0, -Z, 0);
++  const east = wall(2 * Z, X, 0, -Math.PI / 2);
++  const south = wall(2 * X, 0, Z, Math.PI);
++
++  const day = picture(64, 256, (pen) => {
++    const sky = pen.createLinearGradient(0, 0, 0, 256);
++    sky.addColorStop(0, '#dfeaf3');
++    sky.addColorStop(0.7, '#f6f8f8');
++    sky.addColorStop(1, '#dfe6e2');
++    pen.fillStyle = sky;
++    pen.fillRect(0, 0, 64, 256);
++    pen.fillStyle = 'rgba(150,172,160,0.55)';
++    for (let x = 0; x < 64; x += 9) { pen.beginPath(); pen.arc(x, 262, 26 + 9 * Math.sin(x), 0, 7); pen.fill(); }
++  });
++  const bright = new MeshBasicMaterial({ map: day, fog: false });
++  const windows = (target: ReturnType<typeof wall>, places: readonly number[]) => {
++    for (const at of places) {
++      target.side.add(sheet(1.15, 2.3, bright, at, 2.35, 0.03));
++      for (const dx of [-0.6, 0, 0.6]) target.make.box(dx === 0 ? 0.035 : 0.08, 2.4, 0.08, 0xf1efe9, { x: at + dx, y: 2.35, z: 0.03 });
++      for (const y of [1.17, 2.75, 3.54]) target.make.box(1.28, y === 2.75 ? 0.035 : 0.09, 0.09, 0xf1efe9, { x: at, y, z: 0.03 });
++    }
++  };
++  windows(north, [-5.4, -3.2, 3.2, 5.4]);
++  windows(south, [-5.4, -3.2, -1, 1.2, 3.4, 5.4]);
++  windows(east, [-4.2, -1.4, 1.4, 4.2]);
++
++  /** Une bannière du tournoi : un cavalier au-dessus d'un damier. */
++  const banner = (ground: string, ink: string) => new MeshLambertMaterial({ map: picture(256, 640, (pen) => {
++    pen.fillStyle = ground;
++    pen.fillRect(0, 0, 256, 640);
++    pen.fillStyle = ink;
++    for (let i = 0; i < 8; i += 1) for (let j = 0; j < 4; j += 1) if ((i + j) % 2) pen.fillRect(i * 32, 512 + j * 32, 32, 32);
++    // Un cavalier en silhouette.
++    pen.translate(128, 250);
++    pen.scale(1.25, 1.25);
++    pen.beginPath();
++    pen.moveTo(-58, 92); pen.lineTo(58, 92); pen.lineTo(58, 76); pen.lineTo(46, 66);
++    pen.bezierCurveTo(58, 20, 54, -34, 14, -66); pen.lineTo(6, -88); pen.lineTo(-8, -66);
++    pen.bezierCurveTo(-34, -58, -44, -34, -60, -8); pen.bezierCurveTo(-66, 4, -58, 18, -44, 18);
++    pen.lineTo(-30, 10); pen.bezierCurveTo(-16, 12, -4, 4, 4, -6); pen.bezierCurveTo(8, 24, -34, 34, -42, 66);
++    pen.lineTo(-58, 76); pen.closePath(); pen.fill();
++    pen.fillStyle = ground;
++    pen.beginPath(); pen.arc(-16, -36, 5.5, 0, 7); pen.fill();
++  }) });
++  const [navy, sand] = [banner('#2f4459', '#d8c9a8'), banner('#d8cdb4', '#2f4459')];
++  for (const [at, look] of [[-1.35, navy], [0, sand], [1.35, navy]] as const) {
++    north.side.add(sheet(0.92, 2.3, look, at, 2.42, 0.035));
++    north.make.box(1, 0.035, 0.05, 0x6b5a4a, { x: at, y: 3.58, z: 0.045 });
++  }
++  for (const [at, look] of [[-4.6, navy], [4.6, navy]] as const) {
++    west.side.add(sheet(0.92, 2.3, look, at, 2.42, 0.035));
++    west.make.box(1, 0.035, 0.05, 0x6b5a4a, { x: at, y: 3.58, z: 0.045 });
++  }
++  // L'échiquier mural montre la position de la table.
++  const panel = picture(1024, 1024, (pen) => {
++    pen.fillStyle = '#2b2f36';
++    pen.fillRect(0, 0, 1024, 1024);
++    const marks: Record<string, string> = { k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟' };
++    for (let i = 0; i < 8; i += 1) for (let j = 0; j < 8; j += 1) { pen.fillStyle = (i + j) % 2 ? '#7f97a8' : '#e9ecec'; pen.fillRect(48 + i * 116, 48 + j * 116, 116, 116); }
++    pen.textAlign = 'center';
++    pen.textBaseline = 'middle';
++    pen.font = '100px "DejaVu Sans", "Segoe UI Symbol", "Apple Symbols", "Noto Sans Symbols 2", sans-serif';
++    for (const { type, color, at: [x, , z] } of recorded.start as unknown as { type: string; color: string; at: [number, number, number] }[]) {
++      const [i, j] = [Math.round(x / 0.055 + 3.5), Math.round(z / 0.055 + 3.5)];
++      if (i < 0 || i > 7 || j < 0 || j > 7) continue;
++      const [u, v] = [48 + i * 116 + 58, 48 + j * 116 + 64];
++      pen.lineWidth = 7;
++      pen.strokeStyle = color === 'w' ? '#22262c' : '#22262c';
++      pen.fillStyle = color === 'w' ? '#ffffff' : '#22262c';
++      pen.strokeText(`${marks[type]!}\uFE0E`, u, v);
++      pen.fillText(`${marks[type]!}\uFE0E`, u, v);
++    }
++  });
++  west.side.add(sheet(2.2, 2.2, new MeshBasicMaterial({ map: panel, color: 0xe4e6e8 }), 0, 2.5, 0.06));
++  west.make.box(2.36, 2.36, 0.06, 0x3a3f47, { y: 2.5, z: 0.02 });
++  for (const target of [west, north, east, south]) target.side.add(solid(target.make, { receive: false }));
++
++  // Les autres tables : la même que la nôtre, avec une partie en cours.
++  const furniture = new Builder();
++  const table = (builder: Builder) => {
++    builder.box(1.1, 0.04, 0.8, 0x9a7350, { y: 0.72 });
++    for (const x of [-0.47, 0.47]) for (const z of [-0.32, 0.32]) builder.box(0.06, 0.7, 0.06, 0x8a6646, { x, y: 0.35, z });
++    builder.box(0.5, 0.02, 0.5, 0x4b2a18, { y: 0.75 });
++    for (let i = 0; i < 8; i += 1) for (let j = 0; j < 8; j += 1) builder.box(0.055, 0.002, 0.055, (i + j) % 2 ? 0x8a5230 : 0xd9b88a, { x: (i - 3.5) * 0.055, y: 0.76, z: (j - 3.5) * 0.055 });
++    builder.box(0.1, 0.07, 0.05, 0x4a2c1c, { x: -0.31, y: 0.78, turn: Math.PI / 2 });
++    for (const z of [-0.025, 0.025]) builder.add(new CylinderGeometry(0.019, 0.019, 0.004, 14), 0xf3ead2, { x: -0.284, y: 0.782, z, roll: Math.PI / 2 });
++    for (const [z, turn] of [[0.36, 0], [-0.36, Math.PI]] as const) builder.box(0.16, 0.06, 0.004, 0xf4f1ea, { x: 0.42, y: 0.775, z: z * 0.8, turn, tilt: -0.35 });
++  };
++  const chair = (builder: Builder, way: 1 | -1) => {
++    const wood = 0x6b4a34;
++    builder.box(0.44, 0.035, 0.42, wood, { y: 0.425, z: way * 0.72 });
++    for (const x of [-0.2, 0.2]) { builder.box(0.035, 0.41, 0.035, wood, { x, y: 0.205, z: way * 0.53 }); builder.box(0.035, 0.92, 0.035, wood, { x, y: 0.46, z: way * 0.92 }); }
++    for (const y of [0.6, 0.72, 0.84]) builder.box(0.38, 0.05, 0.02, wood, { y, z: way * 0.92 });
++  };
++  table(furniture);
++  chair(furniture, 1);
++  chair(furniture, -1);
++  const set = furniture.build();
++  const games = FAR_GAMES.map((fen) => {
++    const builder = new Builder();
++    fen.split('/').forEach((row, j) => {
++      let i = 0;
++      for (const char of row) {
++        if (/\d/.test(char)) { i += Number(char); continue; }
++        const white = char === char.toUpperCase();
++        const shape = new LatheGeometry(FAR_SHAPES[char.toLowerCase()]!.map(([x, y]) => new Vector2(x, y)), 9);
++        builder.add(shape, white ? 0xefe2c6 : 0x3a2c26, { x: (i - 3.5) * 0.055, y: 0.761, z: (j - 3.5) * 0.055 });
++        i += 1;
++      }
++    });
++    return builder.build();
++  });
++  const LOOKS = [
++    [0xbfa88c, 0x6b5a48, 0x8a6258, 0x46454a, 0x2f2823], [0x8f7f6c, 0x4a4036, 0x74858c, 0x524b42, 0x2f2823], [0x5c676d, 0x9a8262, 0x7b8472, 0x3b3e43, 0x24211d],
++    [0xae9478, 0x5c4f42, 0xcfc8b8, 0x525a63, 0x2f2823], [0x62554c, 0x94806a, 0x56626f, 0x5a4f45, 0x24211d], [0xbfa88c, 0x6b5a48, 0xa89468, 0x484b53, 0x2f2823],
++  ] as const;
++  const folk = LOOKS.map((look, rank) => dressed(rank % 3, look));
++  const spots: { x: number; z: number; group: Group }[] = [];
++  const shadow = new MeshBasicMaterial({ map: soft, transparent: true, opacity: 0.42, depthWrite: false });
++  let turn = 0;
++  for (const x of [-5.2, -2.6, 0, 2.6, 5.2]) for (const z of [-4.3, 0, 4.3]) {
++    if (x === 0 && z === 0) continue;
++    const group = new Group();
++    group.position.set(x, 0, z);
++    group.add(new Mesh(set, PAINT), new Mesh(games[turn % 3]!, PAINT), sheet(1.9, 2.7, shadow, 0, 0.004, 0, 0, true));
++    // Presque toutes sont jouées ; à l'une, on s'est levé.
++    for (const way of [0, 1]) {
++      if ((turn * 2 + way) % 7 === 5) continue;
++      const one = new Mesh(folk[(turn * 5 + way * 3 + Math.floor(turn / 3)) % folk.length]!, PAINT);
++      one.rotation.y = way * Math.PI;
++      group.add(one);
++    }
++    turn += 1;
++    all.add(group);
++    spots.push({ x, z, group });
++  }
++  all.add(sheet(1.9, 2.8, shadow, 0, 0.004, 0, 0, true));
++  // Un cordon autour de la table du milieu : quatre poteaux, et leur corde qui pend.
++  const cord = new Builder();
++  const posts = [[-1.25, -1.6], [1.25, -1.6], [1.25, 1.6], [-1.25, 1.6]] as const;
++  void posts; void cord;
++
++  const light = new DirectionalLight(0xfffaf2, 2.05);
++  light.position.set(2.2, 4.4, 1.5);
++  light.castShadow = true;
++  light.shadow.mapSize.set(2048, 2048);
++  Object.assign(light.shadow.camera, { left: -1.25, right: 1.25, top: 1.25, bottom: -1.25, near: 1, far: 8 });
++  light.shadow.normalBias = 0.006;
++  light.shadow.bias = -0.0006;
++  light.shadow.radius = 3;
++  const sky = new HemisphereLight(0xf3f7ff, 0xb9ab98, 1.55);
++  const window1 = new DirectionalLight(0xdfeaff, 0.55);
++  window1.position.set(-1, 2, -4);
++  all.add(light, light.target, sky, window1);
++
++  const [inX, inZ] = [X - 0.05, Z - 0.05];
++  return setting(scene, all, [light, sky, window1], [
++    { group: west.group, seen: (x) => x > -inX },
++    { group: east.group, seen: (x) => x < inX },
++    { group: north.group, seen: (_, z) => z > -inZ },
++    { group: south.group, seen: (_, z) => z < inZ },
++  ], { mapping: NeutralToneMapping, exposure: 0.98, background: 0xd5d8da, fog: new Fog(0xd5d8da, 6.5, 20) }, (_, camera) => {
++    // Une table entre la caméra et la nôtre s'efface, comme celles qu'on aurait dans les jambes.
++    const { x, z } = camera.position;
++    const far = Math.hypot(x, z);
++    for (const spot of spots) {
++      const along = (spot.x * x + spot.z * z) / far;
++      const aside = Math.abs(spot.x * z - spot.z * x) / far;
++      spot.group.visible = !(along > 0 && (aside < 1.7 || Math.hypot(spot.x - x, spot.z - z) < 1.9));
++    }
++  });
++}
++
++export function createPlaces(scene: Scene): Record<PlaceName, Place> {
++  const vide = empty(scene);
++  vide.leave();
++  return { vide, salon: salon(scene), tournoi: hall(scene) };
++}
++export type { Object3D };
+diff --git a/apercu/scene/src/sounds.ts b/apercu/scene/src/sounds.ts
+new file mode 100644
+index 0000000..975f47a
+--- /dev/null
++++ b/apercu/scene/src/sounds.ts
+@@ -0,0 +1,40 @@
++import baked from '../baked/sounds.json';
++import { bytesOf } from './bytes';
++
++export type Kind = 'place' | 'capture' | 'clock';
++export type Set = 'enregistres' | 'fabriques';
++
++/** Les sons, prêts au premier toucher : avant, un navigateur refuse d'en jouer. */
++export class Sounds {
++  on = false;
++  set: Set = 'enregistres';
++  private context: AudioContext | undefined;
++  private readonly buffers = new Map<string, AudioBuffer>();
++
++  /** À appeler depuis un toucher. */
++  wake(): void {
++    this.context ??= new AudioContext();
++    if (this.context.state === 'suspended') void this.context.resume();
++  }
++
++  play(kind: Kind, volume = 1): void {
++    const { context } = this;
++    if (!context) return;
++    const key = `${this.set} ${kind}`;
++    let buffer = this.buffers.get(key);
++    if (!buffer) {
++      const samples = new Int16Array(bytesOf(baked[this.set][kind]));
++      buffer = context.createBuffer(1, samples.length, baked.rate);
++      buffer.copyToChannel(Float32Array.from(samples, (value) => value / 32768), 0);
++      this.buffers.set(key, buffer);
++    }
++    const source = context.createBufferSource();
++    source.buffer = buffer;
++    // Deux chocs ne sont jamais tout à fait les mêmes.
++    source.playbackRate.value = 0.97 + 0.06 * Math.random();
++    const gain = context.createGain();
++    gain.gain.value = volume;
++    source.connect(gain).connect(context.destination);
++    source.start();
++  }
++}
+diff --git a/apercu/scene/src/table.ts b/apercu/scene/src/table.ts
+new file mode 100644
+index 0000000..aebae0b
+--- /dev/null
++++ b/apercu/scene/src/table.ts
+@@ -0,0 +1,99 @@
++// La table, l'échiquier, les pièces et les deux joueurs, tels que dans le projet ; et les postures cuites par
++// `bake/strike.ts`, qu'on relit.
++import { type Object3D, Quaternion, Group, Vector3 } from 'three';
++import { clone } from 'three/addons/utils/SkeletonUtils.js';
++import type { HandPosture } from '../../../src/scene/arm';
++import { Body, type Posture } from '../../../src/scene/body';
++import { createChair } from '../../../src/scene/chair';
++import { PieceMesh, createPieces } from '../../../src/scene/pieces';
++import recorded from '../baked/strike.json';
++import { bytesOf } from './bytes';
++import { Wardrobe } from './outfits';
++
++const COLORS = {
++  w: { M_Main: 0xd8cdb8, M_Joints: 0x6b5a48 },
++  b: { M_Main: 0x2f3e46, M_Joints: 0xb08a5a },
++} as const;
++
++export interface Player { body: Body; wardrobe: Wardrobe }
++
++export function seatTwo(model: Object3D): { group: Group; players: Record<'w' | 'b', Player> } {
++  const group = new Group();
++  const seat = (color: 'w' | 'b'): Player => {
++    const body = new Body(clone(model), COLORS[color]);
++    const place = new Group();
++    place.add(createChair(), body);
++    if (color === 'b') place.rotation.y = Math.PI;
++    group.add(place);
++    return { body, wardrobe: new Wardrobe(body, color) };
++  };
++  return { group, players: { w: seat('w'), b: seat('b') } };
++}
++
++/** Les pièces de la position de départ, debout et sorties, chacune à la place cuite. */
++export function setPieces(): { set: ReturnType<typeof createPieces>; meshes: PieceMesh[] } {
++  const set = createPieces(new Map());
++  const make = (set as unknown as { create(piece: { type: string; color: string }): PieceMesh }).create.bind(set);
++  const meshes = recorded.start.map(({ type, color, at }) => {
++    const mesh = make({ type, color });
++    mesh.position.fromArray(at);
++    set.add(mesh);
++    return mesh;
++  });
++  return { set, meshes };
++}
++
++const FRAME = 72;
++const HAND = 16;
++
++/** Le film : les postures des deux joueurs, les pièces qui bougent, et le bouton de la pendule. */
++export class Film {
++  readonly duration = (recorded.count - 1) / recorded.fps;
++  readonly events = recorded.events as { at: number; kind: 'place' | 'capture' | 'aside' | 'clock'; color: 'w' | 'b' }[];
++  /** Les deux tours : un coup des blancs puis un des noirs. Le second commence quand la main des noirs est rentrée. */
++  readonly cut: number;
++  private readonly frames = new Int16Array(bytesOf(recorded.frames));
++  private readonly press = new Int16Array(bytesOf(recorded.press));
++  private readonly tracks = recorded.tracks.map(({ id, track }) => ({ id, track: new Int16Array(bytesOf(track)) }));
++
++  constructor(private readonly meshes: readonly PieceMesh[]) {
++    this.cut = recorded.cut;
++  }
++
++  /** Enfoncé de 0 à 1, et la part du geste qui se fait près du bouton. */
++  pressAt(time: number): { pressed: number; near: number } {
++    const [i, j, share] = this.spot(time);
++    const mix = (k: number) => (this.press[2 * i + k]! * (1 - share) + this.press[2 * j + k]! * share) / 8192;
++    return { pressed: mix(0), near: mix(1) };
++  }
++
++  posture(time: number, color: 'w' | 'b', raise: number, breath: number): Posture {
++    const [i, j, share] = this.spot(time);
++    const from = color === 'w' ? 0 : FRAME / 2;
++    const mix = (k: number) => (this.frames[FRAME * i + from + k]! * (1 - share) + this.frames[FRAME * j + from + k]! * share) / 8192;
++    const hand = (at: number): HandPosture => ({
++      grip: new Vector3(mix(at), mix(at + 1), mix(at + 2)),
++      turn: new Quaternion(mix(at + 3), mix(at + 4), mix(at + 5), mix(at + 6)).normalize(),
++      flat: mix(at + 7), fist: mix(at + 8), open: mix(at + 9), held: mix(at + 10), elbow: mix(at + 11), behind: mix(at + 12),
++      chin: mix(at + 13), lean: 64 * mix(at + 14), twist: mix(at + 15),
++    });
++    const right = hand(0);
++    right.grip.y += raise;
++    return { right, left: hand(HAND), lean: 64 * mix(2 * HAND), gaze: new Vector3(mix(33), mix(34), mix(35)), breath };
++  }
++
++  pieces(time: number): void {
++    const [i, j, share] = this.spot(time);
++    for (const { id, track } of this.tracks) {
++      const mix = (k: number) => (track[4 * i + k]! * (1 - share) + track[4 * j + k]! * share) / 16384;
++      const mesh = this.meshes[id]!;
++      mesh.position.set(mix(0), mix(1), mix(2));
++    }
++  }
++
++  private spot(time: number): [number, number, number] {
++    const at = Math.min(Math.max(time * recorded.fps, 0), recorded.count - 1);
++    const i = Math.min(Math.floor(at), recorded.count - 2);
++    return [i, i + 1, at - i];
++  }
++}

@@ -1,7 +1,7 @@
 <!-- socle: couche=backlog zone=publique -->
 # T-0055 — Montrer deux lieux et une tenue en aperçu
 
-> statut : ouvert · origine : J-2026-12-31-S · besoin : B-0035 · lu : backlog@0eee8cb0
+> statut : en cours · origine : J-2026-12-31-S · besoin : B-0035 · lu : backlog@0eee8cb0
 
 Les deux lieux autour de la table, à la lumière qu'ils auraient, sur la même page privée.
 
