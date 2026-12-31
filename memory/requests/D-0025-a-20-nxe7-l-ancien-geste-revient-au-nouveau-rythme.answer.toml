@@ -1,0 +1,10 @@
+# Réponse humaine donnée dans la conversation, consignée par l'agent avec
+# le texte exact de l'humain (`citation`). Relue avec le diff.
+# Elle porte sur le texte exact de D-0025-a-20-nxe7-l-ancien-geste-revient-au-nouveau-rythme.md, dont l'empreinte suit.
+reponse = "valider"
+texte = ""
+par = "Théo"
+date = "2026-12-31"
+canal = "conversation"
+citation = "Nxe7 le nouveau rythme est bon mais le nouveau geste non, en vrai l'ancien geste était mieux que le nouveau, c'était juste le rythme qui ne l'était pas (la pour prendre la pièce comme ça il leve son coude bien haut)\n\nSinon tout le reste c'est bien (poignets moins cassés sur les autres animations, rythme, etc)"
+empreinte = "sha256:ccf73079a2eb8aab4caec8072f6c472ac7936d3f2286ea7d2d62c3b3a5dbc3bf"

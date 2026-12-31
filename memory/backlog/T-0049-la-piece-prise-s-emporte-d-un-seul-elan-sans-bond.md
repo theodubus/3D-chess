@@ -5,7 +5,7 @@
 
 Une pièce prise, serrée entre ses voisines, monte presque droit : `planCarry`, dans `src/scene/carry.ts`, lui donne alors une montée raide, faite parfois en 14 à 20 % du temps au lieu de la moitié. Elle bondit, s'arrête presque, puis repart. Théo l'a vu à 20… Nxe7 de la Toujours verte.
 
-Le chemin reste le même ; la pièce le suit d'un seul élan, qui croît puis décroît. **L'aperçu attend l'accord de Théo** ; il est dans le même correctif que T-0048.
+Le chemin reste le même ; la pièce le suit d'un seul élan, qui croît puis décroît. **L'aperçu est approuvé** (D-0025) ; il est dans le même correctif que T-0048.
 
 | Prise | pointe avant | pointe après | en moyenne |
 | --- | --- | --- | --- |
@@ -18,6 +18,6 @@ Seules les pièces qu'une main emporte hors de l'échiquier changent. Étendu à
 
 ## Fait quand
 
-- [ ] Théo a approuvé l'aperçu
+- [x] Théo a approuvé l'aperçu (D-0025)
 - [ ] sur les cinq parties, aucune pièce emportée ne va plus de 1,7 fois plus vite en pointe qu'en moyenne ; un test le tient, et il échoue sur le commit parent
 - [ ] elle ne touche rien, à ses vrais pas ; aucune valeur attendue changée
