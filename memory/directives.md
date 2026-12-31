@@ -32,3 +32,9 @@ l'humain, une demande qu'il a validée, lève une consigne.
 > « Mais avant de rentrer dans le jeu (ou meme de faire du travail lourd) je veux chaque truc en préview
 >
 > Les idees semblent bonnes mais pour une validation finale j'ai besoin de voir »
+
+## C-0005 — Une seule chose à la fois : l'aperçu, les retours, l'accord de Théo, le code, puis la suivante
+
+> statut : en vigueur · source : J-2026-12-31-W · date : 2026-12-31
+
+> « on se fixe un truc a implementer (gestes, style de pendue, mode POV, décor, vêtements, etc) et un seul, toi tu travailles sur des appercus en artifact ou photo, tu me montres, on itère et une fois validé on implemente puis on passe a la suite »
