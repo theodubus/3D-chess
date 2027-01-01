@@ -341,6 +341,60 @@ describe('les commandes de lecture', () => {
   });
 });
 
+describe('le temps d’une image', () => {
+  /** Dessine une image à cette heure, en millisecondes, quand la page en demande une. */
+  const atHand = () => {
+    let draw: FrameRequestCallback = () => undefined;
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+      draw = callback;
+    });
+    return (now: number) => {
+      draw(now);
+    };
+  };
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('ne redessine des joueurs qui respirent que trente-deux fois par seconde, à l’image près', () => {
+    vi.spyOn(SeatedPlay.prototype, 'alive', 'get').mockReturnValue(true);
+    const draw = atHand();
+    click('#far');
+    const drawnAt = (now: number) => {
+      const before = renderer.render.mock.calls.length;
+      draw(now);
+      return renderer.render.mock.calls.length > before;
+    };
+    // La caméra a bougé, puis plus rien que les joueurs.
+    expect(drawnAt(1000)).toBe(true);
+    expect(drawnAt(1016)).toBe(false);
+    expect(drawnAt(1031.25)).toBe(true);
+    expect(drawnAt(1062)).toBe(false);
+    expect(drawnAt(1063)).toBe(true);
+  });
+
+  it.each([
+    ['courte', 10, 8],
+    ['longue', 30, 15],
+  ])('laisse une main chercher huit millisecondes, ou la moitié d’une image plus longue : %s', (_, frame, enough) => {
+    const late: boolean[] = [];
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(5000);
+    vi.spyOn(SeatedPlay.prototype, 'think').mockImplementation((isLate) => {
+      for (const passed of [0, enough, enough + 0.5]) {
+        clock.mockReturnValue(5000 + passed);
+        late.push(isLate());
+      }
+      return true;
+    });
+    const draw = atHand();
+    click('#play');
+    draw(1000);
+    expect(late).toEqual([]);
+    draw(1000 + frame);
+    expect(late.slice(0, 3)).toEqual([false, false, true]);
+  });
+});
+
 describe('le choix d’une partie', () => {
   const pgn = '1. d4 d5 2. c4 dxc4 *';
 

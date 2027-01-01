@@ -247,7 +247,7 @@ function lengthsOf(carry: Carry): number[] {
   let last = carry.from;
   return Array.from({ length: count + 1 }, (_, index) => {
     const { position } = carryPose(carry, index / count);
-    gone += index > 0 ? position.distanceTo(last) : 0;
+    gone += position.distanceTo(last);
     last = position;
     return gone;
   });

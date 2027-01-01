@@ -48,8 +48,8 @@ const READ: Record<string, string> = {
   '1111101': '6', '1000011': '7', '1111111': '8', '1111011': '9',
 };
 
-/** Lit un cadran comme un œil : l'encre se découpe en signes, et chaque signe se reconnaît à sa forme. */
-function read(dial: Object3D): string {
+/** Les signes d'un cadran, de gauche à droite : d'où à où va l'encre de chacun, et de quoi regarder dedans. */
+function signsOf(dial: Object3D) {
   const { geometry } = mesh(dial, 'digits');
   const at = geometry.getAttribute('position');
   const index = [...(geometry.index?.array ?? [])];
@@ -75,7 +75,12 @@ function read(dial: Object3D): string {
     } else open = undefined;
   }
 
-  const height = max.y - min.y;
+  return { signs, inked, min, height: max.y - min.y };
+}
+
+/** Lit un cadran comme un œil : l'encre se découpe en signes, et chaque signe se reconnaît à sa forme. */
+function read(dial: Object3D): string {
+  const { signs, inked, min, height } = signsOf(dial);
   return signs
     .map(({ from, to }) => {
       const lit = LOOK.map(([u, v]) => (inked(from + u * (to - from), min.y + v * height) ? '1' : '0'));
@@ -110,6 +115,17 @@ describe('TableClock', () => {
       clock.show({ w: ms, b: 0 }, 'w');
       expect(read(white)).toBe(text);
     }
+  });
+
+  it('met les deux points au milieu de l’air que laissent les chiffres d’à côté', () => {
+    const clock = new TableClock();
+    clock.show({ w: 0, b: 0 }, null);
+    const [minutes, colon, seconds] = signsOf(dialsOf(clock, 'w')[0] as Object3D).signs;
+    if (!minutes || !colon || !seconds) throw new Error('signe absent');
+    const [before, after] = [colon.from - minutes.to, seconds.from - colon.to];
+    expect(before).toBeGreaterThan(0.001);
+    // À la finesse près du regard.
+    expect(Math.abs(before - after)).toBeLessThan(0.0009);
   });
 
   it('n’a pas à récrire un temps qui se lit pareil, et libère celui qu’elle remplace', () => {
@@ -329,6 +345,9 @@ describe('topUnder', () => {
       expect(top(...near)).toBe(CLOCK.height);
       expect(top(...far)).toBe(0);
     }
+    // Celle qui la frôle tout juste passe à côté.
+    const at = new Vector3(right + 0.02, 0, CLOCK.z);
+    expect(clock.topUnder(at, Math.abs(at.x - CLOCK.x) - CLOCK.width / 2)).toBe(0);
   });
 
   it('ne gêne rien tant qu’on ne la voit pas', () => {
@@ -357,10 +376,14 @@ describe('topUnder', () => {
 });
 
 describe('la pendule dans la scène', () => {
-  const clock = new TableClock();
-  createScene(createPieces(new Map()), undefined, clock).updateMatrixWorld();
+  const placed = () => {
+    const clock = new TableClock();
+    createScene(createPieces(new Map()), undefined, clock).updateMatrixWorld();
+    return clock;
+  };
 
   it('se tient là où elle dit être : un point y est enfoncé si le bois l’entoure', () => {
+    const clock = placed();
     const wood = new Box3().setFromObject(mesh(clock, 'clock-body'));
     const size = wood.getSize(new Vector3());
     // Tournée d'un quart de tour, elle est plus profonde vers l'échiquier que large le long de lui.
@@ -375,7 +398,7 @@ describe('la pendule dans la scène', () => {
   });
 
   it('montre un pan vers l’échiquier, que chaque joueur voit de sa place', () => {
-    const dial = dialsOf(clock, 'w')[0] as Object3D;
+    const dial = dialsOf(placed(), 'w')[0] as Object3D;
     const at = dial.getWorldPosition(new Vector3());
     const normal = new Vector3(0, 0, 1).transformDirection(dial.matrixWorld);
     expect(normal.x).toBeGreaterThan(0.8);
@@ -399,6 +422,18 @@ describe('depthAt', () => {
     // À mi-hauteur, les deux pans se sont rapprochés d'autant.
     expect(depth(0, CLOCK.height / 2, (CLOCK.depth + CLOCK.ridge) / 4 - 0.001)).toBeCloseTo(0.001, 9);
     expect(depth(0, CLOCK.height / 2, (CLOCK.depth + CLOCK.ridge) / 4 + 0.001)).toBe(0);
+  });
+
+  it('suit la pendule, de quelque angle qu’on la tourne', () => {
+    const turned = new TableClock();
+    turned.rotation.y = Math.PI / 6;
+    turned.updateMatrixWorld();
+    for (const x of [-0.045, 0.02, 0.047]) {
+      for (const z of [-0.05, -0.01, 0.03]) {
+        const at = turned.localToWorld(new Vector3(x, 0.01, z));
+        expect(turned.depthAt(at, 0.01)).toBeCloseTo(depth(x, 0.01, z, 0.01), 9);
+      }
+    }
   });
 
   it('rend 0 dehors, la grossit de la marge, et ne sent plus rien une fois masquée', () => {

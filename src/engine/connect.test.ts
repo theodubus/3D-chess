@@ -20,6 +20,8 @@ class FakeWorker extends EventTarget {
   readonly messages: unknown[] = [];
   readonly file: string;
   terminated = false;
+  /** Combien d'erreurs sont venues jusqu'à la copie, après les écouteurs déjà posés. */
+  passedOn = 0;
 
   constructor(url: URL, options: { type: string }) {
     super();
@@ -29,7 +31,10 @@ class FakeWorker extends EventTarget {
 
   /** Comme dans un navigateur : à son tour, après les écouteurs déjà posés. */
   set onerror(listener: (event: Event) => void) {
-    this.addEventListener('error', listener);
+    this.addEventListener('error', (event) => {
+      this.passedOn += 1;
+      listener(event);
+    });
   }
 
   postMessage(message: WorkerInit | { module: unknown } | { line: string }) {
@@ -93,6 +98,7 @@ it('ne télécharge le moteur à fils qu’à la première connexion, et une seu
 
   workers[0]?.crash('plus de mémoire');
   expect(failed.mock.calls).toEqual([['plus de mémoire']]);
+  expect(workers[0]?.passedOn).toBe(1);
   expect(warned).not.toHaveBeenCalled();
 });
 
@@ -166,6 +172,8 @@ it('retombe sur un fil quand un fil du moteur ne se charge pas', async () => {
     ['Moteur à plusieurs fils indisponible :', new Error('Un fil du moteur n’a pas démarré.')],
   ]);
   expect(workers.map(({ terminated }) => terminated)).toEqual([true, true, false]);
+  // Jugée ici, et ici seulement : la copie n'en sait rien.
+  expect(workers.map(({ passedOn }) => passedOn)).toEqual([0, 0, 0]);
   expect(failed).not.toHaveBeenCalled();
 });
 

@@ -1,8 +1,10 @@
 {
   "$schema": "./node_modules/@stryker-mutator/core/schema/stryker-schema.json",
-  "testRunner": "vitest",
+  "plugins": ["@stryker-mutator/*", "./scripts/mutation/runner.ts"],
+  "testRunner": "vitest-near",
   "vitest": { "configFile": "stryker.vitest.config.ts" },
   "dryRunTimeoutMinutes": 30,
+  "ignoreStatic": true,
   "mutate": ["src/**/*.ts", "!src/**/*.test.ts"],
   "reporters": ["json", "clear-text"],
   "ignorePatterns": [".socle", ".claude", "memory", "dist", "public/engine"]

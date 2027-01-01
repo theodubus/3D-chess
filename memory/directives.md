@@ -38,3 +38,9 @@ l'humain, une demande qu'il a validée, lève une consigne.
 > statut : en vigueur · source : J-2026-12-31-W · date : 2026-12-31
 
 > « on se fixe un truc a implementer (gestes, style de pendue, mode POV, décor, vêtements, etc) et un seul, toi tu travailles sur des appercus en artifact ou photo, tu me montres, on itère et une fois validé on implemente puis on passe a la suite »
+
+## C-0006 — Doser les clins d'œil aux échecs dans un décor : un rappel discret, jamais partout
+
+> statut : en vigueur · source : J-2027-01-01-D · date : 2027-01-01
+
+> « fout pas 1 pièce d'echecs tous les 10 cm, des choses comme le clin d'œil discret avec le tableau pourquoi pas mais j'ai pas demandé d'en mettre absolument partout, dose un peu »

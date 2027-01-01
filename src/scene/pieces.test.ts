@@ -1,5 +1,5 @@
 import { Chess, type Color, type Piece, SQUARES, type Square } from 'chess.js';
-import { Vector3 } from 'three';
+import { Euler, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
 import { EXAMPLES } from '../game/examples';
 import { type Gesture, gesturesOf } from '../game/gestures';
@@ -16,15 +16,19 @@ import { createScene } from './scene';
 import type { Hand } from './settings';
 import { TABLE } from './table';
 
-const startingPieces = createPieces(positionOf(new Chess())).children.filter(
-  (child) => child instanceof PieceMesh,
-);
+const setUp = () =>
+  createPieces(positionOf(new Chess())).children.filter((child) => child instanceof PieceMesh);
 
-function find(name: string): PieceMesh {
-  const piece = startingPieces.find((mesh) => mesh.name === name);
+/** Les pièces du départ, pour leurs noms et leurs tailles ; qui juge comment elles se font les refait. */
+const startingPieces = setUp();
+
+/** De quoi trouver l'une de ces pièces par son nom. */
+const finderIn = (pieces: readonly PieceMesh[]) => (name: string) => {
+  const piece = pieces.find((mesh) => mesh.name === name);
   if (!piece) throw new Error(`pièce absente : ${name}`);
   return piece;
-}
+};
+const find = finderIn(startingPieces);
 
 describe('createPieces', () => {
   it('pose chaque pièce d’une position au centre de sa case, et aucune autre', () => {
@@ -44,7 +48,7 @@ describe('createPieces', () => {
   });
 
   it('nomme chaque pièce par sa couleur et son type', () => {
-    const names = startingPieces.map((piece) => piece.name);
+    const names = setUp().map((piece) => piece.name);
     const count = (name: string) => names.filter((other) => other === name).length;
 
     for (const color of ['white', 'black']) {
@@ -55,6 +59,7 @@ describe('createPieces', () => {
   });
 
   it('donne la même forme aux deux couleurs, et une matière plus claire aux blancs', () => {
+    const find = finderIn(setUp());
     const white = find('white-queen');
     const black = find('black-queen');
     const { r, g, b } = white.material.color;
@@ -67,12 +72,13 @@ describe('createPieces', () => {
   });
 
   it('donne aux blancs un ton d’ivoire, pas un blanc pur', () => {
-    const { r, b } = find('white-queen').material.color;
+    const { r, b } = finderIn(setUp())('white-queen').material.color;
 
     expect(r).toBeGreaterThan(b + 0.2);
   });
 
   it('tourne chaque camp vers l’autre, de trois quarts', () => {
+    const find = finderIn(setUp());
     const facing = (name: string) => new Vector3(1, 0, 0).applyEuler(find(name).rotation);
 
     expect(facing('white-knight').z).toBeLessThan(-0.3);
@@ -82,7 +88,7 @@ describe('createPieces', () => {
   });
 
   it('porte et reçoit des ombres', () => {
-    for (const piece of startingPieces) {
+    for (const piece of setUp()) {
       expect(piece.castShadow).toBe(true);
       expect(piece.receiveShadow).toBe(true);
     }
@@ -111,6 +117,11 @@ function meshesOf(pieces: PieceSet): PieceMesh[] {
 /** Joue un geste jusqu'au bout, et rend le nombre de ses pas. */
 function perform(pieces: PieceSet, gesture: Gesture, eachStep?: () => void): number {
   pieces.begin(gesture);
+  return finishGesture(pieces, eachStep);
+}
+
+/** Finit le geste commencé, et rend le nombre de pas qu'il y faut. */
+function finishGesture(pieces: PieceSet, eachStep?: () => void): number {
   for (let steps = 1; steps < 10_000; steps += 1) {
     const done = pieces.step();
     eachStep?.();
@@ -695,6 +706,9 @@ describe('une prise', () => {
   });
 });
 
+/** Le cadre de l'échiquier tient dans cette distance à son milieu, de chaque côté. */
+const EDGE = BOARD_SIDE / 2 + 1e-9;
+
 describe('la main', () => {
   const [take, land] = [{ kind: 'remove', square: 'd4' }, { kind: 'move', from: 'e4', to: 'd4' }] as const;
   /** Une pièce blanche à côté d'une dame : pour la prendre, elle vient droit sur elle. */
@@ -863,6 +877,9 @@ describe('une main qui mène les pièces', () => {
     if (!taker || !taken) throw new Error('pièce absente');
     take(pieces, [gestures[0], { kind: 'move', from: 'e5', to: 'd6' }], (inAir) => {
       if (inAir.includes(taker)) expect(taken.position).toEqual(squareCenter('d5'));
+      // Rien à pousser : une pièce à la fois.
+      expect(inAir.length).toBeLessThan(2);
+      expect(pieces.pushing).toBe(false);
     });
     expect(taker.position).toEqual(squareCenter('d6'));
     expect(pieces.aside.children).toEqual([taken]);
@@ -881,6 +898,70 @@ describe('une main qui mène les pièces', () => {
       });
       expect(touchedBy({ steps }), `demi-coup ${String(index + 1)}`).toEqual([]);
     });
+  });
+
+  it('ne prend pas en passant vers une case occupée', () => {
+    const pieces = fenPieces('4k3/8/3n4/3pP3/8/8/8/4K3 w - - 0 1');
+    expect(() => {
+      pieces.begin(gestures[0], { kind: 'move', from: 'e5', to: 'd6' }, true);
+    }).toThrow('geste impossible : d6 est occupée');
+  });
+
+  it('pousse deux fois plus vite si la main va deux fois plus vite', () => {
+    const stepsAt = (travel: number) => {
+      const pieces = fenPieces(taking);
+      pieces.hand = { ...HAND, handling: 0, travel };
+      pieces.begin(...gestures, true);
+      const [taker] = pieces.inAir;
+      return taker ? (pieces.momentsOf(taker, 2)[1]?.after ?? NaN) : NaN;
+    };
+    expect(stepsAt(1) / stepsAt(2)).toBeCloseTo(2, 1);
+  });
+
+  it('ne pousse jamais la pièce prise hors de l’échiquier, d’où que vienne l’autre', () => {
+    let [pushes, outward] = [0, 0];
+    for (const square of ['a1', 'a5', 'a8', 'd8', 'h8', 'h4', 'h1', 'e1'] as const) {
+      const home = squareCenter(square);
+      for (const from of SQUARES.filter((name) => Math.abs(squareCenter(name).distanceTo(home) - 2.3 * BOARD.squareSide) < 0.03)) {
+        const pieces = createPieces(new Map<Square, Piece>([[from, { type: 'q', color: 'w' }], [square, { type: 'q', color: 'b' }]]));
+        pieces.begin({ kind: 'remove', square }, { kind: 'move', from, to: square }, true);
+        const [, taken] = pieces.inAir;
+        if (!taken) continue;
+        const end = pieces.routeOf(taken, 2)[1] ?? new Vector3(NaN);
+        const reach = (at: Vector3) => Math.max(Math.abs(at.x), Math.abs(at.z)) + extentOf(taken).radius;
+        expect(reach(end), `${from} prend en ${square}`).toBeLessThanOrEqual(EDGE);
+        pushes += 1;
+        if (reach(end) > reach(home) + 0.01) outward += 1;
+      }
+    }
+    expect(pushes).toBeGreaterThan(30);
+    // Souvent vers le bord : sans lui, elle irait plus loin.
+    expect(outward).toBeGreaterThan(10);
+  });
+
+  it.each([
+    ['d1', 'r'], ['a5', 'r'], ['h5', 'r'], ['b3', 'b'], ['f3', 'b'], ['g8', 'b'],
+  ] as const)('ne pousse la pièce prise contre aucune de ses voisines : depuis %s', (from, type) => {
+    const around = ['c4', 'd4', 'e4', 'c5', 'e5', 'c6', 'd6', 'e6'] as const;
+    const line = squareCenter('d5').sub(squareCenter(from)).normalize();
+    // Pas celle qui barrerait le chemin de qui prend.
+    const beside = around.filter((name) => squareCenter(name).sub(squareCenter('d5')).normalize().dot(line) > -0.9);
+    expect(beside).toHaveLength(7);
+    for (const neighbour of beside) {
+      const pieces = createPieces(
+        new Map<Square, Piece>([
+          [from, { type, color: 'w' }],
+          ['d5', { type: 'q', color: 'b' }],
+          [neighbour, { type: 'k', color: 'b' }],
+        ]),
+      );
+      const all = meshesOf(pieces);
+      const steps: Map<PieceMesh, Vector3>[] = [];
+      take(pieces, [gestures[0], { kind: 'move', from, to: 'd5' }], () => {
+        steps.push(new Map(all.map((mesh) => [mesh, mesh.position.clone()])));
+      });
+      expect(touchedBy({ steps }), neighbour).toEqual([]);
+    }
   });
 
   it('écarte la pièce prise de la main aussi, où qu’elle soit, et dit ce qu’il en reste sinon', () => {
@@ -924,6 +1005,38 @@ describe('une main qui mène les pièces', () => {
     // Une main partout : rien ne va, et le plan le dit.
     expect(start().sidestep(() => 0.001).left).toBeGreaterThan(0);
     expect(() => fenPieces(taking).sidestep()).toThrow('aucune prise en cours');
+  });
+
+  it('n’a rien à écarter quand une seule pièce est en l’air, ou que deux mains les mènent', () => {
+    const plan = { carry: { from: squareCenter('d5'), to: squareCenter('d4'), lift: 0, scaleFrom: 1 }, delay: 3, left: 0, leap: 0 };
+    const alone = fenPieces(taking);
+    alone.begin({ kind: 'move', from: 'd5', to: 'd1' });
+    expect(() => alone.sidestep()).toThrow('aucune prise en cours');
+    alone.stepAside(plan);
+    expect(finishGesture(alone)).toBeGreaterThan(1);
+    expect(meshesOf(alone).some(({ position }) => position.equals(squareCenter('d1')))).toBe(true);
+
+    const both = fenPieces(taking);
+    both.begin(...gestures);
+    expect(both.sidestep().left).toBe(Infinity);
+  });
+
+  it('dit de chacune des deux pièces d’une prise où elle en est, et par où elle passe', () => {
+    const pieces = fenPieces(taking);
+    pieces.begin(...gestures, true);
+    const [taker, taken] = pieces.inAir;
+    if (!taker || !taken) throw new Error('rien ne se pousse');
+    const [home, end] = pieces.routeOf(taken, 2);
+    expect(home).toEqual(squareCenter('d5'));
+    expect(end?.distanceTo(squareCenter('d5'))).toBeGreaterThan(0.03);
+    expect(pieces.routeOf(taker, 2)).toEqual([squareCenter('e4'), squareCenter('d5')]);
+    expect(pieces.momentOf(taken, 1e6)).toEqual({ after: 1e6, at: end, last: true });
+    const [whole, pushed] = [taker, taken].map((mesh) => pieces.momentsOf(mesh, 2)[1]);
+    expect(pushed).toMatchObject({ at: end, last: true });
+    // Elle ne part qu'à la fin : son trajet est plus court.
+    expect(pushed?.after).toBeLessThan(whole?.after ?? NaN);
+    for (let step = 0; step < 5; step += 1) pieces.step();
+    expect([pieces.shareOf(taker) > 0, pieces.shareOf(taken)]).toEqual([true, 0]);
   });
 
   it('pousse la pièce prise au ras de l’échiquier, dans le sens du coup, jusqu’à la reprendre', () => {
@@ -1019,6 +1132,24 @@ describe('une main qui mène les pièces', () => {
     expect(closest(true) - closest(false)).toBeLessThan(0.016);
   });
 
+  it('lui fait contourner le roi d’encore un quart plus loin, du côté du bord, où les doigts passent entre les deux', () => {
+    const behind = (byHand: boolean) => {
+      const pieces = fenPieces('4k3/8/8/8/8/8/8/4K2R w K - 0 1');
+      perform(pieces, { kind: 'move', from: 'e1', to: 'g1' });
+      const rook = meshesOf(pieces).find(({ name }) => name === 'white-rook');
+      const { z: rank } = squareCenter('h1');
+      let furthest = 0;
+      pieces.begin({ kind: 'move', from: 'h1', to: 'f1' }, undefined, byHand);
+      for (let done = false; !done; ) {
+        done = pieces.step();
+        furthest = Math.max(furthest, (rook?.position.z ?? NaN) - rank);
+      }
+      return furthest;
+    };
+    // Un doigt fait dix-huit millimètres, contre trois d'air sans main.
+    expect(behind(true)).toBeCloseTo(1.25 * (behind(false) + 0.015), 3);
+  });
+
   it('dit qui mène un geste : le camp de la pièce qui bouge, ou de celle qui prend', () => {
     const pieces = fenPieces(taking);
     expect(pieces.moverOf({ kind: 'move', from: 'e4', to: 'e5' })).toBe('w');
@@ -1061,6 +1192,14 @@ describe('une main qui mène les pièces', () => {
     expect(queen.position.distanceTo(at ?? new Vector3())).toBeLessThan(0.003);
   });
 
+  it('dit d’une pièce posée qu’elle est arrivée, à tout instant', () => {
+    const pieces = fenPieces(taking);
+    const [mesh] = meshesOf(pieces);
+    if (!mesh) throw new Error('pièce absente');
+    const there = { after: 0, at: mesh.position.clone(), last: true };
+    expect(pieces.momentsOf(mesh, 2)).toEqual([there, there]);
+  });
+
   it('sent une pièce qu’on lui montre ailleurs, plus fine d’une marge négative, et rien de celle qui n’est pas encore là', () => {
     const pieces = fenPieces(taking);
     const queen = meshesOf(pieces).find(({ name }) => name === 'black-queen');
@@ -1075,6 +1214,91 @@ describe('une main qui mène les pièces', () => {
     expect(pieces.solid(queen, there, 0)(new Vector3(0.3, 0.12, 0.1))).toBeCloseTo(depth / 2, 3);
     queen.scale.setScalar(0);
     expect(pieces.solid(queen, there, 0)(inside)).toBe(0);
+  });
+
+  it('sent une pièce qui grandit comme la même en petit, tout autour', () => {
+    const pieces = fenPieces('4k3/8/8/8/3N4/8/8/4K3 w - - 0 1');
+    const knight = meshesOf(pieces).find(({ name }) => name === 'white-knight');
+    if (!knight) throw new Error('pièce absente');
+    const there = new Vector3(0.3, 0.1, 0.1);
+    /** De combien un point, dit du pied de la pièce et tourné comme elle, y est enfoncé à cette taille. */
+    const feel = (size: number, point: Vector3) => {
+      knight.scale.setScalar(size);
+      return pieces.solid(knight, there, 0)(point.clone().applyEuler(new Euler(0, knight.rotation.y, 0)).multiplyScalar(size).add(there));
+    };
+    let felt = 0;
+    for (let turn = 0.5; turn < 32; turn += 1) {
+      for (const [radius, height] of [[0.008, 0.01125], [0.012, 0.02125], [0.01, 0.03625], [0.014, 0.04125]] as const) {
+        const point = new Vector3(radius, height, 0).applyEuler(new Euler(0, (turn * Math.PI) / 16, 0));
+        const whole = feel(1, point);
+        expect(feel(0.5, point)).toBeCloseTo(whole / 2, 9);
+        felt += Number(whole > 0);
+      }
+    }
+    // Sa tête en occupe un côté, et pas l'autre.
+    expect(felt).toBeGreaterThan(40);
+    expect(felt).toBeLessThan(120);
+  });
+
+  it('sent une pièce en entier, et la dit proche de qui la touche, sur chaque case et de chaque côté', () => {
+    for (const square of SQUARES) {
+      const pieces = createPieces(new Map<Square, Piece>([[square, { type: 'p', color: 'w' }]]));
+      const { radius } = extentOf(find('white-pawn'));
+      const solid = pieces.solids();
+      const { x, y, z } = squareCenter(square);
+      for (const [right, front] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+        const beside = (distance: number, height: number) => new Vector3(x + right * distance, y + height, z + front * distance);
+        // Au plus large, tout en bas ; puis une boule d'une main, qui n'y entre que d'un millimètre.
+        expect(solid(beside(radius - 0.002, 0.003)), square).toBeGreaterThan(0);
+        expect(solid.near?.(beside(0.05 + radius - 0.001, 0.055), 0.05), square).toBe(true);
+      }
+      // Loin d'elle, au ras de l'échiquier, rien.
+      const far = new Vector3(x > 0 ? x - 0.15 : x + 0.15, y + 0.011, z > 0 ? z - 0.15 : z + 0.15);
+      expect(solid.near?.(far, 0.01), square).toBe(false);
+      for (const along of [far.clone().setX(x), far.clone().setZ(z)]) expect(solid.near?.(along, 0.01), square).toBe(false);
+    }
+  });
+
+  it('dit loin une boule posée sur une pièce, sur la pendule ou sur l’échiquier, et proche dès qu’elle s’y enfonce', () => {
+    // Un pion voisin, bien plus bas, partage des cases de la table avec le roi.
+    const pieces = createPieces(new Map<Square, Piece>([['e4', { type: 'k', color: 'w' }], ['d4', { type: 'p', color: 'w' }]]));
+    pieces.obstacle = new TableClock();
+    const [king] = meshesOf(pieces);
+    if (!king) throw new Error('pièce absente');
+    const { x, z } = king.position;
+    const { height } = extentOf(king);
+    for (const margin of [0, 0.003]) {
+      const { near } = pieces.solids(margin);
+      const edge = CLOCK.x - CLOCK.width / 2;
+      const tops = [
+        [x, z, king.position.y + height + margin],
+        [CLOCK.x, CLOCK.z, CLOCK.height + margin],
+        [0.1375, 0.1375, BOARD.thickness],
+      ] as const;
+      for (const [right, front, top] of tops) {
+        expect(near?.(new Vector3(right, top + 0.02, front), 0.0199)).toBe(false);
+        expect(near?.(new Vector3(right, top + 0.02, front), 0.0201)).toBe(true);
+      }
+      // Un point posé pile dessus n'y touche pas.
+      expect(near?.(new Vector3(x, tops[0][2], z), 0)).toBe(false);
+      // La marge élargit aussi la pendule.
+      const beside = (gap: number) => near?.(new Vector3(edge - 0.02 - gap, 0.06, CLOCK.z), 0.02);
+      expect([beside(margin - 0.001), beside(margin + 0.001)]).toEqual([true, false]);
+    }
+  });
+
+  it('dit d’une seule pièce, à sa taille, si une boule la touche peut-être', () => {
+    const pieces = createPieces(new Map<Square, Piece>([['e4', { type: 'k', color: 'w' }]]));
+    const [king] = meshesOf(pieces);
+    if (!king) throw new Error('pièce absente');
+    king.scale.setScalar(0.5);
+    const { near } = pieces.solid(king, new Vector3(0, 0.1, 0), 0.003);
+    const top = 0.1 + 0.5 * (extentOf(king).height + 0.003);
+    expect(near?.(new Vector3(0, top, 0), 0)).toBe(false);
+    expect(near?.(new Vector3(0, top - 1e-6, 0), 0)).toBe(true);
+    // Aucune pièce ne s'étend à vingt-huit millimètres de son axe.
+    expect(near?.(new Vector3(0.028, 0.1, 0), 0)).toBe(false);
+    expect(near?.(new Vector3(0.0279, 0.1, 0), 0)).toBe(true);
   });
 
   it('sent aussi les pièces en l’air, là où elles sont à cet instant', () => {
@@ -1098,6 +1322,10 @@ describe('une main qui mène les pièces', () => {
     expect(depth(0.549, -0.004, 0.1)).toBeCloseTo(0.001, 9);
     expect(depth(0.6, -0.004, 0)).toBe(0);
     expect(depth(0, -TABLE.topThickness - 0.001, 0)).toBe(0);
+    expect(depth(0, -0.004, TABLE.depth / 2 - 0.001)).toBeCloseTo(0.001, 9);
+    // Sur ses deux faces, rien encore.
+    expect(depth(0, -TABLE.topThickness, 0)).toBe(0);
+    expect(depth(0, 0, 0)).toBe(0);
     expect(depth(0.4, 0.001, -0.3)).toBe(0);
     expect(depth(0, BOARD.thickness - 0.002, 0)).toBeCloseTo(0.002, 9);
     expect(depth(BOARD_SIDE / 2 - 0.001, 0.005, 0)).toBeCloseTo(0.001, 9);

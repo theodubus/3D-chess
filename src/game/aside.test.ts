@@ -38,5 +38,9 @@ describe('takeBack', () => {
 
     expect(takeBack(row, isQueen)).toBeUndefined();
     expect(row).toStrictEqual([undefined, pawn]);
+    // Sans place vide non plus.
+    const full = [pawn];
+    expect(takeBack(full, isQueen)).toBeUndefined();
+    expect(Object.keys(full)).toEqual(['0']);
   });
 });
