@@ -1,0 +1,2418 @@
+diff --git a/apercu/salon/bake/envelope.ts b/apercu/salon/bake/envelope.ts
+new file mode 100644
+index 0000000..ec34f73
+--- /dev/null
++++ b/apercu/salon/bake/envelope.ts
+@@ -0,0 +1,33 @@
++// Ce que les deux corps occupent pendant toute la partie, vu de leur place : un siège ne doit rien y mettre.
++import { writeFileSync } from 'node:fs';
++import { type SkinnedMesh, Vector3 } from 'three';
++import { loadPlayerModel } from '../../../test/player-model';
++import { Table } from '../src/table';
++/** Le côté d'un cube, en mètres. */
++const CELL = 0.02;
++export async function bake() {
++  const table = new Table(await loadPlayerModel());
++  const taken = new Map<string, number>();
++  const p = new Vector3();
++  const skins: [SkinnedMesh, number][] = [];
++  for (const [name, turn] of [['white-seat', 1], ['black-seat', -1]] as const) table.scene.getObjectByName(name)!.getObjectByName('body')!.traverse((part) => { if ((part as SkinnedMesh).isSkinnedMesh) skins.push([part as SkinnedMesh, turn]); });
++  console.log(skins.map(([s]) => `${s.name} ${s.geometry.getAttribute('position').count}`).join(', '));
++  let frames = 0;
++  while (!table.finished && frames < 4000) {
++    for (let k = 0; k < 15; k += 1) table.advance(1 / 60, true);
++    table.stage.pose();
++    table.scene.updateMatrixWorld(true);
++    for (const [skin, turn] of skins) {
++      const { count } = skin.geometry.getAttribute('position');
++      for (let i = 0; i < count; i += 2) {
++        skin.getVertexPosition(i, p).applyMatrix4(skin.matrixWorld);
++        if (p.y > 1.15) continue;
++        const key = `${Math.floor((turn * p.x) / CELL)},${Math.floor(p.y / CELL)},${Math.floor((turn * p.z) / CELL)}`;
++        taken.set(key, (taken.get(key) ?? 0) + 1);
++      }
++    }
++    frames += 1;
++  }
++  writeFileSync('apercu/salon/baked/envelope.json', JSON.stringify({ cell: CELL, frames, taken: [...taken].map(([key, n]) => [...key.split(',').map(Number), n]) }));
++  console.log(frames, 'instants,', taken.size, 'cubes');
++}
+diff --git a/apercu/salon/bake/light.ts b/apercu/salon/bake/light.ts
+new file mode 100644
+index 0000000..d1b5989
+--- /dev/null
++++ b/apercu/salon/bake/light.ts
+@@ -0,0 +1,442 @@
++// Cuit la lumière du salon : l'éclairage direct de chaque lampe avec ses ombres douces, puis quatre rebonds. Chaque point de
++// la pièce lance des rayons autour de lui ; ce qu'ils touchent, lu une fois, sert à tous les rebonds et à toutes les ambiances.
++import { readFileSync, writeFileSync } from 'node:fs';
++import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
++import { BufferAttribute, BufferGeometry, Color, DoubleSide, type Mesh, type Object3D, Ray, SkinnedMesh, Vector3 } from 'three';
++import { MeshBVH } from '../lib/three-mesh-bvh/src/index.js';
++import { loadPlayerModel } from '../../../test/player-model';
++import { Body } from '../../../src/scene/body';
++import { createBoard } from '../../../src/scene/board';
++import { MIDDLE } from '../../../src/scene/habits';
++import { REST } from '../../../src/scene/seat';
++import { TABLE, createTable } from '../../../src/scene/table';
++import type { Mass } from '../src/kit';
++import { MOODS, type Mood, WINDOW } from '../src/moods';
++import { ROOM, buildRoom } from '../src/room';
++import { createSeat } from '../src/seats';
++
++/** Ce qu'un octet garde de lumière : sa racine, jusqu'à cette valeur. */
++export const RANGE = 4;
++/** Les pas d'un mètre dans les positions gardées : un entier de seize bits va alors jusqu'à 4,6 m, plus loin que le sol. */
++const GRID = 7000;
++/** Deux faces calculent leur coin commun à un rien près : sans ce décalage, une moitié juste s'arrondirait de deux façons, et laisserait une fente. */
++const OFF_HALF = 0.0137;
++const b64 = (array: ArrayBufferView) => Buffer.from(array.buffer, array.byteOffset, array.byteLength).toString('base64');
++const srgb = (hex: number | string) => { const c = new Color(hex); return [c.r, c.g, c.b] as [number, number, number]; };
++
++/** Une masse dont les points confondus n'en font qu'un. */
++interface Shape { mass: Mass | undefined; at: number[]; to: number[]; uv: number[]; slot: string[]; tint: number[]; index: number[]; first: number }
++function weld(mass: Mass): Shape {
++  const shape: Shape = { mass, at: [], to: [], uv: [], slot: [], tint: [], index: [], first: 0 };
++  const known = new Map<string, number>();
++  for (let i = 0; i < mass.slot.length; i += 1) {
++    const key = [...mass.at.slice(3 * i, 3 * i + 3).map((v) => Math.round(v * 8000)), ...mass.to.slice(3 * i, 3 * i + 3).map((v) => Math.round(v * 40)), ...mass.uv.slice(2 * i, 2 * i + 2).map((v) => Math.round(v * 2000)), mass.slot[i], mass.tint[i]!.toFixed(3)].join();
++    let id = known.get(key);
++    if (id === undefined) {
++      id = shape.slot.length;
++      known.set(key, id);
++      shape.at.push(...mass.at.slice(3 * i, 3 * i + 3)); shape.to.push(...mass.to.slice(3 * i, 3 * i + 3)); shape.uv.push(...mass.uv.slice(2 * i, 2 * i + 2));
++      shape.slot.push(mass.slot[i]!); shape.tint.push(mass.tint[i]!);
++    }
++    shape.index.push(id);
++    // Un triangle dont deux coins se confondent ne se voit pas.
++    const [a, b, c] = shape.index.slice(-3);
++    if (i % 3 === 2 && (a === b || b === c || c === a)) shape.index.length -= 3;
++  }
++  return shape;
++}
++
++/** Ce qui n'est pas du décor mais fait de l'ombre et renvoie la lumière : la table, l'échiquier, les sièges, les deux corps. */
++async function furnitureOf(seat: string): Promise<{ at: number[]; albedo: number[] }> {
++  const out = { at: [] as number[], albedo: [] as number[] };
++  const take = (object: Object3D, ink?: number) => {
++    object.updateMatrixWorld(true);
++    const p = new Vector3();
++    object.traverse((part) => {
++      const mesh = part as Mesh;
++      if (!mesh.isMesh) return;
++      const { index, attributes } = mesh.geometry;
++      const count = index ? index.count : attributes.position!.count;
++      const color = new Color(ink ?? (mesh.material as unknown as { color: Color }).color);
++      const step = mesh instanceof SkinnedMesh ? 1 : 1;
++      for (let i = 0; i < count; i += step) {
++        const v = index ? index.getX(i) : i;
++        mesh.getVertexPosition(v, p).applyMatrix4(mesh.matrixWorld);
++        out.at.push(p.x, p.y, p.z);
++        if (i % 3 === 0) out.albedo.push(color.r, color.g, color.b);
++      }
++    });
++  };
++  const table = createTable();
++  const board = createBoard();
++  board.position.y = TABLE.height;
++  table.add(board);
++  take(table);
++  for (const [turn, ink] of [[0, 0xd8cdb8], [Math.PI, 0x2f3e46]] as const) {
++    const chair = createSeat(seat);
++    chair.rotation.y = turn;
++    take(chair);
++    const body = new Body(await loadPlayerModel(), {});
++    body.pose({ ...REST, lean: 10, gaze: MIDDLE.clone(), breath: 0.4 });
++    body.rotation.y = turn;
++    take(body, ink);
++  }
++  return out;
++}
++
++/** Des directions bien réparties autour de z, plus nombreuses où la lumière compte plus. */
++function spread(count: number): Float32Array {
++  const out = new Float32Array(3 * count);
++  for (let i = 0; i < count; i += 1) {
++    let [bits, inverse] = [i, 0];
++    for (let f = 0.5; bits > 0; f /= 2) { if (bits & 1) inverse += f; bits >>= 1; }
++    const [r, phi] = [Math.sqrt((i + 0.5) / count), 2 * Math.PI * inverse];
++    out.set([r * Math.cos(phi), r * Math.sin(phi), Math.sqrt(1 - r * r)], 3 * i);
++  }
++  return out;
++}
++
++/** Au-delà, une lumière reçue ne compte pas plus dans les rebonds. */
++const BRIGHTEST = 6;
++
++/** Les voisins de chaque point, le long des arêtes des triangles. */
++function neighbours(count: number, index: Uint32Array): { first: Uint32Array; list: Uint32Array } {
++  const first = new Uint32Array(count + 1);
++  for (const v of index) first[v + 1] = first[v + 1]! + 2;
++  for (let v = 0; v < count; v += 1) first[v + 1] = first[v + 1]! + first[v]!;
++  const [next, list] = [first.slice(), new Uint32Array(2 * index.length)];
++  for (let t = 0; t < index.length; t += 3) for (let k = 0; k < 3; k += 1) {
++    const v = index[t + k]!;
++    for (const other of [index[t + ((k + 1) % 3)]!, index[t + ((k + 2) % 3)]!]) { list[next[v]!] = other; next[v] = next[v]! + 1; }
++  }
++  return { first, list };
++}
++
++/**
++ * Le sol quand un mur s'est effacé : ce mur n'y met plus d'ombre, ni ses meubles, et la lumière y est
++ * celle du sol libre d'à côté, étalée.
++ */
++function openFloor({ at, slot, first }: Shape, light: Float32Array): Float32Array {
++  const out = new Float32Array(4 * slot.length);
++  const sources: number[] = [];
++  const [inX, inZ] = [ROOM.x - 0.45, ROOM.z - 0.45];
++  for (let i = 0; i < slot.length; i += 1) {
++    const [x, z] = [Math.abs(at[3 * i]!), Math.abs(at[3 * i + 2]!)];
++    if (x < inX && z < inZ && (x > 1.0 || z > 1.45)) sources.push(i);
++  }
++  const reach = 0.5;
++  for (let i = 0; i < slot.length; i += 1) {
++    const [x, z] = [at[3 * i]!, at[3 * i + 2]!];
++    if (Math.abs(x) < inX - 0.8 && Math.abs(z) < inZ - 0.8) continue;
++    const [nearX, nearZ] = [Math.max(-inX, Math.min(inX, x)), Math.max(-inZ, Math.min(inZ, z))];
++    let all = 0;
++    const sum = [0, 0, 0, 0];
++    for (let n = 0; n < sources.length; n += 3) {
++      const s = sources[n]!;
++      const far = (at[3 * s]! - nearX) ** 2 + (at[3 * s + 2]! - nearZ) ** 2;
++      if (far > 1) continue;
++      const share = Math.exp(-far / (2 * reach * reach * 0.4));
++      all += share;
++      for (let k = 0; k < 4; k += 1) sum[k] = sum[k]! + share * light[4 * (first + s) + k]!;
++    }
++    for (let k = 0; k < 4; k += 1) out[4 * i + k] = all ? sum[k]! / all : 0;
++  }
++  return out;
++}
++
++/** Ce que se partagent les quatre fils : chacun regarde sa part des points. */
++interface Work { count: number; N: number; moods: Mood[]; room: number; all: Float32Array; index: Uint32Array; from: Float32Array; to: Float32Array; hits: Int32Array; where: Float32Array; /** Ce que chaque point voit d'air libre autour de lui, de 0 à 1. */ open: Float32Array; samples: number; direct: Float32Array[]; /** Par ambiance : le soleil qu'aucun meuble ne cache, puis ce qu'il en passe par les carreaux. */ sun: Float32Array[]; part: number; parts: number }
++
++function look(work: Work): void {
++  const { count, N, all, from, to, hits, where } = work;
++  const [low, high] = [Math.floor((count * work.part) / work.parts), Math.floor((count * (work.part + 1)) / work.parts)];
++  const geometry = new BufferGeometry();
++  geometry.setAttribute('position', new BufferAttribute(all, 3));
++  geometry.setIndex(new BufferAttribute(work.index, 1));
++  const bvh = new MeshBVH(geometry, { indirect: true, maxLeafSize: 6 } as never);
++
++  // Ce que touche chaque rayon : un triangle de la pièce, et où dedans ; ou la table et les joueurs ; ou rien.
++  const directions = spread(N);
++  const ray = new Ray();
++  const [a, b, c, p, n, t1, t2] = Array.from({ length: 7 }, () => new Vector3());
++  const basis = (v: number) => {
++    n.set(to[3 * v]!, to[3 * v + 1]!, to[3 * v + 2]!);
++    t1.set(Math.abs(n.x) > 0.7 ? 0 : 1, Math.abs(n.x) > 0.7 ? 1 : 0, 0).cross(n).normalize();
++    t2.crossVectors(n, t1);
++  };
++  for (let v = low; v < high; v += 1) {
++    basis(v);
++    ray.origin.set(from[3 * v]!, from[3 * v + 1]!, from[3 * v + 2]!);
++    // Le même éventail pour tous, tourné autrement à chaque point.
++    const spin = ((v * 0.618034) % 1) * 2 * Math.PI;
++    const [cos, sin] = [Math.cos(spin), Math.sin(spin)];
++    let air = 0;
++    for (let i = 0; i < N; i += 1) {
++      const [dx, dy, dz] = [directions[3 * i]!, directions[3 * i + 1]!, directions[3 * i + 2]!];
++      const [u, w] = [dx * cos - dy * sin, dx * sin + dy * cos];
++      ray.direction.set(0, 0, 0).addScaledVector(t1, u).addScaledVector(t2, w).addScaledVector(n, dz);
++      const hit = bvh.raycastFirst(ray, DoubleSide, 0, 20) as { faceIndex: number; point: Vector3; face: { a: number; b: number; c: number; normal: Vector3 } } | null;
++      const at = v * N + i;
++      hits[at] = -1;
++      if (!hit) { air += 1; continue; }
++      const front = hit.face.normal.dot(ray.direction) < 0;
++      if (!front) { hits[at] = -2; continue; }
++      air += Math.min(1, hit.point.distanceTo(ray.origin) / 1.3);
++      hits[at] = hit.faceIndex;
++      if (hit.faceIndex * 3 >= work.room) continue;
++      a.fromArray(all, 3 * hit.face.a); b.fromArray(all, 3 * hit.face.b); c.fromArray(all, 3 * hit.face.c);
++      b.sub(a); c.sub(a); p.copy(hit.point).sub(a);
++      const [d00, d01, d11, d20, d21] = [b.dot(b), b.dot(c), c.dot(c), p.dot(b), p.dot(c)];
++      const under = d00 * d11 - d01 * d01;
++      where[2 * at] = under ? (d11 * d20 - d01 * d21) / under : 0;
++      where[2 * at + 1] = under ? (d00 * d21 - d01 * d20) / under : 0;
++    }
++    work.open[v] = air / N;
++  }
++
++  const smooth = (lo: number, hi: number, x: number) => { const t = Math.max(0, Math.min(1, (x - lo) / (hi - lo))); return t * t * (3 - 2 * t); };
++  const target = new Vector3();
++  const free = (v: number): boolean => {
++    ray.origin.set(from[3 * v]!, from[3 * v + 1]!, from[3 * v + 2]!);
++    ray.direction.copy(target).sub(ray.origin);
++    const far = ray.direction.length();
++    ray.direction.divideScalar(far);
++    return bvh.raycastFirst(ray, DoubleSide, 0, far - 0.004) === null;
++  };
++  /** Ce que reçoit chaque point directement : trois couleurs, puis le feu seul. */
++  const direct = (mood: Mood, out: Float32Array, sunlit: Float32Array): void => {
++    const M = work.samples;
++    const add = (v: number, color: readonly number[], power: number, isFire: boolean | undefined) => {
++      if (isFire) out[4 * v + 3] += power;
++      else for (let k = 0; k < 3; k += 1) out[4 * v + k] += power * color[k]!;
++    };
++    const { hanging } = mood;
++    const [cosOut, cosIn] = [Math.cos(hanging.angle), Math.cos(hanging.angle * (1 - hanging.penumbra))];
++    const hangColor = srgb(hanging.color);
++    const lights = mood.lights.map((light) => ({ light, color: srgb(light.color) }));
++    for (let v = low; v < high; v += 1) {
++      const [x, y, z, nx, ny, nz] = [from[3 * v]!, from[3 * v + 1]!, from[3 * v + 2]!, to[3 * v]!, to[3 * v + 1]!, to[3 * v + 2]!];
++      const turn = (v * 0.618034) % 1;
++      // La suspension, comme la page la calcule, un cône au bord doux vers le bas ; large comme son abat-jour, sans quoi elle
++      // jette au sol des taches, entre la table et les joueurs.
++      let sum = 0;
++      for (let i = 0; i < M; i += 1) {
++        const [r, phi] = [hanging.size * Math.sqrt((i + 0.5) / M), 2 * Math.PI * (i * 0.618034 + turn)];
++        target.set(hanging.at[0] + r * Math.cos(phi), hanging.at[1], hanging.at[2] + r * Math.sin(phi));
++        const [dx, dy, dz] = [target.x - x, target.y - y, target.z - z];
++        const d = Math.hypot(dx, dy, dz);
++        const face = (dx * nx + dy * ny + dz * nz) / d;
++        const cone = smooth(cosOut, cosIn, dy / d);
++        if (face <= 0 || cone <= 0) continue;
++        if (free(v)) sum += (face * cone) / (d * d);
++      }
++      if (sum) add(v, hangColor, (hanging.power * sum) / M, false);
++      // Le soleil : ce qu'un meuble ou un rideau en cache se garde par point ; les carreaux, la page les dessine, bien nets.
++      if (mood.sun) {
++        const { to: [sx, sy, sz] } = mood.sun;
++        const facing = nx * sx + ny * sy + nz * sz;
++        let [clear, through] = [0, 0];
++        if (facing > 0) for (let i = 0; i < M; i += 1) {
++          const [r, phi] = [0.02 * Math.sqrt((i + 0.5) / M), 2 * Math.PI * (i * 0.618034 + turn)];
++          const way = [sx + r * Math.cos(phi), sy + r * Math.sin(phi), sz];
++          const long = (0.085 - ROOM.z - z) / way[2]!;
++          if (long <= 0) continue;
++          target.set(x + long * way[0]!, y + long * way[1]!, z + long * way[2]!);
++          if (!free(v)) continue;
++          clear += 1;
++          if (Math.abs(target.x - WINDOW.x) < WINDOW.width / 2 - 0.03 && Math.abs(target.y - WINDOW.low - WINDOW.height / 2) < WINDOW.height / 2 - 0.03) through += 1;
++        }
++        sunlit[2 * v] = clear / M;
++        sunlit[2 * v + 1] = (0.88 * facing * through) / M;
++      }
++      for (const { light, color } of lights) {
++        let got = 0;
++        for (let i = 0; i < M; i += 1) {
++          if (light.kind === 'bulb') {
++            const [h, phi] = [1 - (2 * (i + 0.5)) / M, 2 * Math.PI * (i * 0.618034 + turn)];
++            const s = Math.sqrt(1 - h * h) * light.radius;
++            target.set(light.at[0] + s * Math.cos(phi), light.at[1] + h * light.radius, light.at[2] + s * Math.sin(phi));
++          } else {
++            const [u, w] = [2 * ((i + 0.5) / M) - 1, 2 * ((i * 0.618034 + turn) % 1) - 1];
++            target.set(light.at[0], light.at[1], light.at[2]);
++            for (const [half, k] of [[light.half[0], u], [light.half[1], w]] as const) { target.x += half[0] * k; target.y += half[1] * k; target.z += half[2] * k; }
++          }
++          const [dx, dy, dz] = [target.x - x, target.y - y, target.z - z];
++          const d = Math.hypot(dx, dy, dz);
++          const face = (dx * nx + dy * ny + dz * nz) / d;
++          if (face <= 0) continue;
++          let strength = 1;
++          if (light.kind === 'bulb') {
++            // Au-dessus et au-dessous de l'abat-jour, l'ampoule se voit ; de côté, le tissu.
++            const rise = -dy / d;
++            const open = Math.max(smooth(light.up, light.up + 0.16, rise), smooth(light.down, light.down + 0.16, -rise));
++            strength = light.through + (1 - light.through) * open;
++          } else strength = Math.max(0, -(dx * light.normal[0] + dy * light.normal[1] + dz * light.normal[2]) / d);
++          if (strength <= 0) continue;
++          if (free(v)) got += (face * strength) / Math.max(d * d, 0.004);
++        }
++        if (got) add(v, color, (light.power * got) / M, light.fire);
++      }
++    }
++  };
++
++  work.moods.forEach((mood, rank) => { direct(mood, work.direct[rank]!, work.sun[rank]!); });
++}
++if (!isMainThread) { look(workerData as Work); parentPort!.postMessage('fini'); }
++
++/** Cuit la pièce avec ce siège ; les sièges d'après ne changent que le sol et le tapis. */
++export async function bake(rays = '128', seat = 'chaise', only = '', samples = rays === '32' ? '16' : '36') {
++  const N = Number(rays);
++  let clock = performance.now();
++  const lap = (what: string) => { console.log(what, ((performance.now() - clock) / 1000).toFixed(1), 's'); clock = performance.now(); };
++  const shapes = [...buildRoom().masses.values()].map(weld);
++  const lit = shapes.filter(({ mass }) => mass!.kind !== 'glow' && mass!.kind !== 'pane');
++  let first = 0;
++  for (const shape of lit) { shape.first = first; first += shape.slot.length; }
++  const count = first;
++  const others = await furnitureOf(seat);
++  lap(`pièce : ${String(count)} points, ${String(lit.reduce((sum, { index }) => sum + index.length / 3, 0))} triangles ; table et joueurs : ${String(others.albedo.length / 3)}`);
++
++  // Tous les triangles dans un seul arbre ; ceux de la pièce d'abord.
++  const roomIndex = new Uint32Array(lit.flatMap(({ index, first: from }) => index.map((i) => i + from)));
++  const roomAt = lit.flatMap(({ at }) => at);
++  const all = new Float32Array(roomAt.length + others.at.length);
++  all.set(roomAt); all.set(others.at, roomAt.length);
++  const index = new Uint32Array(roomIndex.length + others.at.length / 3);
++  index.set(roomIndex);
++  for (let i = 0; i < others.at.length / 3; i += 1) index[roomIndex.length + i] = count + i;
++
++  // Chaque point se regarde un peu en dedans de ses triangles, pour ne pas partir de l'intérieur du voisin.
++  const from = new Float32Array(3 * count);
++  const to = new Float32Array(lit.flatMap(({ to: normals }) => normals));
++  const seen = new Uint16Array(count);
++  for (let t = 0; t < roomIndex.length; t += 3) {
++    const ids = [roomIndex[t]!, roomIndex[t + 1]!, roomIndex[t + 2]!];
++    const middle = [0, 1, 2].map((k) => (all[3 * ids[0]! + k]! + all[3 * ids[1]! + k]! + all[3 * ids[2]! + k]!) / 3);
++    for (const id of ids) {
++      const way = middle.map((m, k) => m - all[3 * id + k]!);
++      const share = Math.min(0.2, 0.012 / Math.hypot(...way));
++      for (let k = 0; k < 3; k += 1) from[3 * id + k] += all[3 * id + k]! + share * way[k]!;
++      seen[id] += 1;
++    }
++  }
++  const [inX, inZ] = [ROOM.x - 0.06, ROOM.z - 0.06];
++  for (let v = 0; v < count; v += 1) {
++    for (let k = 0; k < 3; k += 1) from[3 * v + k] = from[3 * v + k]! / seen[v]! + 0.0025 * to[3 * v + k]!;
++    // Le sol au-delà des murs continue celui du bord ; la page l'éteint.
++    const [x, z] = [all[3 * v]!, all[3 * v + 2]!];
++    if (all[3 * v + 1] === 0 && to[3 * v + 1] === 1 && (Math.abs(x) > inX || Math.abs(z) > inZ)) {
++      from[3 * v] = Math.max(-inX, Math.min(inX, x)); from[3 * v + 2] = Math.max(-inZ, Math.min(inZ, z));
++    }
++  }
++
++  const share = <T extends Float32Array | Int32Array | Uint32Array>(Kind: { new (buffer: SharedArrayBuffer): T; BYTES_PER_ELEMENT: number }, size: number) => new Kind(new SharedArrayBuffer(size * Kind.BYTES_PER_ELEMENT));
++  const moods = MOODS.filter(({ name }) => !only || only.includes(name));
++  const work: Work = { count, N, moods, room: roomIndex.length, all: share(Float32Array, all.length), index: share(Uint32Array, index.length), from: share(Float32Array, from.length), to: share(Float32Array, to.length), hits: share(Int32Array, count * N), where: share(Float32Array, 2 * count * N), open: share(Float32Array, count), samples: Number(samples), direct: moods.map(() => share(Float32Array, 4 * count)), sun: moods.map(() => share(Float32Array, 2 * count)), part: 0, parts: 4 };
++  work.all.set(all); work.index.set(index); work.from.set(from); work.to.set(to);
++  await Promise.all(Array.from({ length: work.parts }, (_, part) => new Promise<void>((done, fail) => {
++    const worker = new Worker(new URL(import.meta.url), { workerData: { ...work, part } });
++    worker.once('message', () => { done(); }); worker.once('error', fail);
++  })));
++  const { hits, where } = work;
++  const around = neighbours(count, roomIndex);
++  /** Ce qui vient des rebonds change lentement : chaque point prend la moyenne de ses voisins de la même surface, et le bruit s'efface. */
++  const calm = (values: Float32Array, rounds: number, own: number) => {
++    let now = values;
++    for (let round = 0; round < rounds; round += 1) {
++      const next = now.slice();
++      for (let v = 0; v < count; v += 1) {
++        const [low, high] = [around.first[v]!, around.first[v + 1]!];
++        if (high === low) continue;
++        for (let k = 0; k < 4; k += 1) {
++          let sum = 0;
++          for (let i = low; i < high; i += 1) sum += now[4 * around.list[i]! + k]!;
++          next[4 * v + k] = own * now[4 * v + k]! + ((1 - own) * sum) / (high - low);
++        }
++      }
++      now = next;
++    }
++    return now;
++  };
++  lap(`${String((count * N) / 1e6)} millions de rayons, et la lumière directe`);
++
++  const room = {
++    range: RANGE, grid: GRID,
++    masses: shapes.map(({ mass, at, uv, index: ids, slot }) => ({
++      side: mass!.side, kind: mass!.kind, count: slot.length,
++      position: b64(Int16Array.from(at, (value) => Math.round(value * GRID + OFF_HALF))),
++      uv: mass!.kind === 'paint' ? '' : b64(Float32Array.from(uv)),
++      index: b64(slot.length > 65535 ? Uint32Array.from(ids) : Uint16Array.from(ids)),
++    })),
++    moods: {} as Record<string, { color: string; light: string; fire: string; sun?: string; open?: string }[]>,
++  };
++  const palette = (mood: Mood, slot: string): [number, number, number] =>
++    slot === 'white' || slot === 'shade' ? [1, 1, 1] : slot.startsWith('book') ? srgb(mood.books[Number(slot.slice(4)) % mood.books.length]!) : srgb(mood.colors[slot] ?? (() => { throw new Error(`sans couleur : ${slot}`); })());
++  for (const [rank, mood] of moods.entries()) {
++    const albedo = new Float32Array(3 * count);
++    for (const shape of lit) shape.slot.forEach((slot, i) => { const ink = palette(mood, slot); for (let k = 0; k < 3; k += 1) albedo[3 * (shape.first + i) + k] = Math.min(0.9, ink[k]! * shape.tint[i]!); });
++    const start = work.direct[rank]!;
++    const light = calm(start, 1, 0.6).slice();
++    const gathered = new Float32Array(4 * count);
++    const indirect = new Float32Array(4 * count);
++    // Tout près d'une ampoule, un mur brille tant qu'un seul rayon y ferait une tache ailleurs.
++    const sunlit = work.sun[rank]!;
++    const sunInk = mood.sun ? srgb(mood.sun.color).map((value) => value * mood.sun!.power) : [0, 0, 0];
++    let bounce = start.map((value, i) => Math.min(value, BRIGHTEST) + (i % 4 < 3 ? sunInk[i % 4]! * sunlit[2 * (i >> 2) + 1]! : 0));
++    for (let round = 0; round < 4; round += 1) {
++      gathered.fill(0);
++      for (let v = 0; v < count; v += 1) for (let i = 0; i < N; i += 1) {
++        const at = v * N + i;
++        const face = hits[at]!;
++        if (face < 0) continue;
++        if (face * 3 >= roomIndex.length) {
++          // La table et les joueurs, sous la suspension : une part de ce qu'elle leur donne, au premier rebond seulement.
++          if (round === 0) { const k3 = 3 * (face - roomIndex.length / 3); for (let k = 0; k < 3; k += 1) gathered[4 * v + k] += others.albedo[k3 + k]! * 0.9; }
++          continue;
++        }
++        const [i0, i1, i2] = [roomIndex[3 * face]!, roomIndex[3 * face + 1]!, roomIndex[3 * face + 2]!];
++        const [w1, w2] = [where[2 * at]!, where[2 * at + 1]!];
++        const w0 = 1 - w1 - w2;
++        for (let k = 0; k < 4; k += 1) {
++          const ink = k === 3 ? 0.75 * albedo[3 * i0]! + 0.25 * albedo[3 * i0 + 1]! : albedo[3 * i0 + k]!;
++          gathered[4 * v + k] += ink * (w0 * bounce[4 * i0 + k]! + w1 * bounce[4 * i1 + k]! + w2 * bounce[4 * i2 + k]!);
++        }
++      }
++      // Un rayon par part égale de l'éventail : la moyenne de ce qu'ils voient est ce que le point reçoit.
++      for (let i = 0; i < 4 * count; i += 1) { gathered[i] = gathered[i]! / N; indirect[i] = indirect[i]! + gathered[i]!; }
++      bounce = gathered.slice();
++    }
++    // Un peu de clarté partout où il y a de l'air, pour qu'une ombre garde sa couleur ; les creux n'en ont pas.
++    const fill = srgb(mood.fill.color).map((value) => value * mood.fill.power * Math.PI);
++    for (let v = 0; v < count; v += 1) for (let k = 0; k < 3; k += 1) indirect[4 * v + k] = indirect[4 * v + k]! + fill[k]! * work.open[v]! ** 1.4;
++    calm(indirect, 4, 0.4).forEach((value, i) => { light[i] = light[i]! + value; });
++    let most = 0;
++    const byte = (value: number) => { most = Math.max(most, value); return Math.round(255 * Math.sqrt(Math.min(1, value / RANGE))); };
++    room.moods[mood.name] = shapes.map((shape) => {
++      const isLit = lit.includes(shape);
++      const size = shape.slot.length;
++      const [color, bright, flame] = [new Uint8Array(3 * size), new Uint8Array(3 * size), new Uint8Array(size)];
++      shape.slot.forEach((slot, i) => {
++        const ink = palette(mood, slot);
++        for (let k = 0; k < 3; k += 1) {
++          color[3 * i + k] = Math.round(255 * Math.sqrt(Math.min(1, ink[k]! * shape.tint[i]!)));
++          if (isLit) bright[3 * i + k] = byte(light[4 * (shape.first + i) + k]! / Math.PI);
++        }
++        if (isLit) flame[i] = byte(light[4 * (shape.first + i) + 3]! / Math.PI);
++      });
++      const sun = mood.sun && isLit ? { sun: b64(Uint8Array.from({ length: size }, (_, i) => Math.round(255 * sunlit[2 * (shape.first + i)]!))) } : {};
++      const more = shape.mass!.kind === 'floor' ? { open: b64(Uint8Array.from(openFloor(shape, light), (value) => byte(value / Math.PI))) } : {};
++      return { color: b64(color), light: b64(bright), fire: b64(flame), ...sun, ...more };
++    });
++    lap(`${mood.name}, au plus ${most.toFixed(2)}`);
++  }
++  if (seat !== 'chaise') {
++    // Un autre siège ne change à l'œil que son ombre, au sol et sur le tapis : le reste de la pièce est déjà gardé.
++    const ground = Object.fromEntries(Object.entries(room.moods).map(([name, parts]) => [name, Object.fromEntries(parts.flatMap(({ light, open }, n) => (['floor', 'rug'].includes(room.masses[n]!.kind) ? [[room.masses[n]!.kind, { light, ...(open ? { open } : {}) }]] : [])))]));
++    writeFileSync(`apercu/salon/baked/ground-${seat}.json`, JSON.stringify(ground));
++    return;
++  }
++  writeFileSync('apercu/salon/baked/room.json', JSON.stringify(room));
++  writeFileSync('apercu/salon/baked/player.json', JSON.stringify({ glb: readFileSync('src/scene/assets/player.glb').toString('base64') }));
++  console.log('room.json', (JSON.stringify(room).length / 1e6).toFixed(2), 'Mo');
++}
+diff --git a/apercu/salon/bake/run.mjs b/apercu/salon/bake/run.mjs
+new file mode 100644
+index 0000000..67b342c
+--- /dev/null
++++ b/apercu/salon/bake/run.mjs
+@@ -0,0 +1,10 @@
++// Compile une cuisson puis la lance : `node apercu/salon/bake/run.mjs light 128` depuis la racine. Chargée module par module,
++// elle irait dix fois moins vite.
++import { fileURLToPath } from 'node:url';
++import { build } from 'vite';
++const here = fileURLToPath(new URL('.', import.meta.url));
++const [name, ...rest] = process.argv.slice(2);
++await build({ root: fileURLToPath(new URL('../../..', import.meta.url)), configFile: false, logLevel: 'error', publicDir: false,
++  build: { ssr: `${here}${name}.ts`, outDir: `${here}../../../apercu/salon/.out/${name}`, emptyOutDir: true, target: 'node22', minify: false, rollupOptions: { output: { entryFileNames: 'bake.mjs' } } }, ssr: { noExternal: true } });
++const { bake } = await import(`${here}../.out/${name}/bake.mjs`);
++await bake(...rest);
+diff --git a/apercu/salon/bake/seats.py b/apercu/salon/bake/seats.py
+new file mode 100644
+index 0000000..17ccbb1
+--- /dev/null
++++ b/apercu/salon/bake/seats.py
+@@ -0,0 +1,39 @@
++# Allège les sièges de Poly Haven (CC0) pour la page, et vérifie qu'aucun n'entre dans un joueur, sur toute la partie.
++import json,base64,io,os
++import numpy as np
++from PIL import Image
++from seats_fit import load,samples
++SEATS={ # nom : modèle, échelle, recul du milieu, taille des images
++ 'ancien':('GreenChair_01',0.965,0.715,640),
++ 'cuir':('modern_arm_chair_01',0.815,0.765,512),
++ 'capitonnee':('dining_chair_02',1.0,0.70,640),
++ 'bergere':('ArmChair_01',0.905,0.755,640),
++}
++b64=lambda a:base64.b64encode(a.tobytes()).decode()
++e=json.load(open('apercu/salon/baked/envelope.json')); c=e['cell']; occ=np.array([(x,y,z) for x,y,z,n in e['taken']]); keys=set(map(tuple,occ))
++out={}
++for name,(model,scale,back,size) in SEATS.items():
++    g,parts=load(model); low=min(p['at'][:,1].min() for p in parts); made=[]
++    d=f'apercu/salon/ph/{model}'
++    def img(i,quality,chroma=True,size=size):
++        src=g['images'][g['textures'][i]['source']]['uri']; im=Image.open(f'{d}/{src}').convert('RGB').resize((size,size),Image.LANCZOS)
++        f=io.BytesIO(); im.save(f,'WEBP',quality=quality,method=6); return im,'data:image/webp;base64,'+base64.b64encode(f.getvalue()).decode()
++    for p in parts:
++        at=p['at'].copy(); at[:,1]-=low; at*=scale
++        at=np.c_[-at[:,0],at[:,1],back-at[:,2]]; no=np.c_[-p['no'][:,0],p['no'][:,1],-p['no'][:,2]]
++        p['at']=at
++        # Les points confondus n'en font qu'un.
++        q=np.c_[np.round(at*20000),np.round(no*127),np.round(p['uv']*8192)].astype(np.int32)
++        u,inv=np.unique(q,axis=0,return_inverse=True); ix=inv.ravel()[p['ix']].reshape(-1,3)
++        ix=ix[(ix[:,0]!=ix[:,1])&(ix[:,1]!=ix[:,2])&(ix[:,2]!=ix[:,0])]
++        m=g['materials'][p['material']]; pbr=m['pbrMetallicRoughness']
++        color,cu=img(pbr['baseColorTexture']['index'],78); _,nu=img(m['normalTexture']['index'],80); _,au=img(pbr['metallicRoughnessTexture']['index'],70,size=size//2)
++        lin=(np.asarray(color)/255.)**2.2; tone=(lin.reshape(-1,3).mean(0)**(1/2.2)*255).astype(int)
++        assert abs(q[:,:3]).max()<32767 and abs(q[:,6:]).max()<32767,(name,abs(q[:,6:]).max())
++        made.append(dict(count=len(u),position=b64(u[:,:3].astype('<i2')),normal=b64(u[:,3:6].astype('i1')),uv=b64(u[:,6:].astype('<i2')),index=b64(ix.astype('<u2' if len(u)<65536 else '<u4')),map=cu,bump=nu,rough=au,tone=int(tone[0])<<16|int(tone[1])<<8|int(tone[2]),metal=pbr.get('metallicFactor',1)))
++    s=samples(parts); cells=np.floor(s/c).astype(int); hit=np.array([tuple(k) in keys for k in cells]); 
++    # Ce qu'un corps en occupe : dedans, et plus haut que le coussin où il s'assied.
++    bad=s[hit&(s[:,1]>0.47)]; under=s[(abs(s[:,0])<.14)&(s[:,2]>.46)&(s[:,2]<.66)&(s[:,1]<.6)]; top=under[:,1].max() if len(under) else 0
++    print(name,'points dans un corps',len(bad),'au plus haut',round(bad[:,1].max(),3) if len(bad) else '-','; assise',round(top,3),'; devant',round(s[:,2].min(),3),'sous',round(s[s[:,2]<.40][:,1].max(),3) if (s[:,2]<.40).any() else '-','; accoudoirs',round(s[(abs(s[:,0])>.2)&(s[:,2]<.7)][:,1].max(),3),'; haut',round(s[:,1].max(),3),'; triangles',sum(len(p['ix'])//3 for p in parts),'; Ko',sum(len(json.dumps(x)) for x in made)//1000)
++    out[name]=made
++json.dump({'grid':20000,'uv':8192,'seats':out},open('apercu/salon/baked/seats.json','w'))
+diff --git a/apercu/salon/bake/seats_fit.py b/apercu/salon/bake/seats_fit.py
+new file mode 100644
+index 0000000..cc1235f
+--- /dev/null
++++ b/apercu/salon/bake/seats_fit.py
+@@ -0,0 +1,50 @@
++# Lit un siège, et mesure son assise et ses accoudoirs : python3 apercu/salon/bake/seats_fit.py GreenChair_01
++import json,struct,base64,sys,os
++import numpy as np
++T={5120:np.int8,5121:np.uint8,5122:np.int16,5123:np.uint16,5125:np.uint32,5126:np.float32}; N={'SCALAR':1,'VEC2':2,'VEC3':3,'VEC4':4}
++def load(n):
++    d=f'apercu/salon/ph/{n}'; g=json.load(open(f'{d}/{n}.gltf')); bufs=[open(f"{d}/{b['uri']}",'rb').read() for b in g['buffers']]
++    def acc(i):
++        a=g['accessors'][i]; v=g['bufferViews'][a['bufferView']]; t=T[a['componentType']]; k=N[a['type']]
++        off=v.get('byteOffset',0)+a.get('byteOffset',0); st=v.get('byteStride',0) or np.dtype(t).itemsize*k
++        raw=np.frombuffer(bufs[v['buffer']],np.uint8)[off:]
++        return np.lib.stride_tricks.as_strided(raw,(a['count'],st))[:,:np.dtype(t).itemsize*k].copy().view(t).reshape(a['count'],k)
++    def mat(nd):
++        if 'matrix' in nd: return np.array(nd['matrix']).reshape(4,4).T
++        m=np.eye(4); x,y,z,w=nd.get('rotation',[0,0,0,1]); 
++        r=np.array([[1-2*(y*y+z*z),2*(x*y-z*w),2*(x*z+y*w)],[2*(x*y+z*w),1-2*(x*x+z*z),2*(y*z-x*w)],[2*(x*z-y*w),2*(y*z+x*w),1-2*(x*x+y*y)]])
++        m[:3,:3]=r*np.array(nd.get('scale',[1,1,1])); m[:3,3]=nd.get('translation',[0,0,0]); return m
++    parts=[]
++    def walk(i,m):
++        nd=g['nodes'][i]; m=m@mat(nd)
++        if 'mesh' in nd:
++            for p in g['meshes'][nd['mesh']]['primitives']:
++                at=acc(p['attributes']['POSITION']).astype(float)@m[:3,:3].T+m[:3,3]
++                no=acc(p['attributes']['NORMAL']).astype(float)@np.linalg.inv(m[:3,:3]); no/=np.linalg.norm(no,axis=1,keepdims=True)+1e-9
++                parts.append(dict(material=p['material'],at=at,no=no,uv=acc(p['attributes']['TEXCOORD_0']).astype(float),ix=acc(p['indices']).astype(np.int64).ravel()))
++        for c in nd.get('children',[]): walk(c,m)
++    for r in g['scenes'][g.get('scene',0)]['nodes']: walk(r,np.eye(4))
++    return g,parts
++def samples(parts,step=0.008):
++    out=[]
++    for p in parts:
++        t=p['at'][p['ix']].reshape(-1,3,3)
++        L=np.maximum.reduce([np.linalg.norm(t[:,a]-t[:,b],axis=1) for a,b in((0,1),(1,2),(2,0))]); k=np.clip(np.ceil(L/step),1,60).astype(int)
++        for q in np.unique(k):
++            tt=t[k==q]; i,j=np.meshgrid(np.arange(q+1),np.arange(q+1)); w=(i+j)<=q; u=(i[w]/q)[None,:,None]; v=(j[w]/q)[None,:,None]
++            out.append((tt[:,None,0]*(1-u-v)+tt[:,None,1]*u+tt[:,None,2]*v).reshape(-1,3))
++    return np.concatenate(out)
++if __name__=='__main__':
++    e=json.load(open('apercu/salon/baked/envelope.json')); c=e['cell']
++    occ=set((x,y,z) for x,y,z,n in e['taken'])
++    for n in sys.argv[1:]:
++        g,parts=load(n); s=samples(parts); s[:,1]-=s[:,1].min()
++        print(n,[g['materials'][p['material']]['name']+f" {len(p['ix'])//3}" for p in parts],'boîte',s.min(0).round(3),s.max(0).round(3))
++        # profil de l'assise au milieu, et des accoudoirs
++        mid=s[(abs(s[:,0])<0.1)]
++        for z0 in np.arange(-0.4,0.45,0.1):
++            q=mid[(abs(mid[:,2]-z0)<0.03)&(mid[:,1]<0.62)]
++            if len(q): print(f'   z {z0:+.1f} haut de l\'assise {q[:,1].max():.3f}',end='')
++        print()
++        side=s[(abs(s[:,0])>0.22)&(s[:,1]>0.5)&(s[:,2]>-0.1)]
++        if len(side): print('   accoudoirs : haut',side[:,1].max().round(3),'écart intérieur',(2*abs(side[:,0]).min()).round(3))
+diff --git a/apercu/salon/bake/seats_get.py b/apercu/salon/bake/seats_get.py
+new file mode 100644
+index 0000000..3fb1f5d
+--- /dev/null
++++ b/apercu/salon/bake/seats_get.py
+@@ -0,0 +1,28 @@
++# Télécharge les sièges gardés de Poly Haven (CC0) : python3 apercu/salon/bake/seats_get.py, depuis la racine.
++import json,os,subprocess,sys,concurrent.futures as cf
++B='https://dl.polyhaven.org/file/ph-assets/Models'
++names='GreenChair_01 ArmChair_01 modern_arm_chair_01 dining_chair_02'.split()
++def curl(u,o):
++    os.makedirs(os.path.dirname(o),exist_ok=True)
++    return subprocess.run(['curl','-sSf','--max-time','50','-o',o,u],capture_output=True,text=True).stderr
++def one(n):
++    d=f'apercu/salon/ph/{n}'; err=curl(f'{B}/gltf/1k/{n}/{n}_1k.gltf',f'{d}/{n}.gltf')
++    if err: return n,err
++    g=json.load(open(f'{d}/{n}.gltf'))
++    jobs=[]
++    for b in g['buffers']: jobs.append((f"{B}/gltf/8k/{n}/{b['uri']}",f"{d}/{b['uri']}"))
++    for i in g['images']: jobs.append((f"{B}/jpg/1k/{n}/{os.path.basename(i['uri'])}",f"{d}/{i['uri']}"))
++    errs=[]
++    for u,o in jobs:
++        e=curl(u,o)
++        if e and u.endswith('.bin'):
++            for k in ('4k','2k','1k'):
++                e=curl(u.replace('/8k/',f'/{k}/'),o)
++                if not e: break
++        if e: errs.append((u,e.strip()[:80]))
++    tris=sum(g['accessors'][p['indices']]['count']//3 for m in g['meshes'] for p in m['primitives'])
++    bb=[(g['accessors'][p['attributes']['POSITION']]['min'],g['accessors'][p['attributes']['POSITION']]['max']) for m in g['meshes'] for p in m['primitives']]
++    size=[max(b[1][k] for b in bb)-min(b[0][k] for b in bb) for k in range(3)]
++    return n,tris,[round(s,2) for s in size],len(g['images']),errs
++with cf.ThreadPoolExecutor(8) as ex:
++    for r in ex.map(one,names): print(r)
+diff --git a/apercu/salon/build.mjs b/apercu/salon/build.mjs
+new file mode 100644
+index 0000000..0689baf
+--- /dev/null
++++ b/apercu/salon/build.mjs
+@@ -0,0 +1,38 @@
++// Construit la page en un seul fichier, qui ne va rien chercher ailleurs : node apercu/salon/build.mjs [sortie.html]
++import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
++import { dirname } from 'node:path';
++import { fileURLToPath } from 'node:url';
++import { build } from 'vite';
++const here = fileURLToPath(new URL('.', import.meta.url));
++const out = process.argv[2] ?? `${here}dist/salon.html`;
++const { output } = [await build({
++  root: here, configFile: false, logLevel: 'warn', publicDir: false,
++  build: { write: false, target: 'es2022', minify: true, assetsInlineLimit: 1e9, lib: { entry: `${here}src/main.ts`, formats: ['iife'], name: 'Salon', fileName: () => 'main.js' } },
++})].flat(2)[0];
++const [chunk] = output;
++if (output.length !== 1) throw new Error(`un seul fichier attendu : ${output.map(({ fileName }) => fileName).join(', ')}`);
++const three = readFileSync(`${here}../../node_modules/three/LICENSE`, 'utf8');
++const player = readFileSync(`${here}../../src/scene/assets/player-license.txt`, 'utf8');
++const chess = readFileSync(`${here}../../node_modules/chess.js/LICENSE`, 'utf8');
++const licences = `<!--
++Ce que cette page contient et qui vient d'ailleurs.
++
++three.js, https://threejs.org :
++${three}
++chess.js, https://github.com/jhlywa/chess.js :
++${chess}
++${player}
++Meubles (cheminée, fauteuil, buffet, table de chevet, plantes, poignée de porte) : « LowPoly House Interior Pack », de Quaternius,
++https://opengameart.org/content/lowpoly-house-interior-pack, sous CC0 1.0, recolorés :
++https://creativecommons.org/publicdomain/zero/1.0/
++Sièges : « GreenChair_01 », « ArmChair_01 », « modern_arm_chair_01 » et « dining_chair_02 », de Poly Haven, https://polyhaven.com,
++sous CC0 1.0, allégés ; la chaise actuelle est celle du jeu.
++Les murs, la porte, les livres, les lampes, le tapis, les tableaux et leur lumière sont faits pour cette page.
++-->`.replaceAll(/--(?!>$)/g, (dashes, at) => (at === 2 ? dashes : '- -'));
++const code = chunk.code.replaceAll('</script', '<\\/script').replaceAll('<!--', '<\\!--');
++const html = readFileSync(`${here}page.html`, 'utf8')
++  .replace('<!--LICENCES-->', () => licences)
++  .replace('<!--CODE-->', () => `<script>${code}</script>`);
++mkdirSync(dirname(out), { recursive: true });
++writeFileSync(out, html);
++console.log(out, (Buffer.byteLength(html) / 1e6).toFixed(2), 'Mo');
+diff --git a/apercu/salon/check.mjs b/apercu/salon/check.mjs
+new file mode 100644
+index 0000000..618d3fd
+--- /dev/null
++++ b/apercu/salon/check.mjs
+@@ -0,0 +1,75 @@
++// Ouvre la page construite comme un téléphone et comme un ordinateur, touche chaque bouton, tourne au doigt, et photographie :
++// node apercu/salon/check.mjs page.html dossier
++import { mkdirSync, readFileSync } from 'node:fs';
++import { createServer } from 'node:http';
++import { devices } from 'playwright-core';
++import { launchChromium } from '../../scripts/chromium.ts';
++const [file, out, only] = process.argv.slice(2);
++mkdirSync(out, { recursive: true });
++// Servie seule, sous une politique aussi stricte que celle d'un artefact : tout ce qu'elle irait chercher échouerait.
++const asked = [];
++const server = createServer((request, answer) => {
++  asked.push(request.url);
++  if (request.url !== '/') { answer.statusCode = request.url === '/favicon.ico' ? 204 : 404; answer.end(); return; }
++  answer.setHeader('content-type', 'text/html; charset=utf-8');
++  answer.setHeader('content-security-policy', "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'");
++  answer.end(readFileSync(file));
++}).listen(0);
++const url = `http://127.0.0.1:${server.address().port}/`;
++const browser = await launchChromium();
++const sizes = { telephone: devices['Pixel 7'], ordinateur: { viewport: { width: 1280, height: 720 } } };
++let faults = 0;
++try {
++  for (const [name, device] of Object.entries(sizes)) {
++    if (only && name !== only) continue;
++    const context = await browser.newContext(device);
++    const page = await context.newPage();
++    const fault = (...what) => { faults += 1; console.log(name, 'DÉFAUT', ...what); };
++    page.on('pageerror', (e) => { fault(e.message); });
++    page.on('console', (m) => { if (['error', 'warning'].includes(m.type()) && !m.text().includes('GPU stall')) fault(m.type(), m.text().slice(0, 300)); });
++    const began = Date.now();
++    await page.goto(url);
++    await page.waitForSelector('body[data-ready="1"]', { timeout: 90000 });
++    console.log(name, 'prête en', Date.now() - began, 'ms ; titre :', await page.title(), '; image', await page.$eval('#stage', (s) => `${s.clientWidth}×${s.clientHeight} sur ${innerWidth}×${innerHeight}`));
++    const buttons = await page.$$eval('button', (all) => all.map((b) => { const { width, height } = b.getBoundingClientRect(); return { text: b.textContent, width, height, cut: b.scrollWidth > b.clientWidth + 1 || b.scrollHeight > b.clientHeight + 1 }; }));
++    for (const { text, width, height, cut } of buttons) if (width < 44 || height < 44 || cut) fault('bouton', text, width, height, cut ? 'coupé' : '');
++    const shot = (what) => page.screenshot({ path: `${out}/${name}-${what}.png` });
++    const pressed = (text) => page.getByRole('button', { name: text, exact: true }).getAttribute('aria-pressed');
++    const moods = await page.$$eval('#moods button', (all) => all.map((b) => b.textContent));
++    const views = await page.$$eval('#views button', (all) => all.map((b) => b.textContent));
++    const seats = await page.$$eval('#seats button', (all) => all.map((b) => b.textContent));
++    // La résolution est figée le temps des photos : sans carte graphique, chaque image serait jugée lente.
++    for (const [m, mood] of moods.entries()) {
++      await page.getByRole('button', { name: mood, exact: true }).click();
++      await page.waitForTimeout(1200);
++      if (await pressed(mood) !== 'true') fault('ambiance sans effet', mood);
++      for (const [v, view] of (m ? views.slice(0, 1) : views).entries()) {
++        await page.getByRole('button', { name: view, exact: true }).click();
++        await page.waitForTimeout(3500);
++        if (await pressed(view) !== 'true') fault('vue sans effet', view);
++        await shot(`${m}${v}`);
++      }
++    }
++    for (const [n, seat] of seats.entries()) {
++      await page.getByRole('button', { name: seat, exact: true }).click();
++      await page.waitForTimeout(1500);
++      if (await pressed(seat) !== 'true') fault('siège sans effet', seat);
++      const there = await page.evaluate(() => ['white-seat', 'black-seat'].map((name) => window.apercu.scene.getObjectByName(name).children.filter((c) => c.name === 'chair').length).join());
++      if (there !== '1,1') fault('sièges', there);
++      if (n) await shot(`siege${n}`);
++    }
++    // Le doigt tourne autour, et la vue choisie s'oublie.
++    const box = await page.$eval('canvas', (c) => { const r = c.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; });
++    const before = await page.evaluate(() => window.apercu.camera.current.azimuth);
++    await page.mouse.move(box.x, box.y); await page.mouse.down(); await page.mouse.move(box.x + 120, box.y + 10, { steps: 6 }); await page.mouse.up();
++    await page.waitForTimeout(1500);
++    const after = await page.evaluate(() => window.apercu.camera.current.azimuth);
++    if (Math.abs(after - before) < 5) fault('le doigt ne tourne pas', before, after);
++    if (await page.$('#views button[aria-pressed="true"]')) fault('la vue choisie reste marquée après le doigt');
++    await shot('doigt');
++    console.log(name, JSON.stringify(await page.evaluate(() => { const { renderer, ratio } = window.apercu; return { ...renderer.info.render, ratio }; })));
++    await context.close();
++  }
++} finally { await browser.close(); server.close(); }
++console.log('demandes au serveur :', asked.join(' '), '; défauts :', faults);
++process.exitCode = faults ? 1 : 0;
+diff --git a/apercu/salon/dev.html b/apercu/salon/dev.html
+new file mode 100644
+index 0000000..3b9ed81
+--- /dev/null
++++ b/apercu/salon/dev.html
+@@ -0,0 +1,9 @@
++<!doctype html>
++<meta charset="utf-8">
++<script type="module">
++  // La page telle qu'elle sera construite, avec son code servi module par module.
++  const page = new DOMParser().parseFromString(await (await fetch('page.html')).text(), 'text/html');
++  document.head.append(...page.head.children);
++  document.body.append(...page.body.children);
++  await import('./src/main.ts');
++</script>
+diff --git a/apercu/salon/loop.mjs b/apercu/salon/loop.mjs
+new file mode 100644
+index 0000000..8c77f33
+--- /dev/null
++++ b/apercu/salon/loop.mjs
+@@ -0,0 +1,18 @@
++// Vérifie que la partie reprend d'elle-même après le mat, sur la page construite.
++import { createServer } from 'node:http';
++import { readFileSync } from 'node:fs';
++import { launchChromium } from '../../scripts/chromium.ts';
++const server = createServer((_, a) => { a.setHeader('content-type', 'text/html; charset=utf-8'); a.setHeader('content-security-policy', "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:"); a.end(readFileSync('apercu/salon/dist/salon.html')); }).listen(0);
++const browser = await launchChromium();
++try {
++  const page = await browser.newPage({ viewport: { width: 320, height: 420 } });
++  page.on('pageerror', (e) => console.log('ERREUR', e.message)); page.on('console', (m) => { if (m.type() === 'error') console.log(m.text()); });
++  await page.goto(`http://127.0.0.1:${server.address().port}/`);
++  await page.waitForSelector('body[data-ready="1"]', { timeout: 60000 });
++  await page.evaluate(() => { const { table } = window.apercu; const was = table.restart.bind(table); window.again = 0; table.restart = () => { window.again += 1; was(); }; });
++  for (let k = 0; k < 90 && !(await page.evaluate(() => window.apercu.table.finished || window.again)); k += 1) await page.evaluate(() => { window.apercu.run(1); });
++  console.log('au bout', await page.evaluate(() => [window.apercu.table.finished, window.again]));
++  await page.waitForFunction(() => window.again === 1, null, { timeout: 30000 });
++  await page.waitForTimeout(4000);
++  console.log('reprises', await page.evaluate(() => window.again), 'finie', await page.evaluate(() => window.apercu.table.finished), 'opacité', await page.$eval('canvas', (c) => c.style.opacity));
++} finally { await browser.close(); server.close(); }
+diff --git a/apercu/salon/page.html b/apercu/salon/page.html
+new file mode 100644
+index 0000000..53c4f8c
+--- /dev/null
++++ b/apercu/salon/page.html
+@@ -0,0 +1,57 @@
++<!doctype html>
++<html lang="fr">
++<head>
++<meta charset="utf-8">
++<title>Le salon</title>
++<meta name="claude:search" content="Aperçu en 3D d’un petit salon, le soir, où deux mannequins assis à une table jouent une partie d’échecs à la main. On passe du soir au jour, dans la même pièce verte ou dans une pièce claire, et on essaie plusieurs sièges. Cinq boutons changent la vue, et on tourne autour de la table en glissant.">
++<meta name="viewport" content="width=device-width, initial-scale=1">
++<!--LICENCES-->
++<style>
++:root { color-scheme: dark; --ground: #14100d; --panel: #1b1613; --line: #40362d; --ink: #f5ecdf; --soft: #c3b6a4; --accent: #e6b26a; --on: #2a1c0a; --key: #2a231e; }
++/* Le thème jour : la page s'éclaircit avec la pièce. */
++body.day { --ground: #e9e1d4; --panel: #f4eee3; --line: #d3c6b2; --ink: #2c241b; --soft: #6b5d4c; --accent: #a8642a; --on: #fff8ee; --key: #fffaf1; }
++body.day #stage::after { background: radial-gradient(ellipse 85% 80% at 50% 55%, transparent 65%, rgb(40 28 14 / .14)); }
++* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
++html, body { margin: 0; height: 100%; background: var(--ground); color: var(--ink); font: 15px/1.3 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overflow: hidden; }
++body, #panel, button { transition: background-color .25s, color .25s, border-color .25s; }
++body { display: flex; flex-direction: column; height: 100dvh; }
++#stage { position: relative; flex: 1 1 0; min-height: 0; min-width: 0; }
++canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; transition: opacity .2s; }
++canvas:active { cursor: grabbing; }
++/* L'image s'assombrit un peu vers ses bords : l'œil reste à la table. */
++#stage::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: radial-gradient(ellipse 80% 75% at 50% 55%, transparent 60%, rgb(8 5 2 / .32)); }
++#note { position: absolute; inset: 0; margin: auto; height: fit-content; text-align: center; color: var(--soft); padding: 24px; pointer-events: none; }
++body[data-ready="1"] #note { display: none; }
++#panel { flex: none; background: var(--panel); padding: 10px 10px calc(10px + env(safe-area-inset-bottom)); display: grid; gap: 8px; }
++button { font: inherit; color: inherit; min-height: 48px; border-radius: 10px; border: 1px solid var(--line); background: var(--key); padding: 5px 6px; cursor: pointer; line-height: 1.15; }
++button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
++#moods, #seats, #views { display: grid; grid-auto-columns: 1fr; grid-auto-flow: column; gap: 6px; }
++#moods button[aria-pressed="true"], #seats button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on); font-weight: 600; }
++#seats button, #views button { font-size: 13.5px; }
++#views button { background: none; color: var(--soft); }
++#views button[aria-pressed="true"] { border-color: var(--accent); color: var(--ink); }
++#about { margin: 0; color: var(--soft); font-size: 14px; min-height: 2.6em; }
++@media (min-width: 760px), (max-height: 460px) and (min-width: 560px) {
++  body { flex-direction: row; }
++  #panel { width: 264px; align-content: safe center; padding: 16px; gap: 14px; overflow: auto; }
++  #moods { grid-auto-flow: row; }
++  #seats, #views { grid-auto-flow: row; grid-template-columns: 1fr 1fr; }
++  #about { min-height: 5.2em; }
++}
++@media (prefers-reduced-motion: reduce) { canvas { transition: none; } }
++</style>
++</head>
++<body>
++<div id="stage">
++  <canvas aria-label="Deux joueurs d’échecs à table dans un salon, en 3D : glisser pour tourner autour"></canvas>
++  <p id="note">Le salon se prépare…</p>
++</div>
++<div id="panel">
++  <div id="moods" role="group" aria-label="Moment de la journée"></div>
++  <p id="about" aria-live="polite"></p>
++  <div id="seats" role="group" aria-label="Siège"></div>
++  <div id="views" role="group" aria-label="Vue"></div>
++</div>
++<!--CODE-->
++</body>
++</html>
+diff --git a/apercu/salon/shots.mjs b/apercu/salon/shots.mjs
+new file mode 100644
+index 0000000..5741d81
+--- /dev/null
++++ b/apercu/salon/shots.mjs
+@@ -0,0 +1,35 @@
++// Des images de l'aperçu, côte à côte sur une planche : node apercu/salon/shots.mjs sortie.png largeur hauteur colonnes '[{"mood":"lampe","view":0},{"mood":"feu","view":{"azimuth":90,"elevation":20,"radius":1}},…]'
++// `view` est le rang d'une vue de la page, ou une vue du jeu ; `run` fait passer autant de secondes de partie avant l'image.
++import { writeFileSync } from 'node:fs';
++import { launchChromium } from '../../scripts/chromium.ts';
++import { servePage } from '../../scripts/look/serve.ts';
++const [out, w, h, columns, list] = process.argv.slice(2);
++const shots = JSON.parse(list);
++const server = await servePage();
++const browser = await launchChromium();
++try {
++  const page = await browser.newPage({ viewport: { width: +w, height: +h } });
++  page.on('pageerror', (e) => console.log('ERREUR', e.message));
++  page.on('console', (m) => { if (['error', 'warning'].includes(m.type()) && !/GPU stall|favicon/.test(m.text())) console.log(m.type(), m.text().slice(0, 600)); });
++  await page.goto(`${server.url}apercu/salon/dev.html?fige`);
++  await page.waitForSelector('body[data-ready]', { timeout: 90000 });
++  const { url, info } = await page.evaluate(async ({ shots, w, h, columns }) => {
++    const a = window.apercu;
++    const sheet = document.createElement('canvas');
++    sheet.width = w * columns; sheet.height = h * Math.ceil(shots.length / columns);
++    const ink = sheet.getContext('2d');
++    let mood;
++    for (const [i, s] of shots.entries()) {
++      if (s.mood && s.mood !== mood) a.enter(mood = s.mood);
++      if (s.run) a.run(s.run);
++      // Un essai en passant, avant l'image : du code, où `a` est l'aperçu.
++      if (s.seat) await a.sit(s.seat);
++      if (s.try) new Function('a', s.try)(a);
++      a.shoot(w, h, typeof s.view === 'number' ? a.viewAt(s.view, w / h) : { x: 0, z: 0, ...s.view });
++      ink.drawImage(document.querySelector('canvas'), (i % columns) * w, Math.floor(i / columns) * h, w, h);
++    }
++    return { url: sheet.toDataURL('image/png'), info: { ...a.renderer.info.render, textures: a.renderer.info.memory.textures } };
++  }, { shots, w: +w, h: +h, columns: +columns });
++  writeFileSync(out, Buffer.from(url.split(',')[1], 'base64'));
++  console.log(out, JSON.stringify(info));
++} finally { await browser.close(); await server.close(); }
+diff --git a/apercu/salon/src/bounds.ts b/apercu/salon/src/bounds.ts
+new file mode 100644
+index 0000000..b529e14
+--- /dev/null
++++ b/apercu/salon/src/bounds.ts
+@@ -0,0 +1,2 @@
++/** La taille de la pièce, en mètres : ses demi-côtés, sa hauteur, et de combien le sol la dépasse. */
++export const ROOM = { x: 2.5, z: 2.5, height: 2.7, apron: 2 };
+diff --git a/apercu/salon/src/bytes.ts b/apercu/salon/src/bytes.ts
+new file mode 100644
+index 0000000..8ddabb2
+--- /dev/null
++++ b/apercu/salon/src/bytes.ts
+@@ -0,0 +1,7 @@
++/** Des octets écrits en base64 dans la page : elle ne va rien chercher ailleurs. */
++export function bytesOf(text: string): ArrayBuffer {
++  const raw = atob(text);
++  const bytes = new Uint8Array(raw.length);
++  for (let i = 0; i < raw.length; i += 1) bytes[i] = raw.charCodeAt(i);
++  return bytes.buffer;
++}
+diff --git a/apercu/salon/src/decor.ts b/apercu/salon/src/decor.ts
+new file mode 100644
+index 0000000..29c36c8
+--- /dev/null
++++ b/apercu/salon/src/decor.ts
+@@ -0,0 +1,570 @@
++// Monte le salon cuit : ses masses, ses images, sa lampe, son feu. Rien ne s'y éclaire en direct, sauf la table et les joueurs.
++import {
++  AdditiveBlending, BufferAttribute, BufferGeometry, type Camera, CanvasTexture, Color, CylinderGeometry, DoubleSide, Group, LatheGeometry, type Material, MathUtils, Mesh, MeshBasicMaterial, MeshStandardMaterial,
++  CustomToneMapping, PMREMGenerator, PlaneGeometry, PointLight, RepeatWrapping, SRGBColorSpace, type Scene, ShaderChunk, ShaderMaterial, SphereGeometry, SpotLight, Sprite, SpriteMaterial, type Texture, TorusGeometry, Vector2, Vector3, Vector4,
++  type WebGLRenderer, ConeGeometry,
++} from 'three';
++import baked from '../baked/room.json';
++import { dice } from './kit';
++import { HEARTH, LAMPS, MOODS, type Mood, NOOK, WINDOW } from './moods';
++import { GROUNDS, type SeatName } from './seats';
++import { ROOM } from './bounds';
++
++/**
++ * La pellicule : AgX, qui garde leur nuance aux ombres et ne brûle pas une lampe, un peu plus contrastée et colorée. Elle se
++ * pose avant que three.js écrive un seul programme.
++ */
++ShaderChunk.tonemapping_pars_fragment = ShaderChunk.tonemapping_pars_fragment.replace('vec3 CustomToneMapping( vec3 color ) { return color; }', `
++  vec3 CustomToneMapping( vec3 color ) {
++    vec3 film = pow(AgXToneMapping(color), vec3(1.2)) * 1.11;
++    return clamp(mix(vec3(dot(film, vec3(0.2126, 0.7152, 0.0722))), film, 1.1), 0.0, 1.0);
++  }`);
++
++const bytes = (text: string): ArrayBuffer => {
++  const raw = atob(text);
++  const out = new Uint8Array(raw.length);
++  for (let i = 0; i < raw.length; i += 1) out[i] = raw.charCodeAt(i);
++  return out.buffer;
++};
++
++function picture(width: number, height: number, draw: (pen: CanvasRenderingContext2D) => void, tile = false): CanvasTexture {
++  const sheet = document.createElement('canvas');
++  sheet.width = width;
++  sheet.height = height;
++  draw(sheet.getContext('2d')!);
++  const texture = new CanvasTexture(sheet);
++  texture.colorSpace = SRGBColorSpace;
++  texture.anisotropy = 8;
++  if (tile) texture.wrapS = texture.wrapT = RepeatWrapping;
++  return texture;
++}
++
++// Les images ne disent que des écarts : leur moyenne est le blanc, la couleur vient de l'ambiance.
++/** Un parquet : huit lames, leurs joints, leur veine. */
++const planks = () => {
++  const roll = dice(11);
++  return picture(1024, 1024, (pen) => {
++    for (let row = 0; row < 10; row += 1) {
++      const [y0, tall] = [row * 102.4, 102.4];
++      const seams: number[] = [];
++      for (let x = roll(0, 300); x < 1024; x += roll(330, 560)) seams.push(x);
++      const edges = [seams.at(-1)! - 1024, ...seams];
++      for (const [n, x] of edges.entries()) {
++        const long = (edges[n + 1] ?? 1024) - x;
++        const tone = n === 0 || n === edges.length - 1 ? 0.96 : roll(0.86, 1.06);
++        pen.fillStyle = `rgb(${[236, 232, 226].map((v) => Math.round(Math.min(255, v * tone))).join()})`;
++        pen.fillRect(x, y0, long, tall);
++        pen.save();
++        pen.beginPath(); pen.rect(x, y0, long, tall); pen.clip();
++        for (let k = 0; k < 15; k += 1) {
++          pen.strokeStyle = `rgba(70,42,24,${String(roll(0.03, 0.13))})`;
++          pen.lineWidth = roll(0.6, 2.2);
++          const y = y0 + roll(4, tall - 4);
++          pen.beginPath(); pen.moveTo(x, y);
++          pen.bezierCurveTo(x + long * 0.3, y + roll(-6, 6), x + long * 0.6, y + roll(-6, 6), x + long, y + roll(-3, 3));
++          pen.stroke();
++        }
++        pen.restore();
++        pen.fillStyle = 'rgba(30,16,8,0.62)';
++        pen.fillRect(x, y0, 2, tall);
++      }
++      pen.fillStyle = 'rgba(30,16,8,0.62)';
++      pen.fillRect(0, y0, 1024, 2.4);
++    }
++  }, true);
++};
++
++/** Le papier peint : un motif de feuilles, ton sur ton. Un carreau fait trente centimètres. */
++const paper = () => picture(256, 256, (pen) => {
++  pen.fillStyle = '#f2f2f2';
++  pen.fillRect(0, 0, 256, 256);
++  for (const [x, y] of [[64, 64], [192, 192]] as const) for (let k = 0; k < 4; k += 1) {
++    pen.save();
++    pen.translate(x, y);
++    pen.rotate((k * Math.PI) / 2);
++    pen.beginPath();
++    pen.moveTo(0, 0);
++    pen.quadraticCurveTo(26, -22, 0, -54);
++    pen.quadraticCurveTo(-26, -22, 0, 0);
++    pen.fillStyle = 'rgba(255,255,255,0.75)';
++    pen.fill();
++    pen.strokeStyle = 'rgba(120,120,120,0.18)';
++    pen.lineWidth = 2;
++    pen.stroke();
++    pen.restore();
++  }
++}, true);
++
++/** Le tapis : une laine unie et un filet, assez pour poser la table, trop peu pour attirer l'œil. */
++const rug = ({ rug: { ground, field, line } }: Mood) => picture(700, 1014, (pen) => {
++  const frame = (inset: number, color: string) => { pen.fillStyle = color; pen.fillRect(inset, inset, 700 - 2 * inset, 1014 - 2 * inset); };
++  frame(0, ground);
++  frame(46, line);
++  frame(50, field);
++  const roll = dice(5);
++  for (let y = 0; y < 1014; y += 3) { pen.fillStyle = `rgba(0,0,0,${String(roll(0.01, 0.06))})`; pen.fillRect(0, y, 700, 1.3); }
++  for (let n = 0; n < 9000; n += 1) { pen.fillStyle = `rgba(${n % 2 ? '255,240,215' : '15,8,4'},${String(roll(0.02, 0.06))})`; pen.fillRect(roll(0, 700), roll(0, 1014), 4, 1.4); }
++});
++
++/** Les quatre tableaux de la pièce, sur une seule planche. */
++const gallery = () => picture(1024, 1024, (pen) => {
++  const cell = (n: number, draw: () => void) => { pen.save(); pen.translate((n % 2) * 512, Math.floor(n / 2) * 512); pen.beginPath(); pen.rect(0, 0, 512, 512); pen.clip(); draw(); pen.restore(); };
++  // Des collines au couchant.
++  cell(0, () => {
++    const sky = pen.createLinearGradient(0, 0, 0, 512);
++    for (const [at, color] of [[0, '#5e7f94'], [0.4, '#d9b98c'], [0.62, '#e9a765']] as const) sky.addColorStop(at, color);
++    pen.fillStyle = sky; pen.fillRect(0, 0, 512, 512);
++    pen.fillStyle = '#f6dfae'; pen.beginPath(); pen.arc(350, 255, 34, 0, 7); pen.fill();
++    for (const [color, y, k, tall] of [['#a5795a', 300, 0.012, 26], ['#6d6a55', 345, 0.017, 24], ['#44523f', 400, 0.011, 30], ['#2c382e', 462, 0.02, 16]] as const) {
++      pen.fillStyle = color; pen.beginPath(); pen.moveTo(0, 512);
++      for (let x = 0; x <= 512; x += 8) pen.lineTo(x, y + tall * Math.sin(x * k + y) + 6 * Math.sin(x * 0.05 + y));
++      pen.lineTo(512, 512); pen.fill();
++    }
++  });
++  // Une fougère d'herbier.
++  cell(1, () => {
++    pen.fillStyle = '#e4d8ba'; pen.fillRect(0, 0, 512, 512);
++    pen.strokeStyle = '#4c5f42'; pen.fillStyle = '#5d7350'; pen.lineWidth = 5;
++    pen.beginPath(); pen.moveTo(262, 470); pen.quadraticCurveTo(240, 260, 262, 50); pen.stroke();
++    for (let n = 0; n < 13; n += 1) for (const way of [-1, 1]) {
++      const [y, long] = [430 - n * 29, 150 * (1 - n / 14)];
++      pen.save(); pen.translate(250 + 4 * way, y); pen.rotate(way * -0.42); pen.beginPath(); pen.ellipse((way * long) / 2, 0, long / 2, 11, 0, 0, 7); pen.fill(); pen.restore();
++    }
++  });
++  // Un voilier.
++  cell(2, () => {
++    pen.fillStyle = '#c9c2ac'; pen.fillRect(0, 0, 512, 300); pen.fillStyle = '#5b7f8a'; pen.fillRect(0, 300, 512, 212);
++    pen.fillStyle = '#efe7d2'; pen.beginPath(); pen.moveTo(262, 70); pen.lineTo(262, 312); pen.lineTo(390, 312); pen.fill();
++    pen.fillStyle = '#b4553c'; pen.beginPath(); pen.moveTo(250, 110); pen.lineTo(250, 312); pen.lineTo(165, 312); pen.fill();
++    pen.fillStyle = '#4a3425'; pen.beginPath(); pen.moveTo(150, 324); pen.lineTo(400, 324); pen.lineTo(360, 362); pen.lineTo(190, 362); pen.fill();
++    pen.fillStyle = 'rgba(240,235,215,0.3)'; for (let n = 0; n < 14; n += 1) pen.fillRect(40 + ((n * 137) % 400), 380 + ((n * 53) % 120), 70, 4);
++  });
++  // Un portrait de cavalier d'échecs.
++  cell(3, () => {
++    pen.fillStyle = '#6b3b2c'; pen.fillRect(0, 0, 512, 512); pen.fillStyle = '#7d4836'; pen.beginPath(); pen.arc(256, 240, 190, 0, 7); pen.fill();
++    pen.fillStyle = '#ead9b6'; pen.translate(256, 262); pen.scale(1.9, 1.9); pen.beginPath();
++    pen.moveTo(-58, 92); pen.lineTo(58, 92); pen.lineTo(58, 76); pen.lineTo(46, 66); pen.bezierCurveTo(58, 20, 54, -34, 14, -66); pen.lineTo(6, -88); pen.lineTo(-8, -66);
++    pen.bezierCurveTo(-34, -58, -44, -34, -60, -8); pen.bezierCurveTo(-66, 4, -58, 18, -44, 18); pen.lineTo(-30, 10); pen.bezierCurveTo(-16, 12, -4, 4, 4, -6); pen.bezierCurveTo(8, 24, -34, 34, -42, 66); pen.lineTo(-58, 76); pen.fill();
++    pen.fillStyle = '#6b3b2c'; pen.beginPath(); pen.arc(-16, -36, 5.5, 0, 7); pen.fill();
++  });
++});
++
++/** Ce qu'on voit par la fenêtre : le ciel de l'ambiance, la lune ou le couchant, des toits et leurs fenêtres. */
++const outside = ({ sky: { top, middle, low, roofs, stars, lit, moon } }: Mood) => picture(512, 512, (pen) => {
++  const sky = pen.createLinearGradient(0, 0, 0, 380);
++  for (const [at, color] of [[0, top], [0.5, middle], [1, low]] as const) sky.addColorStop(at, color);
++  pen.fillStyle = sky; pen.fillRect(0, 0, 512, 512);
++  const roll = dice(9);
++  for (let n = 0; n < stars; n += 1) { pen.fillStyle = `rgba(230,238,255,${String(roll(0.2, 0.8))})`; pen.fillRect(roll(0, 512), roll(0, 260), 2, 2); }
++  if (moon) {
++    const halo = pen.createRadialGradient(140, 118, 8, 140, 118, 110);
++    halo.addColorStop(0, 'rgba(240,240,220,0.42)'); halo.addColorStop(0.4, 'rgba(240,240,220,0.12)'); halo.addColorStop(1, 'rgba(240,240,220,0)');
++    pen.fillStyle = halo; pen.fillRect(0, 0, 512, 512);
++    pen.fillStyle = '#f4efd8'; pen.beginPath(); pen.arc(140, 118, 19, 0, 7); pen.fill();
++  }
++  // Deux rangs de toits : le plus loin se perd dans la brume du ciel, et seul l'autre a des fenêtres allumées.
++  const row = (color: string, low_: number, high: number, wide: number, windows: number) => {
++    const town = new Path2D();
++    const lights: [number, number][] = [];
++    for (let x = -roll(0, 30); x < 512;) {
++      const [w, tall] = [roll(0.7, 1.3) * wide, roll(low_, high)];
++      const [y, peak] = [512 - tall, roll(0.2, 0.38) * wide];
++      town.rect(x, y, w + 1, tall);
++      town.moveTo(x - 3, y); town.lineTo(x + w * 0.5, y - peak); town.lineTo(x + w + 3, y); town.closePath();
++      town.rect(x + w * roll(0.6, 0.78), y - peak * 0.95, 7, peak);
++      for (let v = y + 14; v < 500; v += 24) for (let u = x + 9; u < x + w - 12; u += 17) if (roll() < windows) lights.push([u, v]);
++      x += w;
++    }
++    // D'un seul trait : là où deux maisons se couvrent, une brume ne se voit pas double.
++    pen.fillStyle = color;
++    pen.fill(town);
++    for (const [u, v] of lights) { pen.fillStyle = `rgba(255,${String(Math.round(roll(176, 212)))},120,${String(roll(0.45, 0.9))})`; pen.fillRect(u, v, 6, 9); }
++  };
++  pen.globalAlpha = 0.45; row(roofs, 120, 165, 58, 0);
++  pen.globalAlpha = 1; row(roofs, 58, 112, 84, lit * 0.6);
++});
++
++/** Le feu bouge : la lumière cuite qui vient de lui suit cette force, la même pour toutes les masses. */
++const flame = { value: 1 };
++/** Une masse s'efface quand la caméra passe derrière elle : un tramé, qui ne coûte ni tri ni transparence. */
++interface Fade { value: number }
++const DISSOLVE = 'if (fade < 1.0 && fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715)))) >= fade) discard;';
++/** Donne à une matière de three.js ce même effacement. */
++function dissolving<Kind extends Material>(material: Kind, fade: Fade): Kind {
++  material.onBeforeCompile = (shader) => {
++    shader.uniforms.fade = fade;
++    shader.fragmentShader = shader.fragmentShader
++      .replace('#include <common>', '#include <common>\nuniform float fade;')
++      .replace('#include <color_fragment>', `#include <color_fragment>\n${DISSOLVE}`);
++  };
++  material.customProgramCacheKey = () => 'dissolving';
++  return material;
++}
++
++/** Ce que le parquet verni renvoie : le feu et la fenêtre, tels que le regard rasant les y trouve. */
++const shine = { fire: { value: 0 }, pane: { value: new Color() } };
++/** Ce qu'il y a autour de la pièce, tel que l'écran le montre, et de combien le haut des murs s'y perd, vu d'au-dessus. */
++const night = { color: { value: new Vector3() }, lid: { value: 0 } };
++/** Quels murs se voient, d'ouest en sud : un mur effacé n'a plus d'ombre sur le sol. */
++const shown = { value: new Vector4(1, 1, 1, 1) };
++const nook = { value: 1 };
++const NOOK_FAR = Math.hypot(NOOK.x, NOOK.z);
++/** Le soleil : d'où il vient, et sa couleur, nulle le soir. */
++const sun = { to: { value: new Vector3(0, 1, 0) }, ink: { value: new Color(0) } };
++const FLOOR = {
++  vertex: `attribute vec4 open; uniform vec4 shown; uniform float nook;
++    float beside(float at, float wall) { return smoothstep(wall - 1.1, wall - 0.3, at); }`,
++  light: `vec4 gone = (1.0 - shown) * vec4(beside(-position.x, WALL_X), beside(position.x, WALL_X), beside(-position.z, WALL_Z), beside(position.z, WALL_Z));
++    vLight = mix(vLight, RANGE * (open.rgb * open.rgb + open.a * open.a * flame * FIRE), max(max(max(gone.x, gone.y), max(gone.z, gone.w)), (1.0 - nook) * (1.0 - smoothstep(0.7, 1.2, distance(position.xz, vec2(NOOK_X, NOOK_Z))))));`,
++  fragment: `uniform float shineFire; uniform vec3 shinePane; uniform vec4 shown; uniform float flame;
++    float within(float at, float wide, float soft) { return 1.0 - smoothstep(wide - soft, wide + soft, abs(at)); }`,
++  shine: `vec3 look = normalize(vAt - cameraPosition);
++    float fresnel = 0.035 + 0.5 * pow(1.0 - abs(look.y), 4.0);
++    float far = max(0.0, (FIRE_X - vAt.x) / min(look.x, -0.001));
++    vec2 hit = vec2(vAt.z + far * look.z, -far * look.y);
++    float soft = 0.1 + 0.22 * far;
++    diffuseColor.rgb += (look.x < 0.0 ? 1.0 : 0.0) * shown.x * shineFire * flame * FIRE * fresnel * within(hit.x, 0.26, soft) * within(hit.y - 0.5, 0.17, soft + 0.1) * 0.3 / (0.3 + soft);
++    far = max(0.0, (PANE_Z - vAt.z) / min(look.z, -0.001));
++    hit = vec2(vAt.x + far * look.x, -far * look.y);
++    soft = 0.06 + 0.2 * far;
++    diffuseColor.rgb += (look.z < 0.0 ? 1.0 : 0.0) * shown.z * shinePane * fresnel * within(hit.x - PANE_X, 0.62, soft) * within(hit.y - 1.6, 0.62, soft + 0.05) * 0.4 / (0.4 + soft);`,
++};
++/** Le décor n'a pas de bord : le sol se perd autour de la pièce, et le haut des murs dès qu'on les voit d'au-dessus. */
++const VEIL = {
++  floor: 'float veil = smoothstep(0.0, 1.0, length(max(vec2(0.0), abs(vAt.xz) - vec2(WALL_X, WALL_Z) + 0.45)) / (APRON + 0.4)); veil = 1.0 - pow(1.0 - veil, 1.6);',
++  walls: 'float veil = lid * smoothstep(HEIGHT - 0.6, HEIGHT - 0.03, vAt.y);',
++};
++const FIRE = 'vec3(1.0, 0.4, 0.13)';
++const fill = (code: string) => Object.entries({ APRON: ROOM.apron, HEIGHT: ROOM.height, WALL_X: ROOM.x, WALL_Z: ROOM.z, RANGE: baked.range, FIRE_X: HEARTH.front, PANE_Z: -ROOM.z, PANE_X: WINDOW.x, NOOK_X: NOOK.x + 0.1, NOOK_Z: NOOK.z - 0.1, HALF_W: WINDOW.width / 2 - 0.0325, HALF_H: WINDOW.height / 2 - 0.0325, PANE_Y: WINDOW.low + WINDOW.height / 2 })
++  .reduce((text, [name, value]) => text.replaceAll(name, value.toFixed(3)), code).replaceAll('FIRE', FIRE);
++
++/**
++ * Le soleil par les carreaux : chaque point remonte vers lui jusqu'à la vitre, et y voit du ciel ou du bois. Plus il est loin
++ * de la fenêtre, plus le bord de la tache est doux.
++ */
++const SUN = {
++  head: `attribute float sun; varying float vSun;`,
++  fragment: `varying float vSun; uniform vec3 sunTo; uniform vec3 sunInk;
++    float bar(float at, float half_, float soft) { return 1.0 - smoothstep(half_ - soft, half_ + soft, abs(at)); }
++    vec3 sunOn(vec3 at) {
++      if (sunInk.r == 0.0 || vSun == 0.0) return vec3(0.0);
++      vec3 n = normalize(cross(dFdx(at), dFdy(at)));
++      if (dot(n, cameraPosition - at) < 0.0) n = -n;
++      float far = (PANE_Z + 0.03 - at.z) / sunTo.z;
++      vec2 p = (at + far * sunTo).xy - vec2(PANE_X, PANE_Y);
++      float soft = 0.004 + 0.0075 * max(0.0, far);
++      float open = bar(p.x, HALF_W, soft) * bar(p.y, HALF_H, soft);
++      open *= 1.0 - bar(p.x, 0.0225, soft);
++      float thin = min(1.0, 0.018 / (2.0 * soft));
++      open *= 1.0 - thin * bar(abs(p.x) - 0.5 * (HALF_W + 0.0325), 0.009, soft);
++      open *= 1.0 - thin * max(bar(p.y + 0.17 * 2.0 * (HALF_H + 0.0325), 0.009, soft), bar(p.y - 0.16 * 2.0 * (HALF_H + 0.0325), 0.009, soft));
++      return sunInk * max(0.0, dot(n, sunTo)) * vSun * open;
++    }`,
++};
++
++function surface(kind: string, map: Texture | undefined, fade: Fade): MeshBasicMaterial {
++  const material = new MeshBasicMaterial({ vertexColors: true, map: map ?? null });
++  const isFloor = kind === 'floor';
++  material.onBeforeCompile = (shader) => {
++    Object.assign(shader.uniforms, { flame, fade, shown, nook, shineFire: shine.fire, shinePane: shine.pane, sunTo: sun.to, sunInk: sun.ink, night: night.color, lid: night.lid });
++    shader.vertexShader = shader.vertexShader
++      .replace('#include <common>', `#include <common>\nattribute vec3 light; attribute float fire; varying vec3 vLight; varying vec3 vAt; uniform float flame;\n${SUN.head}\n${isFloor ? fill(FLOOR.vertex) : ''}`)
++      // Tout est gardé par sa racine : un octet suffit alors aux plus sombres.
++      .replace('#include <color_vertex>', fill(`#include <color_vertex>\nvAt = position; vSun = sun; vColor.rgb *= vColor.rgb; vLight = RANGE * (light * light + fire * fire * flame * FIRE);\n${isFloor ? FLOOR.light : ''}`));
++    shader.fragmentShader = shader.fragmentShader
++      .replace('#include <common>', `#include <common>\nvarying vec3 vLight; varying vec3 vAt; uniform float fade; uniform float lid; uniform vec3 night;\n${fill(SUN.fragment)}\n${isFloor ? fill(FLOOR.fragment) : ''}`)
++      .replace('#include <color_fragment>', `#include <color_fragment>\ndiffuseColor.rgb *= vLight + sunOn(vAt);\n${isFloor ? fill(FLOOR.shine) : DISSOLVE}`)
++      .replace('#include <colorspace_fragment>', `#include <colorspace_fragment>\n${fill(isFloor ? VEIL.floor : VEIL.walls)}\ngl_FragColor.rgb = mix(gl_FragColor.rgb, night, veil);`);
++  };
++  material.customProgramCacheKey = () => (isFloor ? 'floor' : 'surface');
++  return material;
++}
++
++/** Un abat-jour allumé : clair à la hauteur de l'ampoule, plus chaud et plus sombre vers ses bords. */
++const shade = () => picture(4, 64, (pen) => {
++  const cloth = pen.createLinearGradient(0, 0, 0, 64);
++  for (const [at, color] of [[0, '#d9a066'], [0.25, '#f4cf9a'], [0.55, '#ffefd2'], [0.8, '#f6d3a0'], [1, '#dba56c']] as const) cloth.addColorStop(at, color);
++  pen.fillStyle = cloth; pen.fillRect(0, 0, 4, 64);
++});
++/** L'air qui luit autour d'une lampe. */
++const glare = () => picture(128, 128, (pen) => {
++  const air = pen.createRadialGradient(64, 64, 0, 64, 64, 64);
++  for (const [at, light] of [[0, 1], [0.12, 0.62], [0.3, 0.27], [0.55, 0.08], [0.8, 0.015], [1, 0]] as const) air.addColorStop(at, `rgba(255,255,255,${String(light)})`);
++  pen.fillStyle = '#000'; pen.fillRect(0, 0, 128, 128);
++  pen.fillStyle = air; pen.fillRect(0, 0, 128, 128);
++});
++
++type Side = 'base' | 'west' | 'north' | 'east' | 'south' | 'nook' | 'lamp';
++
++/** Ce qu'une ambiance a en propre ; `around`, la pièce vue de l'échiquier. */
++interface Own { rug: Texture; pane: Texture; baked: Record<string, BufferAttribute>[]; around?: Texture }
++
++export class Salon {
++  readonly group = new Group();
++  readonly spot = new SpotLight();
++  private readonly meshes: { mesh: Mesh<BufferGeometry, MeshBasicMaterial>; kind: string; side: Side }[] = [];
++  private readonly maps = { floor: planks(), paper: paper(), art: gallery(), shade: shade() } as Record<string, Texture>;
++  private readonly own: Record<string, Own> = {};
++  private readonly fades = Object.fromEntries((['base', 'west', 'north', 'east', 'south', 'nook', 'lamp'] as const).map((side) => [side, { value: 1 }])) as Record<Side, Fade>;
++  private readonly lamp = new Group();
++  private readonly inside = new MeshBasicMaterial({ side: DoubleSide });
++  private readonly bulb = new MeshBasicMaterial();
++  private readonly air = new Mesh();
++  private readonly blaze: Mesh<PlaneGeometry, ShaderMaterial>[] = [];
++  private readonly coals = dissolving(new MeshBasicMaterial(), this.fades.west);
++  /** Une lueur par lampe, et celle du feu ; chacune s'efface avec son mur. */
++  private readonly halos: { sprite: Sprite; at: Vector3; side: Side; fire: boolean }[] = [];
++  private readonly rims = MOODS[0]!.rims.map(() => new PointLight());
++  private readonly enamel = dissolving(new MeshStandardMaterial({ roughness: 0.35, side: DoubleSide }), this.fades.lamp);
++  mood: Mood = MOODS[0]!;
++  private seat: SeatName = 'chaise';
++
++  constructor(private readonly renderer: WebGLRenderer, private readonly scene: Scene) {
++    for (const { side, kind, count, position, uv, index } of baked.masses) {
++      const geometry = new BufferGeometry();
++      geometry.setAttribute('position', new BufferAttribute(Float32Array.from(new Int16Array(bytes(position)), (value) => value / baked.grid), 3));
++      if (uv) geometry.setAttribute('uv', new BufferAttribute(new Float32Array(bytes(uv)), 2));
++      geometry.setIndex(new BufferAttribute(count > 65535 ? new Uint32Array(bytes(index)) : new Uint16Array(bytes(index)), 1));
++      const fade = this.fades[side as Side];
++      const plain = kind === 'glow' || kind === 'pane';
++      const material = plain ? dissolving(new MeshBasicMaterial({ side: DoubleSide, map: kind === 'glow' ? this.maps.shade! : null }), fade) : surface(kind, this.maps[kind], fade);
++      const mesh = new Mesh(geometry, material);
++      this.meshes.push({ mesh, kind, side: side as Side });
++      this.group.add(mesh);
++    }
++    this.hang();
++    this.light();
++    const air = glare();
++    const sides: [readonly number[], number, Side, boolean][] = [
++      [LAMPS.sconceWest, 0.75, 'north', false], [LAMPS.sconceEast, 0.75, 'north', false], [LAMPS.floor, 1.1, 'nook', false], [LAMPS.chest, 0.95, 'east', false], [LAMPS.dresser, 0.95, 'south', false],
++      [[HEARTH.front, 0.52, 0], 1.7, 'west', true],
++    ];
++    for (const [at, width, side, fire] of sides) {
++      const sprite = new Sprite(new SpriteMaterial({ map: air, blending: AdditiveBlending, transparent: true, depthWrite: false }));
++      sprite.scale.setScalar(width);
++      this.halos.push({ sprite, at: new Vector3(...at), side, fire });
++      this.group.add(sprite);
++    }
++    scene.add(this.group, this.spot, this.spot.target, ...this.rims);
++  }
++
++  /** La suspension : son abat-jour, son ampoule, et l'air éclairé dessous. */
++  private hang(): void {
++    const [rim, tall] = [1.62, 0.15];
++    const shell = [[0.022, tall], [0.035, tall - 0.004], [0.06, tall - 0.02], [0.13, tall - 0.062], [0.185, tall - 0.112], [0.205, 0]].map(([x, y]) => new Vector2(x, y));
++    const fade = this.fades.lamp;
++    const brass = dissolving(new MeshStandardMaterial({ color: 0xc79a52, roughness: 0.35, metalness: 0.7 }), fade);
++    const dome = new Mesh(new LatheGeometry(shell, 56), this.enamel);
++    dissolving(this.inside, fade);
++    const lining = new Mesh(new LatheGeometry(shell.map(({ x, y }) => new Vector2(x - 0.003, y - 0.003)), 56), this.inside);
++    const lip = new Mesh(new TorusGeometry(0.205, 0.0035, 8, 72), brass);
++    lip.rotation.x = Math.PI / 2;
++    const bulb = new Mesh(new SphereGeometry(0.034, 20, 14), dissolving(this.bulb, fade));
++    bulb.position.y = 0.055;
++    const cord = new Mesh(new CylinderGeometry(0.004, 0.004, ROOM.height - rim - tall, 8), dissolving(new MeshBasicMaterial({ color: 0x120c08 }), fade));
++    cord.position.y = tall + (ROOM.height - rim - tall) / 2;
++    const cap = new Mesh(new CylinderGeometry(0.018, 0.026, 0.05, 20), brass);
++    cap.position.y = tall + 0.015;
++    const { air } = this;
++    air.geometry = new ConeGeometry(0.72, 0.84, 64, 1, true);
++    air.material = new ShaderMaterial({
++      transparent: true, blending: AdditiveBlending, depthWrite: false, side: DoubleSide,
++      vertexShader: 'varying vec3 n; varying vec3 v; varying float h; void main() { vec4 p = modelViewMatrix * vec4(position, 1.0); n = normalMatrix * normal; v = -p.xyz; h = uv.y; gl_Position = projectionMatrix * p; }',
++      fragmentShader: 'varying vec3 n; varying vec3 v; varying float h; void main() { float e = abs(dot(normalize(n), normalize(v))); gl_FragColor = vec4(vec3(1.0, 0.8, 0.55) * 0.05 * e * e * h * h, 1.0); }',
++    });
++    air.position.y = -0.36;
++    this.lamp.add(dome, lining, lip, bulb, cord, cap, air);
++    this.lamp.position.set(0.02, rim, 0.01);
++    this.group.add(this.lamp);
++    this.spot.castShadow = true;
++    this.spot.decay = 2;
++    this.spot.shadow.mapSize.set(2048, 2048);
++    this.spot.shadow.camera.near = 0.3;
++    this.spot.shadow.camera.far = 2.8;
++    this.spot.shadow.normalBias = 0.004;
++    this.spot.shadow.bias = -0.0004;
++    this.spot.shadow.radius = 2.5;
++  }
++
++  /** Les flammes, et les braises dessous. */
++  private light(): void {
++    const material = (seed: number) => new ShaderMaterial({
++      transparent: true, blending: AdditiveBlending, depthWrite: false, side: DoubleSide, uniforms: { time: { value: 0 }, power: { value: 1 }, seed: { value: seed }, fade: this.fades.west },
++      vertexShader: 'varying vec2 u; void main() { u = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
++      // Un bruit qui monte, plus étroit vers le haut : trois langues, du rouge au jaune.
++      fragmentShader: `varying vec2 u; uniform float time; uniform float power; uniform float seed; uniform float fade;
++        float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7)) + seed) * 43758.5453); }
++        float noise(vec2 p) { vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + 1.0), f.x), f.y); }
++        void main() {
++          float x = 2.0 * u.x - 1.0; float t = time * 1.5;
++          float n = 0.6 * noise(vec2(x * 3.2, u.y * 2.6 - t)) + 0.4 * noise(vec2(x * 7.0, u.y * 5.5 - 1.7 * t));
++          float tongues = 0.62 + 0.38 * sin(x * 7.5 + seed + 0.6 * sin(t));
++          float height = (1.0 - x * x) * tongues * (0.55 + 0.75 * n);
++          float body = smoothstep(0.0, 0.4, height - u.y * 0.92);
++          vec3 color = mix(vec3(1.0, 0.16, 0.02), vec3(1.0, 0.72, 0.25), smoothstep(0.1, 0.75, body * (1.15 - u.y)));
++          gl_FragColor = vec4(color * body * smoothstep(0.0, 0.08, u.y) * power * fade, 1.0);
++        }`,
++    });
++    for (const [n, [x, z, wide, tall]] of ([[0.15 - ROOM.x, 0, 0.5, 0.4], [0.21 - ROOM.x, -0.05, 0.36, 0.3], [0.2 - ROOM.x, 0.09, 0.3, 0.26]] as const).entries()) {
++      const mesh = new Mesh(new PlaneGeometry(wide, tall), material(3.7 * n));
++      mesh.position.set(x, HEARTH.low + 0.05 + tall / 2, z);
++      mesh.rotation.y = Math.PI / 2;
++      this.blaze.push(mesh);
++      this.group.add(mesh);
++    }
++    const roll = dice(3);
++    const at: number[] = [];
++    const ember = new SphereGeometry(1, 9, 6).toNonIndexed().getAttribute('position');
++    for (let n = 0; n < 70; n += 1) {
++      const [x, y, z, r] = [0.2 - ROOM.x + roll(-0.045, 0.05), HEARTH.low + 0.008, roll(-0.2, 0.2), roll(0.006, 0.014)];
++      for (let i = 0; i < ember.count; i += 1) at.push(x + r * ember.getX(i), y + 0.7 * r * ember.getY(i), z + r * ember.getZ(i));
++    }
++    const heap = new BufferGeometry();
++    heap.setAttribute('position', new BufferAttribute(new Float32Array(at), 3));
++    const mesh = new Mesh(heap, this.coals);
++    this.meshes.push({ mesh: mesh as never, kind: 'coals', side: 'west' });
++    this.group.add(mesh);
++  }
++
++  /** Ce que l'ambiance a en propre, lu une fois : ses images, et la lumière cuite de chaque masse. */
++  private read(mood: Mood): Own {
++    const parts = (baked.moods as unknown as Record<string, { color: string; light: string; fire: string; sun?: string; open?: string }[]>)[mood.name]!;
++    const channel = (text: string, size: number) => new BufferAttribute(new Uint8Array(bytes(text)), size, true);
++    return {
++      rug: rug(mood), pane: outside(mood),
++      baked: parts.map(({ color, light, fire, sun: clear, open }, n) => ({
++        // L'image du tapis porte ses couleurs : celles des points n'y ajoutent rien.
++        color: baked.masses[n]!.kind === 'rug' ? new BufferAttribute(new Uint8Array(3 * baked.masses[n]!.count).fill(255), 3, true) : channel(color, 3),
++        light: channel(light, 3), fire: channel(fire, 1), sun: clear ? channel(clear, 1) : new BufferAttribute(new Uint8Array(baked.masses[n]!.count), 1, true), ...(open ? { open: channel(open, 4) } : {}),
++      })),
++    };
++  }
++
++  enter(mood: Mood): void {
++    this.mood = mood;
++    const own = this.own[mood.name] ??= this.read(mood);
++    baked.masses.forEach(({ kind }, n) => {
++      const { mesh } = this.meshes[n]!;
++      if (kind === 'glow') { mesh.material.color.setScalar(mood.glow.shade); return; }
++      if (kind === 'pane') { mesh.material.map = own.pane; mesh.material.color.setScalar(mood.glow.pane); return; }
++      for (const [name, values] of Object.entries(own.baked[n]!)) mesh.geometry.setAttribute(name, values);
++      if (kind === 'rug') mesh.material.map = own.rug;
++    });
++    this.ground();
++    const { hanging } = mood;
++    this.spot.color.set(hanging.color);
++    this.spot.intensity = hanging.power;
++    this.spot.angle = hanging.angle;
++    this.spot.penumbra = hanging.penumbra;
++    this.spot.shadow.radius = mood.day ? 7 : 2.5;
++    this.spot.shadow.normalBias = mood.day ? 0.014 : 0.004;
++    this.spot.position.set(...hanging.at);
++    this.spot.target.position.set(hanging.at[0], 0, hanging.at[2]);
++    this.rims.forEach((light, rank) => {
++      const { at, color, power, reach } = mood.rims[rank]!;
++      light.position.set(...at);
++      light.color.set(color);
++      light.intensity = power;
++      light.distance = reach;
++    });
++    this.enamel.color.set(mood.colors.dome!);
++    // Une lampe éteinte : son dedans émaillé, son ampoule blanche, et plus d'air qui luit dessous.
++    this.inside.color.set(mood.day ? 0xcfc6b4 : 0xffe2b4).multiplyScalar(mood.day ? 0.55 : 1.15);
++    this.bulb.color.set(mood.day ? 0xd8d2c4 : 0xfff2d8).multiplyScalar(mood.day ? 0.8 : 1.8);
++    this.air.visible = !mood.day;
++    sun.ink.value.set(mood.sun?.color ?? 0).multiplyScalar((mood.sun?.power ?? 0) / Math.PI);
++    sun.to.value.set(...(mood.sun?.to ?? [0, 1, 0]));
++    shine.fire.value = 9 * mood.glow.fire;
++    shine.pane.value.set(mood.sky.low).multiplyScalar(1.6 * mood.glow.pane);
++    for (const { sprite, fire } of this.halos) sprite.material.color.set(fire ? 0xff8a3c : 0xffc98a).multiplyScalar(mood.glow.halo * (fire ? 1.6 * mood.glow.fire : 1));
++    this.renderer.toneMapping = CustomToneMapping;
++    this.renderer.toneMappingExposure = mood.exposure;
++    this.scene.background = new Color(mood.background);
++    night.color.value.set((mood.background >> 16) & 255, (mood.background >> 8) & 255, mood.background & 255).divideScalar(255);
++    this.scene.fog = null;
++    flame.value = 1;
++    for (const fade of Object.values(this.fades)) fade.value = 1;
++    this.scene.environment = own.around ??= this.reflect();
++    this.scene.environmentIntensity = mood.ambient;
++  }
++
++  /** Pose au sol l'ombre de ce siège : la seule lumière cuite qui change avec lui. */
++  sit(seat: SeatName): void {
++    this.seat = seat;
++    this.ground();
++  }
++
++  private ground(): void {
++    const parts = (GROUNDS[this.seat] as Record<string, Record<string, { light: string; open?: string }>> | undefined)?.[this.mood.name];
++    baked.masses.forEach(({ kind }, n) => {
++      if (kind !== 'floor' && kind !== 'rug') return;
++      const own = this.own[this.mood.name]?.baked[n];
++      const part = parts?.[kind];
++      const { geometry } = this.meshes[n]!.mesh;
++      const channel = (text: string, size: number) => new BufferAttribute(new Uint8Array(bytes(text)), size, true);
++      if (part) {
++        geometry.setAttribute('light', channel(part.light, 3));
++        if (part.open) geometry.setAttribute('open', channel(part.open, 4));
++      } else if (own) for (const name of ['light', 'open']) if (own[name]) geometry.setAttribute(name, own[name]);
++    });
++  }
++
++  /** Ce que la pièce renvoie sur la table et les joueurs : elle-même, photographiée depuis l'échiquier. */
++  private reflect(): Texture {
++    const alone = this.scene.clone(false);
++    const parent = this.group.parent;
++    this.lamp.visible = false;
++    for (const { sprite } of this.halos) sprite.visible = false;
++    for (const mesh of this.blaze) mesh.visible = !this.mood.day;
++    alone.background = new Color(this.mood.background);
++    alone.environment = null;
++    alone.add(this.group);
++    const maker = new PMREMGenerator(this.renderer);
++    const { texture } = maker.fromScene(alone, 0.02, 0.05, 20, { position: new Vector3(0, 1.05, 0) });
++    parent?.add(this.group);
++    this.lamp.visible = true;
++    maker.dispose();
++    return texture;
++  }
++
++  tick(time: number, seconds: number, camera: Camera): void {
++    const { x, y, z } = camera.position;
++    const [inX, inZ] = [ROOM.x - 0.02, ROOM.z - 0.02];
++    // Un mur s'efface dès que la caméra passe au-dessus de ce qu'il porte, qui lui cacherait la table.
++    const seen: Record<Side, boolean> = {
++      base: true, west: x > 0.62 - inX, east: x < inX - 0.62, north: z > 0.35 - inZ, south: z < inZ - 0.6,
++      // Le fauteuil ne gêne que d'où il est devant la table.
++      nook: x * NOOK.x + z * NOOK.z < 0.8 * NOOK_FAR * Math.hypot(x, z) || Math.hypot(x, z) < 1,
++      // Vue de haut, la suspension cacherait l'échiquier.
++      lamp: Math.atan2(y - 0.79, Math.hypot(x, z)) < 0.86 && Math.hypot(x, z) > 0.6,
++    };
++    for (const [side, on] of Object.entries(seen) as [Side, boolean][]) {
++      const fade = this.fades[side];
++      fade.value = Math.max(0, Math.min(1, fade.value + (on ? 1 : -1) * seconds * 3.5));
++    }
++    // De jour, les flammes des bougies sont les seules choses à ne plus être là.
++    for (const { mesh, kind, side } of this.meshes) mesh.visible = this.fades[side].value > 0 && !(this.mood.day && (kind === 'coals' || (kind === 'glow' && side === 'west')));
++    this.lamp.visible = this.fades.lamp.value > 0;
++    shown.value.set(this.fades.west.value, this.fades.east.value, this.fades.north.value, this.fades.south.value);
++    nook.value = this.fades.nook.value;
++    night.lid.value = MathUtils.smoothstep(y, 2.05, 2.55);
++    for (const { sprite, at, side } of this.halos) {
++      sprite.visible = this.fades[side].value > 0 && !this.mood.day;
++      sprite.material.opacity = this.fades[side].value;
++      // Devant la lampe plutôt qu'autour : le mur d'à côté la couperait.
++      sprite.position.copy(camera.position).sub(at).normalize().multiplyScalar(0.3).add(at);
++    }
++    const { fire } = this.mood.glow;
++    const beat = 1 + 0.1 * Math.sin(time * 3.7) + 0.07 * Math.sin(time * 9.1 + 1) + 0.05 * Math.sin(time * 14.3 + 2);
++    flame.value = beat;
++    this.mood.rims.forEach(({ power, fire: burns }, rank) => { if (burns) this.rims[rank]!.intensity = power * beat; });
++    for (const mesh of this.blaze) {
++      mesh.visible = this.fades.west.value > 0 && !this.mood.day;
++      mesh.material.uniforms.time!.value = time;
++      mesh.material.uniforms.power!.value = 1.6 * Math.min(1.2, fire) * beat;
++      mesh.scale.y = 0.55 + 0.45 * Math.min(1.25, fire);
++      mesh.position.y = HEARTH.low + 0.04 + (mesh.geometry.parameters.height * mesh.scale.y) / 2;
++    }
++    this.coals.color.setRGB(1, 0.1, 0.01).multiplyScalar(0.2 + 0.35 * beat);
++  }
++}
+diff --git a/apercu/salon/src/kit.ts b/apercu/salon/src/kit.ts
+new file mode 100644
+index 0000000..a6b8ece
+--- /dev/null
++++ b/apercu/salon/src/kit.ts
+@@ -0,0 +1,75 @@
++// De quoi monter une pièce : chaque point garde sa couleur par son nom, pour qu'une ambiance la change sans la remonter.
++import { BoxGeometry, BufferAttribute, BufferGeometry, Euler, Matrix4, PlaneGeometry, Quaternion, Vector3 } from 'three';
++import { TessellateModifier } from 'three/addons/modifiers/TessellateModifier.js';
++
++export interface Spot { x?: number; y?: number; z?: number; turn?: number; tilt?: number; roll?: number; scale?: number | [number, number, number] }
++const matrixOf = ({ x = 0, y = 0, z = 0, turn = 0, tilt = 0, roll = 0, scale = 1 }: Spot) =>
++  new Matrix4().compose(new Vector3(x, y, z), new Quaternion().setFromEuler(new Euler(tilt, turn, roll, 'YXZ')), Array.isArray(scale) ? new Vector3(...scale) : new Vector3(scale, scale, scale));
++
++/** Ce qui se cache ensemble, quand la caméra passe derrière. */
++export type Side = 'base' | 'west' | 'north' | 'east' | 'south' | 'nook';
++/** Une couleur unie, ou ce que dessine une image ; `glow` éclaire, et ne reçoit rien. */
++export type Kind = 'paint' | 'floor' | 'paper' | 'rug' | 'art' | 'glow' | 'pane';
++export interface Mass { side: Side; kind: Kind; at: number[]; to: number[]; uv: number[]; slot: string[]; tint: number[] }
++
++/** Le côté d'un carreau de papier peint, en mètres. */
++const PAPER = 0.42;
++/** Le papier peint se pose au mètre : son motif garde sa taille sur tous les murs, et s'y suit d'un pan à l'autre. */
++function hangPaper(geometry: BufferGeometry): void {
++  const [at, to] = [geometry.getAttribute('position'), geometry.getAttribute('normal')];
++  const uv = new Float32Array(2 * at.count);
++  for (let i = 0; i < at.count; i += 1) uv.set([(Math.abs(to.getX(i)) > 0.5 ? at.getZ(i) : at.getX(i)) / PAPER, at.getY(i) / PAPER], 2 * i);
++  geometry.setAttribute('uv', new BufferAttribute(uv, 2));
++}
++
++export class Kit {
++  readonly masses = new Map<string, Mass>();
++  private outer = new Matrix4();
++  private side: Side = 'base';
++
++  on(side: Side, spot: Spot = {}): this {
++    this.side = side;
++    this.outer = matrixOf(spot);
++    return this;
++  }
++
++  /** `step`, s'il n'est pas nul : aucun triangle plus long, pour que la lumière cuite sur ses coins suive celle de la pièce. */
++  add(geometry: BufferGeometry, slot: string, spot: Spot = {}, { tint = 1, kind = 'paint' as Kind, step = 0 } = {}): this {
++    let placed = (geometry.index ? geometry.toNonIndexed() : geometry.clone()).applyMatrix4(matrixOf(spot)).applyMatrix4(this.outer);
++    for (const name of Object.keys(placed.attributes)) if (!['position', 'normal', 'uv'].includes(name)) placed.deleteAttribute(name);
++    if (step) placed = new TessellateModifier(step, 18).modify(placed);
++    if (kind === 'paper') hangPaper(placed);
++    const key = `${this.side} ${kind}`;
++    const mass = this.masses.get(key) ?? { side: this.side, kind, at: [], to: [], uv: [], slot: [], tint: [] };
++    this.masses.set(key, mass);
++    const [position, normal, uv] = [placed.getAttribute('position'), placed.getAttribute('normal'), placed.getAttribute('uv')];
++    for (let i = 0; i < position.count; i += 1) {
++      mass.at.push(position.getX(i), position.getY(i), position.getZ(i));
++      const n = new Vector3().fromBufferAttribute(normal as BufferAttribute, i).normalize();
++      mass.to.push(n.x, n.y, n.z);
++      mass.uv.push(uv ? uv.getX(i) : 0, uv ? uv.getY(i) : 0);
++      mass.slot.push(slot);
++      mass.tint.push(tint);
++    }
++    return this;
++  }
++
++  box(width: number, height: number, depth: number, slot: string, spot: Spot = {}, { tint = 1, step = 0.14, kind = 'paint' as Kind } = {}): this {
++    const cuts = [width, height, depth].map((side) => Math.max(1, Math.ceil(side / step))) as [number, number, number];
++    return this.add(new BoxGeometry(width, height, depth, ...cuts), slot, spot, { tint, kind, step: 0 });
++  }
++
++  /** Un panneau face à z, coupé assez fin pour porter sa lumière. */
++  plane(width: number, height: number, slot: string, spot: Spot = {}, { kind = 'paint' as Kind, step = 0.1 } = {}): this {
++    return this.add(new PlaneGeometry(width, height, Math.ceil(width / step), Math.ceil(height / step)), slot, spot, { kind, step: 0 });
++  }
++}
++
++/** Des nombres qui ont l'air tirés au sort, toujours les mêmes. */
++export function dice(seed: number): (from?: number, to?: number) => number {
++  let state = seed;
++  return (from = 0, to = 1) => {
++    state = (state * 16807) % 2147483647;
++    return from + ((to - from) * state) / 2147483647;
++  };
++}
+diff --git a/apercu/salon/src/main.ts b/apercu/salon/src/main.ts
+new file mode 100644
+index 0000000..76decad
+--- /dev/null
++++ b/apercu/salon/src/main.ts
+@@ -0,0 +1,141 @@
++// L'aperçu du salon : la vraie table du jeu dans un décor, trois ambiances, quatre vues, et le doigt qui tourne autour.
++import { MathUtils, WebGLRenderer } from 'three';
++import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
++import { TableCamera } from '../../../src/scene/camera';
++import type { View } from '../../../src/scene/settings';
++import player from '../baked/player.json';
++import { bytesOf } from './bytes';
++import { Salon } from './decor';
++import { MOODS, type Mood } from './moods';
++import { startPanel, viewAt } from './panel';
++import { SEATS, type SeatName, createSeat, readySeat } from './seats';
++import { Table } from './table';
++
++// Une page cachée ne reçoit plus d'images : à son retour, la partie reprend où elle était.
++const LONGEST_FRAME = 100;
++// Quand les joueurs ne font que respirer, une image sur deux suffit, comme dans le jeu.
++const BREATHING_FRAME = 1000 / 32;
++/** Au-delà, l'image est lente ; assez de lentes de suite, et elle perd des points. En millisecondes. */
++const SLOW_FRAME = 38;
++const [SHARPEST, COARSEST] = [2, 1];
++/** Le temps d'aller d'une vue à l'autre, en secondes, et de passer d'une ambiance ou d'une partie à l'autre, en millisecondes. */
++const TRAVEL = 1.2;
++const DIM = 220;
++const RAISE = 0.06;
++
++async function start(): Promise<void> {
++  const canvas = document.querySelector('canvas')!;
++  const frame = canvas.parentElement!;
++  const renderer = new WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
++  renderer.shadowMap.enabled = true;
++  const { scene: model } = await new GLTFLoader().parseAsync(bytesOf(player.glb), '');
++  const table = new Table(model);
++  const { scene, stage } = table;
++  const salon = new Salon(renderer, scene);
++  const aspect = () => frame.clientWidth / Math.max(1, frame.clientHeight);
++  const camera = new TableCamera(viewAt(0, aspect()), canvas);
++
++  let ratio = Math.min(window.devicePixelRatio, SHARPEST);
++  let life = 0;
++  const size = { width: 0, height: 0, ratio: 0 };
++  const fit = (width = frame.clientWidth, height = frame.clientHeight) => {
++    if (width === 0 || height === 0 || (size.width === width && size.height === height && size.ratio === ratio)) return;
++    Object.assign(size, { width, height, ratio });
++    renderer.setPixelRatio(ratio);
++    renderer.setSize(width, height, false);
++    // La table un peu plus bas que le milieu : la lampe et le mur tiennent au-dessus.
++    camera.setViewOffset(width, height, 0, -RAISE * height, width, height);
++    camera.resize(width / height);
++  };
++  const draw = (seconds: number) => {
++    salon.tick(life, seconds, camera);
++    stage.pose();
++    renderer.render(scene, camera);
++  };
++
++  /** Éteint l'image le temps d'un changement qui sauterait aux yeux. */
++  const dim = (change: () => void) => {
++    canvas.style.opacity = '0';
++    setTimeout(() => { change(); canvas.style.opacity = '1'; }, DIM);
++  };
++
++  let travel: { from: View; to: View; share: number } | undefined;
++  const lookAt = (view: View) => {
++    const { current } = camera;
++    const azimuth = current.azimuth + (MathUtils.euclideanModulo(view.azimuth - current.azimuth + 180, 360) - 180);
++    travel = { from: current, to: { ...view, azimuth }, share: 0 };
++  };
++  const move = (seconds: number) => {
++    if (!travel) return;
++    travel.share = Math.min(1, travel.share + seconds / TRAVEL);
++    const { from, to, share } = travel;
++    const eased = MathUtils.smootherstep(share, 0, 1);
++    const mix = (key: keyof View) => MathUtils.lerp(from[key], to[key], eased);
++    camera.place({ azimuth: mix('azimuth'), elevation: mix('elevation'), radius: mix('radius'), x: mix('x'), z: mix('z') });
++    if (share === 1) travel = undefined;
++  };
++
++  // La boucle d'images du jeu, où une image lente coûte des points plutôt que de la fluidité.
++  let last: number | undefined;
++  let drawn = 0;
++  let slow = 0;
++  let stale = true;
++  let ending = false;
++  const loop = (now: number) => {
++    requestAnimationFrame(loop);
++    const passed = now - (last ?? now);
++    last = now;
++    const seconds = Math.min(passed, LONGEST_FRAME) / 1000;
++    slow = MathUtils.clamp(slow + (passed > SLOW_FRAME ? 1 : -2), 0, 45);
++    if (slow === 45 && ratio > COARSEST) { ratio = Math.max(COARSEST, ratio - 0.25); slow = 0; }
++    life += seconds;
++    table.advance(seconds);
++    if (table.finished && !ending) {
++      ending = true;
++      dim(() => { table.restart(); ending = false; });
++    }
++    if (travel || table.busy || now - drawn >= BREATHING_FRAME) stale = true;
++    if (!stale) return;
++    fit();
++    move(seconds);
++    draw((now - drawn) / 1000);
++    drawn = now;
++    stale = false;
++  };
++
++  const enter = (mood: Mood) => { dim(() => { salon.enter(mood); stale = true; }); };
++  /** Change le siège des deux joueurs, et son ombre au sol. */
++  const sit = async (name: SeatName) => {
++    await readySeat(name);
++    table.sit(() => createSeat(name));
++    salon.sit(name);
++    stale = true;
++  };
++  const panel = startPanel(MOODS, enter, SEATS, (name) => { void readySeat(name).then(() => { dim(() => { void sit(name); }); }); }, (rank) => { lookAt(viewAt(rank, aspect())); });
++  for (const kind of ['pointerdown', 'wheel'] as const) canvas.addEventListener(kind, () => { travel = undefined; }, { passive: true });
++  let turned = false;
++  canvas.addEventListener('pointerdown', () => { turned = true; });
++  camera.onMove(() => { stale = true; if (turned && !travel) { panel.wander(); turned = false; } });
++
++  fit();
++  camera.place(viewAt(0, aspect()));
++  salon.enter(MOODS[0]!);
++  draw(1);
++  // Ce que les planches d'images règlent, une chose à la fois.
++  Object.assign(window, { apercu: {
++    renderer, scene, camera, salon, table, MOODS, viewAt,
++    sit, enter: (name: string) => { salon.enter(MOODS.find((mood) => mood.name === name)!); },
++    /** Une image de cette taille, depuis cette vue ; assez de temps passé pour que les murs aient fini de s'effacer. */
++    shoot: (width: number, height: number, view: View) => { ratio = 1; fit(width, height); camera.place(view); draw(1); },
++    run: (seconds: number) => { for (let k = 0; k < seconds * 60; k += 1) table.advance(1 / 60, true); life += seconds; },
++    get ratio() { return ratio; },
++  } });
++  document.body.dataset.ready = '1';
++  if (!location.search.includes('fige')) requestAnimationFrame(loop);
++}
++
++start().catch((error: unknown) => {
++  document.body.dataset.ready = 'erreur';
++  document.querySelector('#note')!.textContent = `Le salon ne s’est pas ouvert sur cet appareil : ${error instanceof Error ? error.message : String(error)}`;
++  console.error(error);
++});
+diff --git a/apercu/salon/src/moods.ts b/apercu/salon/src/moods.ts
+new file mode 100644
+index 0000000..c8fcff6
+--- /dev/null
++++ b/apercu/salon/src/moods.ts
+@@ -0,0 +1,134 @@
++// Les ambiances du salon : une description chacune, que la pièce, la cuisson et la page lisent toutes les trois.
++import { ROOM } from './bounds';
++
++export type Vec = [number, number, number];
++
++/** Une ampoule sous abat-jour : elle éclaire en haut et en bas, et un peu à travers. */
++export interface Bulb { kind: 'bulb'; at: Vec; radius: number; color: number; power: number; /** Ce que le tissu laisse passer. */ through: number; up: number; down: number; fire?: boolean }
++/** Une surface qui éclaire : une vitre, un feu. */
++export interface Panel { kind: 'panel'; at: Vec; half: [Vec, Vec]; normal: Vec; color: number; power: number; fire?: boolean }
++/** La suspension : la seule que la page refait en direct, parce qu'elle porte l'ombre des mains et des pièces. */
++export interface Hanging { at: Vec; color: number; power: number; angle: number; penumbra: number; /** Le rayon de ce qui éclaire, en mètres : ses ombres sont d'autant plus douces. */ size: number }
++/** Le soleil : d'où il vient, et ce qu'il donne à une surface qui lui fait face. Il n'entre que par la fenêtre. */
++export interface Sun { to: Vec; color: number; power: number }
++/** Une lampe de la pièce telle que la sentent les joueurs, vus de dos ou de côté : sans ombre, et sans portée jusqu'à l'échiquier. */
++export interface Rim { at: Vec; color: number; power: number; /** Où elle s'éteint, en mètres. */ reach: number; fire?: boolean }
++
++export interface Mood {
++  name: string;
++  label: string;
++  about: string;
++  colors: Record<string, number>;
++  books: number[];
++  hanging: Hanging;
++  sun?: Sun;
++  /** En plein jour, les lampes, les bougies et le feu sont éteints. */
++  day?: boolean;
++  lights: (Bulb | Panel)[];
++  rims: Rim[];
++  /** Un peu de clarté partout où il y a de l'air : ce qui garde leur couleur aux ombres. */
++  fill: { color: number; power: number };
++  /** Ce que montrent les abat-jour, la vitre et le feu, plus ou moins fort ; `halo`, l'air qui luit autour. */
++  glow: { shade: number; pane: number; fire: number; halo: number };
++  sky: { top: string; middle: string; low: string; roofs: string; stars: number; lit: number; moon: boolean };
++  rug: { ground: string; field: string; line: string };
++  exposure: number;
++  /** Ce que la pièce renvoie sur les joueurs et les pièces. */
++  ambient: number;
++  background: number;
++}
++
++/** Sous le dôme, mais pas en son milieu : de biais, la lampe allonge un peu l'ombre des pièces, et leur donne du relief. */
++const HANG: Vec = [-0.13, 1.67, -0.05];
++function unit([x, y, z]: Vec): Vec { const long = Math.hypot(x, y, z); return [x / long, y / long, z / long]; }
++const bulb = (at: Vec, color: number, power: number, more: Partial<Bulb> = {}): Bulb =>
++  ({ kind: 'bulb', at, radius: 0.05, color, power, through: 0.42, up: 0.55, down: 0.5, ...more });
++const { x: X, z: Z } = ROOM;
++/** Où est le fauteuil de lecture. */
++export const NOOK = { x: X - 0.76, z: 0.78 - Z };
++/** Les deux appliques de la fenêtre, la lampe du fauteuil, celle de la petite commode, celle du buffet. */
++export const LAMPS = {
++  sconceWest: [-1.3, 1.62, 0.13 - Z] as Vec, sconceEast: [1.18, 1.62, 0.13 - Z] as Vec, floor: [X - 0.34, 1.44, 0.36 - Z] as Vec,
++  chest: [X - 0.34, 1.2, -0.98] as Vec, dresser: [-0.56, 1.24, Z - 0.25] as Vec,
++};
++export const WINDOW = { x: -0.06, width: 1.36, low: 0.92, height: 1.36 };
++export const HEARTH = { z: 0, low: 0.32, height: 0.52, width: 0.74, front: 0.31 - X, back: 0.06 - X };
++/** Les cinq lampes, chacune avec sa part de cette force. */
++const lamps = (color: number, power: number, share: Partial<Record<keyof typeof LAMPS, number>> = {}): Bulb[] =>
++  (Object.keys(LAMPS) as (keyof typeof LAMPS)[]).map((name) => bulb(LAMPS[name], color, power * (share[name] ?? 1)));
++const pane = (color: number, power: number): Panel => ({ kind: 'panel', at: [WINDOW.x, WINDOW.low + WINDOW.height / 2, 0.06 - Z], half: [[WINDOW.width / 2, 0, 0], [0, WINDOW.height / 2, 0]], normal: [0, 0, 1], color, power });
++/** Le feu, par l'ouverture de la cheminée, et ce qu'il éclaire dedans. */
++const fire = (color: number, power: number): (Bulb | Panel)[] => [
++  { kind: 'panel', at: [HEARTH.front - 0.03, 0.52, HEARTH.z], half: [[0, 0, 0.24], [0, 0.14, 0]], normal: [1, 0, 0], color, power, fire: true },
++  { kind: 'bulb', at: [HEARTH.front - 0.08, 0.5, HEARTH.z], radius: 0.06, color, power: power * 0.03, through: 1, up: 1, down: 1, fire: true },
++];
++/**
++ * Ce qui détache les joueurs du fond, chaque lumière d'un seul côté pour qu'un corps garde son relief : du coin de lecture
++ * pour le dos des noirs, de la table de chevet et du buffet pour les blancs, du feu pour leurs flancs. Leur portée finit
++ * avant l'échiquier, que la suspension éclaire seule.
++ */
++const rims = (back: [number, number], side: [number, number], white: [number, number], blaze: number): Rim[] => [
++  { at: [0.95, 1.95, -1.75], color: back[0], power: back[1], reach: 2.15 }, { at: [1.8, 1.35, 0.5], color: side[0], power: side[1], reach: 2.3 },
++  { at: [-0.75, 1.8, 1.95], color: white[0], power: white[1], reach: 2.2 }, { at: [-1.8, 0.62, 0], color: 0xff9a5c, power: blaze, reach: 2.7, fire: true },
++];
++
++const GREEN = {
++  paper: 0x4a6759, panel: 0x3d574b, panelEdge: 0x476456, trim: 0x354c42, ceiling: 0xa9a593, floor: 0x634a39, shelf: 0x5b3d2a, shelfBack: 0x2f2018,
++  marble: 0xb7ad9b, soot: 0x33261d, curtain: 0x8a5a42, brass: 0xc09a5a, sofa: 0xa8683c, sofaFoot: 0x2a1a10, window: 0xd8d0bd, leaf: 0x55753f, pot: 0x9a6a4a, soil: 0x33231a,
++  chest: 0x694936, chestDark: 0x463022, chestLight: 0x775640, door: 0x6b452c, doorTrim: 0x5b3a25, frame: 0x8a6a3a, mat: 0xd9caa8, log: 0x49301f, rug: 0x4f4236, wax: 0xd9c9a6, ebony: 0x2a1c14, ivory: 0xd8c69c, box: 0xb98a4e, dome: 0x24463a,
++};
++const GREEN_RUG = { ground: '#4f4236', field: '#54473a', line: '#65574a' };
++const GREEN_BOOKS = [0x7d4038, 0x63332f, 0x41574f, 0x3a4c5c, 0x8d7448, 0xb39f78, 0x574a5c, 0x4d583f, 0x9a6345, 0xc4b594, 0x333c44, 0x735640, 0x8c8573];
++
++/**
++ * Le plein jour, commun aux deux pièces : le ciel par la fenêtre, et un soleil de biais qui tombe sur les livres et le
++ * parquet sans toucher ni les joueurs ni l'échiquier. Ce qui éclaire la table est la clarté du plafond, très douce.
++ */
++const DAY = {
++  day: true,
++  hanging: { at: [-0.3, 2.35, -0.4] as Vec, color: 0xfff8ee, power: 9.5, angle: 0.95, penumbra: 1, size: 0.45 },
++  sun: { to: unit([0.62, 0.76, -0.74]), color: 0xffedd2, power: 34 },
++  lights: [pane(0xfff9ec, 95)],
++  rims: rims([0xeef4ff, 40], [0xfff6ea, 10], [0xfff3e2, 6], 0),
++  fill: { color: 0xf0efe8, power: 0.5 },
++  glow: { shade: 0.5, pane: 1.5, fire: 0, halo: 0 },
++  sky: { top: '#7fb0e0', middle: '#b4d3ec', low: '#e9eee9', roofs: '#8d8f93', stars: 0, lit: 0, moon: false },
++  ambient: 1, background: 0x8f877a,
++};
++
++export const MOODS: Mood[] = [
++  {
++    name: 'lampe', label: 'Le soir',
++    about: 'Vert profond et bois sombre. La lampe éclaire la table, le reste s’efface.',
++    colors: GREEN,
++    books: GREEN_BOOKS,
++    hanging: { at: HANG, color: 0xfff0dc, power: 5, angle: 1.05, penumbra: 0.8, size: 0.13 },
++    lights: [...lamps(0xffddb0, 3.2, { floor: 1.3 }), pane(0x8fb0ea, 0.5), ...fire(0xff9850, 5)],
++    rims: rims([0xffe2bd, 34], [0xffdcb0, 8], [0xffdcb0, 5], 4),
++    fill: { color: 0xb4beb8, power: 0.1 },
++    glow: { shade: 1.25, pane: 0.6, fire: 0.75, halo: 0.2 },
++    sky: { top: '#0b1530', middle: '#22375c', low: '#3a4c6b', roofs: '#0d1526', stars: 60, lit: 0.3, moon: true },
++    rug: GREEN_RUG,
++    exposure: 1.4, ambient: 1, background: 0x0a0b0a,
++  },
++  {
++    ...DAY, name: 'jour-vert', label: 'Jour, même pièce',
++    about: 'La pièce verte, en plein jour : le même lieu, vu à deux heures différentes.',
++    colors: GREEN,
++    books: GREEN_BOOKS,
++    rug: GREEN_RUG,
++    exposure: 1.25,
++  },
++  {
++    ...DAY, name: 'jour-clair', label: 'Jour, pièce claire',
++    about: 'Murs clairs et bois blond, en plein jour : un autre lieu que le soir.',
++    colors: {
++      paper: 0xdccaa8, panel: 0xe2d8c4, panelEdge: 0xeae1cf, trim: 0xd6cab4, ceiling: 0xe8e2d4, floor: 0xb08a60, shelf: 0xb98f60, shelfBack: 0x8a6844,
++      marble: 0xe8e2d6, soot: 0x33261d, curtain: 0x8fa08e, brass: 0xc79a52, sofa: 0x6b8a80, sofaFoot: 0x6b4a30, window: 0xf2ece0, leaf: 0x5f8248, pot: 0xc88a64, soil: 0x3a281c,
++      chest: 0xb88a5a, chestDark: 0x8a6240, chestLight: 0xc79a6a, door: 0xa87646, doorTrim: 0xb98752, frame: 0x9a744a, mat: 0xf0e8d6, log: 0x6b4a30, rug: 0x87755f, wax: 0xe8dcc0, ebony: 0x3a2a20, ivory: 0xe6d9ba, box: 0x9a6a3c, dome: 0xe6dcc8,
++    },
++    books: [0xb0583e, 0x5f7a72, 0xd6b476, 0xe6dabd, 0x4f6a80, 0xc78a52, 0x8a5a48, 0xf0e6cc, 0x78885c, 0x3f5262, 0xa87850],
++    rug: { ground: '#87755f', field: '#8c7b64', line: '#7e6d58' },
++    exposure: 0.88,
++  },
++];
+diff --git a/apercu/salon/src/panel.ts b/apercu/salon/src/panel.ts
+new file mode 100644
+index 0000000..e932550
+--- /dev/null
++++ b/apercu/salon/src/panel.ts
+@@ -0,0 +1,42 @@
++// Les commandes de l'aperçu, et rien d'autre : le soir ou le jour, les sièges, cinq vues.
++import type { View } from '../../../src/scene/settings';
++import type { Mood } from './moods';
++import type { SeatChoice, SeatName } from './seats';
++
++interface Choice { label: string; pick(): void }
++
++const VIEWS: { label: string; tall: View; wide: View }[] = [
++  { label: 'De loin', tall: { azimuth: 52, elevation: 16, radius: 1.12, x: 0, z: 0 }, wide: { azimuth: 56, elevation: 16, radius: 1, x: 0, z: 0 } },
++  { label: 'De près', tall: { azimuth: 61, elevation: 36, radius: 0.5, x: -0.05, z: 0 }, wide: { azimuth: 61, elevation: 36, radius: 0.46, x: -0.05, z: 0 } },
++  { label: 'Vers la porte', tall: { azimuth: 262, elevation: 22, radius: 1.12, x: 0, z: 0 }, wide: { azimuth: 262, elevation: 18, radius: 1.02, x: 0, z: 0 } },
++  { label: 'Dos des noirs', tall: { azimuth: 200, elevation: 30, radius: 0.8, x: 0, z: 0 }, wide: { azimuth: 202, elevation: 27, radius: 0.72, x: 0, z: 0 } },
++  { label: 'Dos des blancs', tall: { azimuth: 20, elevation: 30, radius: 0.8, x: 0, z: 0 }, wide: { azimuth: 22, elevation: 27, radius: 0.72, x: 0, z: 0 } },
++];
++/** La vue de ce rang, sur une image de ces proportions. */
++export const viewAt = (rank: number, aspect: number): View => VIEWS[rank]![aspect < 1 ? 'tall' : 'wide'];
++
++function group(id: string, choices: Choice[]): (rank: number | undefined) => void {
++  const box = document.getElementById(id)!;
++  const buttons = choices.map(({ label, pick }) => {
++    const button = document.createElement('button');
++    button.type = 'button';
++    button.textContent = label;
++    button.addEventListener('click', pick);
++    return button;
++  });
++  box.replaceChildren(...buttons);
++  return (rank) => { buttons.forEach((button, index) => { button.setAttribute('aria-pressed', String(index === rank)); }); };
++}
++
++/** Branche les commandes ; rend de quoi oublier la vue choisie, quand le doigt tourne autour. */
++export function startPanel(moods: readonly Mood[], enter: (mood: Mood) => void, seats: readonly SeatChoice[], sit: (name: SeatName) => void, look: (rank: number) => void): { wander(): void } {
++  const about = document.getElementById('about')!;
++  const showMood = group('moods', moods.map((mood, rank) => ({ label: mood.label, pick: () => { choose(rank); enter(mood); } })));
++  const choose = (rank: number) => { showMood(rank); about.textContent = moods[rank]!.about; document.body.classList.toggle('day', moods[rank]!.day === true); };
++  const showSeat = group('seats', seats.map(({ label, name }, rank) => ({ label, pick: () => { showSeat(rank); sit(name); } })));
++  const showView = group('views', VIEWS.map(({ label }, rank) => ({ label, pick: () => { showView(rank); look(rank); } })));
++  choose(0);
++  showSeat(0);
++  showView(0);
++  return { wander: () => { showView(undefined); } };
++}
+diff --git a/apercu/salon/src/room.ts b/apercu/salon/src/room.ts
+new file mode 100644
+index 0000000..b45d410
+--- /dev/null
++++ b/apercu/salon/src/room.ts
+@@ -0,0 +1,296 @@
++// Le salon : ses murs, ses meubles, et tout ce qui y est posé. Rien ici ne dit une couleur ni une lumière : `moods.ts` les donne.
++import { BufferAttribute, BufferGeometry, CylinderGeometry, LatheGeometry, PlaneGeometry, SphereGeometry, SplineCurve, Vector2 } from 'three';
++import furniture from '../../scene/baked/furniture.json';
++import { createPieceGeometry } from '../../../src/scene/piece-shapes';
++import { LAMPS, NOOK, WINDOW } from './moods';
++import { ROOM } from './bounds';
++import { Kit, type Kind, type Spot, dice } from './kit';
++
++export { ROOM };
++const { x: X, z: Z, height: H } = ROOM;
++
++interface Part { material: string; scale: number; position: string; normal: string }
++const bytes = (text: string) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0)).buffer;
++/** Un meuble de Quaternius, chaque matière à son nom de couleur ; une matière sans nom n'est pas gardée. */
++function model(kit: Kit, name: string, slots: Record<string, string>, spot: Spot, kinds: Record<string, Kind> = {}, bend?: (at: BufferAttribute, material: string) => void): void {
++  for (const { material, scale, position, normal } of (furniture as unknown as Record<string, Part[]>)[name]!) {
++    const slot = slots[material];
++    if (!slot) continue;
++    const geometry = new BufferGeometry();
++    const at = new BufferAttribute(Float32Array.from(new Int16Array(bytes(position)), (value) => value / scale), 3);
++    geometry.setAttribute('position', at);
++    geometry.setAttribute('normal', new BufferAttribute(Float32Array.from(new Int8Array(bytes(normal)), (value) => value / 127), 3));
++    bend?.(at, material);
++    kit.add(geometry, slot, spot, { kind: kinds[material] ?? 'paint', step: 0.13 });
++  }
++}
++
++/** Un mur : un papier au-dessus, un lambris en bas, ses moulures. Vu de l'intérieur, sa face est vers z. */
++function wall(kit: Kit, side: 'west' | 'north' | 'east' | 'south', long: number, holes: [number, number][] = []): void {
++  const spot = { west: { x: -X, turn: Math.PI / 2 }, north: { z: -Z }, east: { x: X, turn: -Math.PI / 2 }, south: { z: Z, turn: Math.PI } }[side];
++  kit.on(side, spot);
++  const low = 0.92;
++  kit.plane(long, H - low, 'paper', { y: low + (H - low) / 2 }, { kind: 'paper' });
++  kit.plane(long, low, 'panel', { y: low / 2 });
++  // Le lambris s'arrête où il y a une porte ou un meuble encastré.
++  const runs: [number, number][] = [];
++  let from = -long / 2;
++  for (const [a, b] of [...holes].sort((p, q) => p[0] - q[0])) { if (a > from) runs.push([from, a]); from = Math.max(from, b); }
++  if (from < long / 2) runs.push([from, long / 2]);
++  for (const [a, b] of runs) {
++    const [wide, x] = [b - a, (a + b) / 2];
++    kit.box(wide, 0.035, 0.05, 'panelEdge', { x, y: low, z: 0.02 });
++    kit.box(wide, 0.016, 0.03, 'panelEdge', { x, y: low - 0.034, z: 0.012 });
++    kit.box(wide, 0.13, 0.03, 'trim', { x, y: 0.065, z: 0.012 });
++    const count = Math.max(1, Math.round(wide / 0.56));
++    for (let n = 0; n < count; n += 1) {
++      // Un cadre mouluré par panneau : quatre baguettes, l'ombre fait le reste.
++      const [w, h, at, y] = [wide / count - 0.13, 0.54, a + ((n + 0.5) * wide) / count, 0.52];
++      for (const dy of [-h / 2, h / 2]) kit.box(w + 0.02, 0.02, 0.018, 'panelEdge', { x: at, y: y + dy, z: 0.009 });
++      for (const dx of [-w / 2, w / 2]) kit.box(0.02, h + 0.02, 0.018, 'panelEdge', { x: at + dx, y, z: 0.009 });
++    }
++  }
++  // La corniche.
++  for (const [y, deep, high] of [[H - 0.03, 0.1, 0.06], [H - 0.075, 0.06, 0.04], [H - 0.105, 0.03, 0.025]] as const) kit.box(long, high, deep, 'ceiling', { y, z: deep / 2 });
++}
++
++/** Une bibliothèque encastrée, face à x, de `a` à `b` le long du mur ouest. */
++function library(kit: Kit, seed: number, a: number, b: number): void {
++  const roll = dice(seed);
++  const [wide, tall, deep] = [b - a, 2.2, 0.3];
++  kit.on('west', { x: -X + deep / 2 + 0.005, z: (a + b) / 2, turn: Math.PI / 2 });
++  kit.box(wide, tall, 0.012, 'shelfBack', { y: tall / 2, z: -deep / 2 + 0.01 });
++  const bays = 2;
++  for (let n = 0; n <= bays; n += 1) kit.box(0.035, tall, deep, 'shelf', { x: -wide / 2 + 0.0175 + (n * (wide - 0.035)) / bays, y: tall / 2 });
++  kit.box(wide + 0.04, 0.06, deep + 0.05, 'shelf', { y: tall + 0.03, z: 0.01 });
++  kit.box(wide + 0.02, 0.03, deep + 0.025, 'shelf', { y: tall - 0.01, z: 0.01 });
++  kit.box(wide, 0.09, deep + 0.012, 'shelf', { y: 0.045 });
++  const levels = 6;
++  const room = (tall - 0.12) / levels;
++  const inner = (wide - 0.035 * (bays + 1)) / bays;
++  let shown = 0;
++  for (let bay = 0; bay < bays; bay += 1) for (let level = 0; level < levels; level += 1) {
++    const middle = -wide / 2 + 0.035 + inner / 2 + bay * (inner + 0.035);
++    const floor = 0.1 + level * room;
++    if (level > 0) kit.box(inner, 0.024, deep - 0.02, 'shelf', { x: middle, y: floor - 0.012 });
++    let left = middle - inner / 2 + 0.008;
++    const end = middle + inner / 2 - 0.008;
++    // Un creux sur deux ou trois étages, avec quelque chose dedans.
++    const special = roll() < 0.42 ? roll(0.15, 0.6) * inner + middle - inner / 2 : Infinity;
++    let filled = false;
++    while (left < end - 0.02) {
++      if (!filled && left > special && end - left > 0.2) {
++        filled = true;
++        const what = roll();
++        if (what < 0.34) {
++          let y = floor;
++          for (let n = 0; n < 4; n += 1) {
++            const thick = roll(0.022, 0.04);
++            kit.box(roll(0.16, 0.2), thick, 0.14, `book${Math.floor(roll(0, 99))}`, { x: left + 0.11, y: y + thick / 2, z: 0.03, turn: roll(-0.12, 0.12) }, { tint: roll(0.85, 1.1) });
++            y += thick;
++          }
++          left += 0.23;
++        } else if (what < 0.48) {
++          kit.add(new LatheGeometry([[0, 0], [0.035, 0], [0.055, 0.05], [0.05, 0.1], [0.022, 0.15], [0.026, 0.18], [0.02, 0.178]].map(([x, y]) => new Vector2(x, y)), 18), 'pot', { x: left + 0.09, y: floor, z: 0.03 });
++          left += 0.18;
++        } else {
++          // Une grande pièce de l'échiquier, de celles qui se reconnaissent de loin : un cavalier de profil, ou une tour.
++          const knight = shown % 2 === 0;
++          kit.add(createPieceGeometry(knight ? 'n' : 'r'), shown % 4 < 2 ? 'box' : 'ivory', { x: left + 0.1, y: floor, z: 0.05, turn: knight ? (shown % 4 ? 0.35 : -0.35) : 0, scale: knight ? 2.9 : 2.7 });
++          shown += 1;
++          left += 0.2;
++        }
++        continue;
++      }
++      const series = roll() < 0.32 ? Math.floor(roll(3, 7)) : 1;
++      const [ink, thick, high, back, gilt] = [`book${Math.floor(roll(0, 99))}`, roll(0.018, 0.045), roll(0.62, 0.9) * room, roll(-0.012, 0.012), roll() < 0.55];
++      for (let n = 0; n < series && left + thick < end; n += 1) {
++        const lean = series === 1 && roll() < 0.06 ? -0.14 : 0;
++        const [x, tint] = [left + thick / 2 + (lean ? 0.018 : 0), roll(0.84, 1.12)];
++        kit.box(thick - 0.0012, high, 0.17, ink, { x, y: floor + high / 2, z: 0.04 + back, roll: lean }, { tint, step: 1 });
++        if (gilt && !lean && thick > 0.024) for (const y of [0.8, 0.86]) kit.box(thick - 0.001, 0.004, 0.171, 'brass', { x, y: floor + high * y, z: 0.0405 + back });
++        left += thick + (lean ? 0.028 : 0);
++      }
++      if (roll() < 0.035) left += roll(0.02, 0.06);
++    }
++  }
++}
++
++/** Un cadre sur un mur, l'image dedans : `cell` est sa place dans la planche des tableaux. */
++function picture(kit: Kit, x: number, y: number, wide: number, tall: number, cell: number, z = 0): void {
++  const rim = 0.035;
++  for (const dy of [-1, 1]) kit.box(wide + 2 * rim, rim, 0.032, 'frame', { x, y: y + dy * (tall / 2 + rim / 2), z: z + 0.016 });
++  for (const dx of [-1, 1]) kit.box(rim, tall, 0.032, 'frame', { x: x + dx * (wide / 2 + rim / 2), y, z: z + 0.016 });
++  const canvas = new PlaneGeometry(wide, tall, 5, 5);
++  const uv = canvas.getAttribute('uv');
++  for (let i = 0; i < uv.count; i += 1) uv.setXY(i, (cell % 2 + uv.getX(i)) / 2, (1 - Math.floor(cell / 2) + uv.getY(i)) / 2);
++  kit.add(canvas, 'white', { x, y, z: z + 0.01 }, { kind: 'art' });
++}
++
++/** Une applique : une platine, un bras, un abat-jour ouvert en haut et en bas. */
++function sconce(kit: Kit, [x, y, z]: readonly [number, number, number]): void {
++  const back = -Z;
++  kit.add(new CylinderGeometry(0.038, 0.042, 0.014, 20), 'brass', { x, y: y - 0.12, z: back + 0.008, tilt: Math.PI / 2 });
++  kit.add(new CylinderGeometry(0.006, 0.006, z - back, 10), 'brass', { x, y: y - 0.12, z: (z + back) / 2, tilt: Math.PI / 2 });
++  kit.add(new CylinderGeometry(0.006, 0.006, 0.09, 10), 'brass', { x, y: y - 0.08, z });
++  kit.add(new SphereGeometry(0.011, 12, 8), 'brass', { x, y: y - 0.122, z });
++  kit.add(new CylinderGeometry(0.052, 0.082, 0.13, 28, 1, true), 'shade', { x, y, z }, { kind: 'glow' });
++}
++
++/** Une lampe posée : un pied tourné, un abat-jour ouvert en haut et en bas, à la hauteur de son ampoule. */
++function tableLamp(kit: Kit, x: number, foot: number, z: number, y: number): void {
++  const belly = new SplineCurve([[0.05, 0.008], [0.034, 0.022], [0.034, 0.04], [0.058, 0.085], [0.062, 0.12], [0.046, 0.17], [0.02, 0.205], [0.012, 0.24], [0.011, y - foot - 0.12]].map(([a, b]) => new Vector2(a, b))).getPoints(44);
++  kit.add(new LatheGeometry([new Vector2(0, 0), new Vector2(0.056, 0), ...belly], 32), 'pot', { x, y: foot, z });
++  kit.add(new CylinderGeometry(0.075, 0.13, 0.18, 32, 1, true), 'shade', { x, y, z }, { kind: 'glow' });
++}
++
++export function buildRoom(): Kit {
++  const kit = new Kit();
++  // Le sol dépasse des murs et s'y perd dans le noir : la pièce vue de loin n'a pas de bord.
++  const [wide, deep] = [2 * (X + ROOM.apron), 2 * (Z + ROOM.apron)];
++  // Plus serré sous la table, où tombent les ombres fines.
++  const lines = (half: number, far: number) => {
++    const list: number[] = [];
++    for (let at = 0; at < far; at += at < half ? 0.034 : at < half + 1.4 ? 0.075 : 0.15) list.push(at);
++    list.push(far);
++    return [...list.slice(1).reverse().map((v) => -v), ...list];
++  };
++  const grid = (xs: number[], zs: number[], y: number, uv: (x: number, z: number) => [number, number]) => {
++    const [at, to, map, index]: [number[], number[], number[], number[]] = [[], [], [], []];
++    for (const z of zs) for (const x of xs) { at.push(x, y, z); to.push(0, 1, 0); map.push(...uv(x, z)); }
++    for (let j = 0; j + 1 < zs.length; j += 1) for (let i = 0; i + 1 < xs.length; i += 1) { const a = j * xs.length + i; index.push(a, a + xs.length, a + 1, a + 1, a + xs.length, a + xs.length + 1); }
++    const geometry = new BufferGeometry();
++    geometry.setAttribute('position', new BufferAttribute(new Float32Array(at), 3));
++    geometry.setAttribute('normal', new BufferAttribute(new Float32Array(to), 3));
++    geometry.setAttribute('uv', new BufferAttribute(new Float32Array(map), 2));
++    geometry.setIndex(index);
++    return geometry;
++  };
++  kit.on('base').add(grid(lines(0.95, wide / 2), lines(1.2, deep / 2), 0, (x, z) => [z / 1.4, x / 1.4]), 'floor', {}, { kind: 'floor' });
++  const [rugX, rugZ] = [0.98, 1.42];
++  const even = (half: number) => Array.from({ length: Math.round((2 * half) / 0.034) + 1 }, (_, n, count = Math.round((2 * half) / 0.034)) => -half + (2 * half * n) / count);
++  kit.add(grid(even(rugX), even(rugZ), 0.011, (x, z) => [(x + rugX) / (2 * rugX), (z + rugZ) / (2 * rugZ)]), 'rug', {}, { kind: 'rug' });
++  for (const [w, d, x, z] of [[2 * rugX, 0.012, 0, rugZ], [2 * rugX, 0.012, 0, -rugZ], [0.012, 2 * rugZ, rugX, 0], [0.012, 2 * rugZ, -rugX, 0]] as const) kit.box(w, 0.0104, d, 'rug', { x, y: 0.0052, z });
++  kit.plane(2 * X, 2 * Z, 'ceiling', { y: H, tilt: Math.PI / 2 }, { step: 0.17 });
++
++  // À l'ouest, derrière la pendule : la cheminée entre deux bibliothèques.
++  const breast = 0.74;
++  wall(kit, 'west', 2 * Z, [[-Z, Z]]);
++  // Les bibliothèques entrent d'un rien dans la cheminée et dans les murs : un jour d'un centimètre y faisait une fente noire.
++  library(kit, 21, -Z - 0.01, -breast + 0.012);
++  library(kit, 77, breast - 0.012, Z + 0.01);
++  kit.on('west', { x: -X, turn: Math.PI / 2 });
++  kit.box(2 * breast, H - 1.13, 0.3, 'paper', { y: 1.13 + (H - 1.13) / 2, z: 0.15 }, { step: 0.1 });
++  // Le mur descend jusqu'au sol de chaque côté du foyer : sans lui, on voyait du noir entre le marbre et les livres.
++  for (const way of [-1, 1]) {
++    kit.box(breast - 0.41, 1.14, 0.285, 'paper', { x: way * (breast + 0.41) / 2, y: 0.57, z: 0.1425 }, { step: 0.07 });
++    kit.box(breast - 0.41, 0.13, 0.3, 'trim', { x: way * (breast + 0.41) / 2, y: 0.065, z: 0.15 }, { step: 0.07 });
++  }
++  for (const [y, more, high] of [[H - 0.03, 0.1, 0.06], [H - 0.075, 0.06, 0.04], [H - 0.105, 0.03, 0.025]] as const) kit.box(2 * breast + 2 * more, high, 0.3 + more, 'ceiling', { y, z: (0.3 + more) / 2 });
++  // Le panneau du bas perçait de trois millimètres le devant des piliers, et y laissait un trait : il recule d'autant.
++  model(kit, 'Fireplace', { Marble: 'marble' }, { z: 0.206, scale: [0.445, 0.445, 0.42] }, {}, (at) => {
++    for (let i = 0; i < at.count; i += 1) if (Math.abs(at.getZ(i) - 0.308) < 0.003) at.setZ(i, 0.282);
++    // Ses deux bouts sont dans les piliers, vus par la tranche, et y perçaient en pointillé : la cuisson écarte un triangle sans surface.
++    for (let i = 0; i < at.count; i += 3) if ([0, 1, 2].every((k) => Math.abs(Math.abs(at.getX(i + k)) - 1.133) < 0.002)) for (const k of [1, 2]) at.setXYZ(i + k, at.getX(i), at.getY(i), at.getZ(i));
++  });
++  // Le foyer : noir de suie, trois bûches.
++  const inside = 0.206 - 0.15;
++  kit.box(0.8, 0.52, 0.006, 'soot', { y: 0.58, z: inside + 0.004 });
++  for (const x of [-0.397, 0.397]) kit.box(0.006, 0.52, 0.248, 'soot', { x, y: 0.58, z: inside + 0.124 });
++  kit.box(0.8, 0.006, 0.248, 'soot', { y: 0.325, z: inside + 0.124 });
++  for (const [x, y, z, roll, long] of [[-0.02, 0.36, 0.1, 0.06, 0.5], [0.03, 0.36, 0.19, -0.05, 0.46], [0, 0.415, 0.145, 0.34, 0.42]] as const) kit.add(new CylinderGeometry(0.028, 0.032, long, 12), 'log', { x, y, z: inside + z, roll: Math.PI / 2 + roll });
++  picture(kit, 0, 1.78, 0.72, 0.56, 0, 0.3);
++  // Sur la tablette : deux bougeoirs, une boîte, un cavalier.
++  for (const x of [-0.52, -0.42]) {
++    const tall = x < -0.5 ? 0.16 : 0.11;
++    kit.add(new LatheGeometry([[0, 0], [0.034, 0], [0.03, 0.008], [0.009, 0.018], [0.008, tall - 0.012], [0.017, tall], [0, tall]].map(([a, b]) => new Vector2(a, b)), 20), 'brass', { x, y: 1.14, z: 0.39 });
++    kit.add(new CylinderGeometry(0.009, 0.0095, 0.1, 12), 'wax', { x, y: 1.14 + tall + 0.05, z: 0.39 });
++    kit.add(new SphereGeometry(0.0055, 10, 8), 'shade', { x, y: 1.14 + tall + 0.114, z: 0.39, scale: [1, 2.5, 1] }, { kind: 'glow' });
++  }
++  kit.add(createPieceGeometry('n'), 'ebony', { x: 0.5, y: 1.14, z: 0.39, turn: -0.5, scale: 2.3 });
++  kit.box(0.16, 0.07, 0.1, 'box', { x: 0.27, y: 1.175, z: 0.39, turn: 0.08 });
++
++  // Au nord, derrière les noirs : la fenêtre entre ses rideaux, et deux appliques.
++  wall(kit, 'north', 2 * X);
++  kit.on('north', { z: -Z });
++  const { x: at, width, low, height } = WINDOW;
++  kit.add(new PlaneGeometry(width, height), 'white', { x: at, y: low + height / 2, z: 0.012 }, { kind: 'pane' });
++  const beam = (w: number, h: number, dx: number, y: number, z = 0.035, d = 0.05) => kit.box(w, h, d, 'window', { x: at + dx, y, z });
++  for (const dx of [-width / 2, width / 2]) beam(0.065, height + 0.065, dx, low + height / 2, 0.035, 0.07);
++  for (const y of [low, low + height]) beam(width + 0.065, 0.065, 0, y, 0.035, 0.07);
++  beam(0.045, height, 0, low + height / 2);
++  for (const dx of [-width / 4, width / 4]) beam(0.018, height, dx, low + height / 2, 0.028, 0.03);
++  for (const share of [0.33, 0.66]) beam(width, 0.018, 0, low + height * share, 0.028, 0.03);
++  beam(width + 0.2, 0.035, 0, low - 0.045, 0.07, 0.15);
++  // Les rideaux tombent en plis, tirés de chaque côté.
++  for (const way of [-1, 1]) {
++    const [w, tall, folds] = [0.34, 2.36, 6];
++    const cloth = new PlaneGeometry(w, tall, 48, 14);
++    const spots = cloth.getAttribute('position');
++    for (let i = 0; i < spots.count; i += 1) {
++      const [u, v] = [spots.getX(i) / w + 0.5, spots.getY(i) / tall + 0.5];
++      const spread = 1 + 0.12 * (1 - v);
++      spots.setX(i, spots.getX(i) * spread);
++      spots.setZ(i, 0.026 * Math.sin(2 * Math.PI * folds * u + 0.5 * Math.sin(3 * v)) * (0.75 + 0.25 * (1 - v)));
++    }
++    cloth.computeVertexNormals();
++    kit.add(cloth, 'curtain', { x: at + way * (width / 2 + 0.13), y: 0.02 + tall / 2, z: 0.12 });
++  }
++  kit.add(new CylinderGeometry(0.011, 0.011, width + 0.75, 12), 'brass', { x: at, y: 2.4, z: 0.12, roll: Math.PI / 2 });
++  for (const way of [-1, 1]) kit.add(new SphereGeometry(0.024, 16, 12), 'brass', { x: at + way * (width / 2 + 0.38), y: 2.4, z: 0.12 });
++  kit.on('north');
++  sconce(kit, LAMPS.sconceWest);
++  sconce(kit, LAMPS.sconceEast);
++
++  // Le coin de lecture, au nord-est : un fauteuil, un lampadaire, un guéridon, deux livres et une tasse.
++  kit.on('nook');
++  model(kit, 'Couch_Small1', { Couch_Blue: 'sofa', Black: 'sofaFoot' }, { x: NOOK.x, z: NOOK.z, turn: -0.72, scale: 0.32 });
++  const [readX, readZ, readY] = [1.0, -2.08, 0.547];
++  model(kit, 'Table_RoundSmall2', { Wood: 'chest' }, { x: readX, z: readZ, y: 0.029, scale: [0.27, 0.454, 0.27] });
++  kit.box(0.2, 0.028, 0.14, 'book0', { x: readX - 0.04, y: readY + 0.014, z: readZ + 0.05, turn: 0.4 });
++  kit.box(0.17, 0.022, 0.12, 'book4', { x: readX - 0.045, y: readY + 0.039, z: readZ + 0.05, turn: 0.15 });
++  kit.add(new LatheGeometry([[0, 0], [0.03, 0], [0.034, 0.004], [0.022, 0.006], [0.034, 0.03], [0.038, 0.062], [0.035, 0.062], [0.03, 0.03], [0, 0.02]].map(([a, b]) => new Vector2(a, b)), 24), 'mat', { x: readX + 0.13, y: readY, z: readZ + 0.02 });
++  const [lampX, , lampZ] = LAMPS.floor;
++  kit.add(new CylinderGeometry(0.12, 0.135, 0.022, 28), 'brass', { x: lampX, y: 0.011, z: lampZ });
++  kit.add(new CylinderGeometry(0.0085, 0.0085, 1.4, 12), 'brass', { x: lampX, y: 0.72, z: lampZ });
++  kit.add(new CylinderGeometry(0.12, 0.19, 0.25, 36, 1, true), 'shade', { x: lampX, y: LAMPS.floor[1], z: lampZ }, { kind: 'glow' });
++
++  // Au sud, derrière les blancs : une commode, des cadres, une grande plante.
++  wall(kit, 'south', 2 * X);
++  kit.on('south', { z: Z, turn: Math.PI });
++  model(kit, 'Drawer_1', { Wood: 'chest', Wood_Dark: 'chestDark', Wood_Light: 'chestLight' }, { x: 0.12, z: 0.25, scale: [0.5, 0.57, 0.38] });
++  const top = 0.762;
++  const [dresserX, dresserY, dresserZ] = LAMPS.dresser;
++  tableLamp(kit, -dresserX, top, Z - dresserZ, dresserY);
++  model(kit, 'Houseplant_5', { Black: 'pot', Brown: 'soil', Plant_Green: 'leaf' }, { x: -0.42, y: top, z: 0.25, scale: 0.62 });
++  for (const [y, turn, w, ink] of [[0.016, 0.1, 0.22, 'book0'], [0.05, -0.12, 0.2, 'book4'], [0.081, 0.05, 0.18, 'book2']] as const) kit.box(w, 0.032, 0.15, ink, { x: 0.06, y: top + y, z: 0.25, turn });
++  picture(kit, -0.36, 1.66, 0.36, 0.46, 1);
++  picture(kit, 0.24, 1.66, 0.5, 0.38, 2);
++  model(kit, 'Houseplant_1', { Black: 'pot', Brown: 'soil', Plant_Green: 'leaf' }, { x: -(X - 0.43), z: 0.43, turn: 2.4, scale: 1.5 });
++
++  // À l'est : la porte par où l'on entre, une petite commode et sa lampe, un tableau.
++  const doorAt = 1.02;
++  wall(kit, 'east', 2 * Z, [[doorAt - 0.5, doorAt + 0.5]]);
++  kit.on('east', { x: X, turn: -Math.PI / 2 });
++  // La porte : deux montants, trois traverses, quatre panneaux en retrait, leurs baguettes. De celle du modèle, la poignée seule.
++  model(kit, 'Door_2', { Metal: 'brass' }, { x: doorAt + 0.41, z: 0.03, scale: [0.471, 0.486, 0.5] });
++  const [leaf, high] = [0.82, 2.06];
++  for (const dx of [-1, 0, 1]) kit.box(0.11, high, 0.022, 'door', { x: doorAt + dx * (leaf / 2 - 0.055), y: high / 2, z: 0.041 });
++  for (const [y, h] of [[0.11, 0.22], [0.98, 0.16], [high - 0.065, 0.13]] as const) kit.box(leaf, h, 0.0215, 'door', { x: doorAt, y, z: 0.041 });
++  for (const dx of [-1, 1]) for (const [low, top] of [[0.22, 0.9], [1.06, high - 0.13]] as const) {
++    const [w, h, x, y] = [(leaf - 0.33) / 2, top - low, doorAt + dx * (leaf / 4 - 0.0275 + 0.0275), (low + top) / 2];
++    for (const way of [-1, 1]) {
++      kit.box(w, 0.016, 0.03, 'doorTrim', { x, y: y + way * (h / 2 - 0.008), z: 0.041 });
++      kit.box(0.016, h, 0.03, 'doorTrim', { x: x + way * (w / 2 - 0.008), y, z: 0.041 });
++    }
++    // Le fond s'arrête au bord des baguettes : un point caché dessous y mettrait du noir.
++    kit.plane(w - 0.033, h - 0.033, 'door', { x, y, z: 0.034 }, { step: 0.05 });
++  }
++  for (const dx of [-0.46, 0.46]) kit.box(0.1, 2.1, 0.05, 'doorTrim', { x: doorAt + dx, y: 1.05, z: 0.025 });
++  kit.box(1.06, 0.12, 0.06, 'doorTrim', { x: doorAt, y: 2.12, z: 0.03 });
++  const [, chestY, chestZ] = LAMPS.chest;
++  model(kit, 'NightStand_1', { Wood: 'chest', Metal: 'brass' }, { x: chestZ, z: 0.3, scale: [0.62, 0.86, 0.5] });
++  tableLamp(kit, chestZ, 0.715, X - LAMPS.chest[0], chestY);
++  picture(kit, -0.22, 1.66, 0.62, 0.8, 3);
++  return kit;
++}
+diff --git a/apercu/salon/src/seats.ts b/apercu/salon/src/seats.ts
+new file mode 100644
+index 0000000..3327b6d
+--- /dev/null
++++ b/apercu/salon/src/seats.ts
+@@ -0,0 +1,79 @@
++// Les sièges à comparer : la chaise du jeu, et quatre modèles de Poly Haven (CC0), posés à la hauteur où s'assoient les joueurs.
++// Chacun se dit vu de sa place, devant la table ; aucun n'entre dans un corps, sur toute la partie (`bake/seats.py`).
++import { BufferAttribute, BufferGeometry, Group, Mesh, MeshStandardMaterial, RepeatWrapping, SRGBColorSpace, type Texture, TextureLoader } from 'three';
++import { createChair } from '../../../src/scene/chair';
++import made from '../baked/seats.json';
++import ancien from '../baked/ground-ancien.json';
++import cuir from '../baked/ground-cuir.json';
++import capitonnee from '../baked/ground-capitonnee.json';
++import bergere from '../baked/ground-bergere.json';
++
++export type SeatName = 'chaise' | 'ancien' | 'cuir' | 'capitonnee' | 'bergere';
++export interface SeatChoice { name: SeatName; label: string }
++export const SEATS: SeatChoice[] = [
++  { name: 'chaise', label: 'Chaise actuelle' },
++  { name: 'ancien', label: 'Fauteuil ancien' },
++  { name: 'bergere', label: 'Fauteuil clair' },
++  { name: 'cuir', label: 'Fauteuil cuir' },
++  { name: 'capitonnee', label: 'Chaise cuir' },
++];
++/** L'ombre de chaque siège, au sol et sur le tapis ; celle de la chaise est dans la pièce. */
++export const GROUNDS: Partial<Record<SeatName, unknown>> = { ancien, cuir, capitonnee, bergere };
++
++interface Part { count: number; position: string; normal: string; uv: string; index: string; map: string; bump: string; rough: string; tone: number; metal: number }
++const bytes = (text: string) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0)).buffer;
++type Made = { geometry: BufferGeometry; material: MeshStandardMaterial }[];
++const known = new Map<string, Made>();
++const coming = new Map<string, Promise<unknown>>();
++
++function partsOf(name: Exclude<SeatName, 'chaise'>, wait: Promise<unknown>[]): Made {
++  return (made.seats[name] as Part[]).map((part) => {
++    const geometry = new BufferGeometry();
++    geometry.setAttribute('position', new BufferAttribute(Float32Array.from(new Int16Array(bytes(part.position)), (v) => v / made.grid), 3));
++    geometry.setAttribute('normal', new BufferAttribute(new Int8Array(bytes(part.normal)), 3, true));
++    geometry.setAttribute('uv', new BufferAttribute(Float32Array.from(new Int16Array(bytes(part.uv)), (v) => v / made.uv), 2));
++    geometry.setIndex(new BufferAttribute(part.count < 65536 ? new Uint16Array(bytes(part.index)) : new Uint32Array(bytes(part.index)), 1));
++    const material = new MeshStandardMaterial({ color: part.tone, roughness: 0.7 });
++    // La cuisson, sans navigateur, n'a besoin que de la couleur moyenne.
++    if (typeof document !== 'undefined') {
++      const image = (text: string, colored = false) => {
++        let texture!: Texture;
++        wait.push(new Promise((done, fail) => { texture = new TextureLoader().load(text, done, undefined, fail); }));
++        texture.flipY = false;
++        texture.wrapS = texture.wrapT = RepeatWrapping;
++        texture.anisotropy = 4;
++        if (colored) texture.colorSpace = SRGBColorSpace;
++        return texture;
++      };
++      const rough = image(part.rough);
++      Object.assign(material, { map: image(part.map, true), normalMap: image(part.bump), roughnessMap: rough, metalnessMap: rough, roughness: 1, metalness: part.metal });
++      material.color.set(0xffffff);
++    }
++    return { geometry, material };
++  });
++}
++
++/** Attend les images de ce siège : sans elles, tout son tissu brillerait comme du métal. */
++export function readySeat(name: string): Promise<unknown> {
++  if (name === 'chaise') return Promise.resolve();
++  const wait: Promise<unknown>[] = [];
++  if (!known.has(name)) {
++    known.set(name, partsOf(name as Exclude<SeatName, 'chaise'>, wait));
++    coming.set(name, Promise.all(wait));
++  }
++  return coming.get(name) ?? Promise.resolve();
++}
++
++export function createSeat(name: string): Group {
++  if (name === 'chaise') return createChair();
++  const seat = new Group();
++  // Le nom que lui donne le jeu : c'est par lui qu'on la remplace.
++  seat.name = 'chair';
++  void readySeat(name);
++  for (const { geometry, material } of known.get(name)!) {
++    const mesh = new Mesh(geometry, material);
++    mesh.castShadow = mesh.receiveShadow = true;
++    seat.add(mesh);
++  }
++  return seat;
++}
+diff --git a/apercu/salon/src/table.ts b/apercu/salon/src/table.ts
+new file mode 100644
+index 0000000..92bfdae
+--- /dev/null
++++ b/apercu/salon/src/table.ts
+@@ -0,0 +1,99 @@
++// La vraie table du jeu : sa scène, ses pièces, ses deux joueurs, sa pendule, et une partie d'exemple qu'ils rejouent sans fin.
++// Rien n'y est redessiné ; seules les lumières et le sol d'aujourd'hui sont retirés, le décor apporte les siens.
++import type { Object3D, Scene } from 'three';
++import type { Color } from 'chess.js';
++import { EXAMPLES } from '../../../src/game/examples';
++import { readPgn } from '../../../src/game/pgn';
++import { Playback } from '../../../src/game/playback';
++import { StepClock } from '../../../src/game/steps';
++import { TableClock } from '../../../src/scene/clock';
++import { createPieces } from '../../../src/scene/pieces';
++import { seatPlayers } from '../../../src/scene/players';
++import { createScene } from '../../../src/scene/scene';
++import { SeatedPlay } from '../../../src/scene/seated-play';
++import { SETTINGS } from '../../../src/scene/settings';
++
++/** Où la partie commence : l'ouverture est jouée, le roque vient. */
++const FIRST_PLY = 12;
++/** Le temps qu'on laisse voir la position finale avant de reprendre, en secondes. */
++const ENDING = 5;
++// Le même partage du temps que la page du jeu : voir `src/ui/page.ts`.
++const THINKING = 8;
++
++export class Table {
++  readonly scene: Scene;
++  private readonly clock = new TableClock();
++  private readonly game = readPgn(EXAMPLES[1]!.pgn);
++  private readonly pieces = createPieces(this.game.start);
++  readonly stage = new SeatedPlay(this.pieces);
++  readonly playback: Playback;
++  private readonly steps = new StepClock();
++  private readonly remaining: Record<Color, number> = { w: 14 * 60e3 + 22e3, b: 11 * 60e3 + 48e3 };
++  private seen: unknown;
++  private landed = false;
++  private over = 0;
++
++  constructor(model: Object3D) {
++    this.scene = createScene(this.pieces, SETTINGS.light, this.clock);
++    for (const name of ['floor', 'ambient-light', 'key-light']) this.scene.getObjectByName(name)!.removeFromParent();
++    this.stage.unhurried = true;
++    this.playback = new Playback(this.stage, this.game);
++    this.scene.add(seatPlayers(model, this.stage));
++    this.restart();
++  }
++
++  /** Remplace les deux sièges. */
++  sit(create: () => Object3D): void {
++    for (const name of ['white-seat', 'black-seat']) {
++      const seat = this.scene.getObjectByName(name)!;
++      seat.getObjectByName('chair')!.removeFromParent();
++      seat.add(create());
++    }
++  }
++
++  /** Reprend la partie où elle commence. */
++  restart(): void {
++    this.over = 0;
++    this.playback.goTo(FIRST_PLY);
++    this.playback.play();
++  }
++
++  /** Vrai quand la position finale a été assez vue. */
++  get finished(): boolean {
++    return this.over > ENDING;
++  }
++
++  /** Fait passer ce temps, en secondes ; `patient` laisse les mains chercher leur chemin aussi longtemps qu'il faut. */
++  advance(seconds: number, patient = false): void {
++    const { stage, playback } = this;
++    const began = performance.now();
++    const enough = Math.max(THINKING, 500 * seconds);
++    const late = () => !patient && performance.now() - began > enough;
++    let ready = true;
++    this.steps.each(seconds, (step) => {
++      ready &&= stage.think(late);
++      if (ready) {
++        playback.advance(step);
++        stage.live(step);
++      } else stage.breathe(step);
++    });
++    if (playback.atEnd && !playback.moving && !stage.busy) this.over += seconds;
++    this.run(seconds);
++  }
++
++  /** Vrai si quelque chose d'autre que la respiration bouge. */
++  get busy(): boolean {
++    return this.playback.moving || this.stage.busy;
++  }
++
++  /** La pendule de qui doit jouer tourne : la main qui joue, jusqu'à ce que sa pièce soit posée, puis l'autre. */
++  private run(seconds: number): void {
++    const { ply, moving } = this.playback;
++    if (ply !== this.seen) { this.seen = ply; this.landed = false; }
++    if (this.pieces.inAir.length === 0) this.landed = true;
++    const mover = ply?.color ?? 'b';
++    const running = this.playback.atEnd && !moving ? null : this.landed ? (mover === 'w' ? 'b' : 'w') : mover;
++    if (running) this.remaining[running] = Math.max(0, this.remaining[running] - 1000 * seconds);
++    this.clock.show(this.remaining, running);
++  }
++}
+diff --git a/apercu/salon/tsconfig.json b/apercu/salon/tsconfig.json
+new file mode 100644
+index 0000000..4e56327
+--- /dev/null
++++ b/apercu/salon/tsconfig.json
+@@ -0,0 +1 @@
++{ "extends": "../../tsconfig.json", "compilerOptions": { "resolveJsonModule": true }, "include": ["src"] }
