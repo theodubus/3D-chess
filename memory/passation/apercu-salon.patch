@@ -1,3 +1,17 @@
+diff --git a/apercu/salon/bake/bark.py b/apercu/salon/bake/bark.py
+new file mode 100644
+index 0000000..4dd6e07
+--- /dev/null
++++ b/apercu/salon/bake/bark.py
+@@ -0,0 +1,8 @@
++# L'écorce des bûches : « bark_brown_01 », de Poly Haven (CC0), sans ses grandes ombres ni sa couleur : python3 apercu/salon/bake/bark.py image.jpg
++import base64,io,json,sys
++import numpy as np
++from PIL import Image, ImageFilter
++im=Image.open(sys.argv[1]).convert('L').resize((512,512),Image.LANCZOS)
++a=np.asarray(im,float); low=np.asarray(im.filter(ImageFilter.GaussianBlur(40)),float); a=np.clip(128*(a/low)**1.25,0,255).astype(np.uint8)
++f=io.BytesIO(); Image.fromarray(a).resize((384,384),Image.LANCZOS).save(f,'WEBP',quality=72,method=6)
++json.dump({'image':'data:image/webp;base64,'+base64.b64encode(f.getvalue()).decode()},open('apercu/salon/baked/bark.json','w')); print(len(f.getvalue())//1000,'Ko')
 diff --git a/apercu/salon/bake/envelope.ts b/apercu/salon/bake/envelope.ts
 new file mode 100644
 index 0000000..ec34f73
@@ -37,6 +51,85 @@ index 0000000..ec34f73
 +  writeFileSync('apercu/salon/baked/envelope.json', JSON.stringify({ cell: CELL, frames, taken: [...taken].map(([key, n]) => [...key.split(',').map(Number), n]) }));
 +  console.log(frames, 'instants,', taken.size, 'cubes');
 +}
+diff --git a/apercu/salon/bake/flames.py b/apercu/salon/bake/flames.py
+new file mode 100644
+index 0000000..ab4a4b7
+--- /dev/null
++++ b/apercu/salon/bake/flames.py
+@@ -0,0 +1,73 @@
++# Simule de vraies flammes autour des bûches de chaque foyer, avec Blender (Mantaflow), et range leurs images sur une planche :
++# python apercu/salon/bake/flames.py buches [finesse] [images], depuis la racine, avec le paquet `bpy` 4.5.
++import bpy, json, math, os, shutil, sys
++import numpy as np
++bpy.utils.expose_bundled_modules()
++import openvdb as vdb
++from PIL import Image
++sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
++import mantafix # noqa
++style=sys.argv[1]; fine=int(sys.argv[2]) if len(sys.argv)>2 else 128; keep=int(sys.argv[3]) if len(sys.argv)>3 else 64
++all_=json.load(open('apercu/salon/src/hearths.json')); floor=all_['floor']; S=all_['styles'][style]; F=S['flame']
++FPS=30; WARM=int(os.environ.get('WARM',45)); FADE=28; keep*=2; W,D,H=0.84,0.34,0.70 # le volume simulé : plus large que le foyer, pour que rien ne s'y cogne
++MID=0.185
++K=4.0 # Mantaflow est réglé pour des mètres : un foyer quatre fois plus grand, joué deux fois plus vite, a les mêmes flammes.
++bpy.ops.wm.read_factory_settings(use_empty=True)
++scene=bpy.context.scene; scene.render.fps=FPS; scene.frame_start=1; scene.frame_end=WARM+keep+FADE
++scene.gravity=(0,0,-9.81)
++at=lambda x,y,z:(K*x,-K*(z-MID),K*(y-floor))
++def mesh(name,verts,faces):
++    m=bpy.data.meshes.new(name); m.from_pydata(verts,[],faces); m.update(); o=bpy.data.objects.new(name,m); scene.collection.objects.link(o); return o
++def log(l):
++    a,b=np.array(at(*l['a'])),np.array(at(*l['b'])); w=(b-a)/np.linalg.norm(b-a); u=np.cross(w,[0,0,1]); u/=np.linalg.norm(u); v=np.cross(u,w); n=14; r=K*l['r']
++    ring=lambda c:[tuple(c+r*(math.cos(t)*u+math.sin(t)*v)) for t in np.linspace(0,2*math.pi,n,endpoint=False)]
++    vs=ring(a)+ring(b); fs=[(i,(i+1)%n,n+(i+1)%n,n+i) for i in range(n)]+[tuple(range(n))[::-1],tuple(range(n,2*n))]
++    return mesh('log',vs,fs)
++def fluid(o,kind):
++    m=o.modifiers.new('f','FLUID'); m.fluid_type=kind; return {'FLOW':lambda:m.flow_settings,'EFFECTOR':lambda:m.effector_settings,'DOMAIN':lambda:m.domain_settings}[kind]()
++bpy.ops.mesh.primitive_cube_add(size=1,location=(0,0,K*(H/2-0.01))); domain=bpy.context.object; domain.scale=(K*W,K*D,K*H)
++bpy.ops.object.transform_apply(location=False,rotation=False,scale=True)
++d=fluid(domain,'DOMAIN'); d.domain_type='GAS'; d.resolution_max=fine; d.use_adaptive_domain=False
++d.use_noise=False; d.vorticity=0.12; d.alpha=0.0; d.beta=F['lift'] # la poussée vient de la chaleur seule
++d.burning_rate=F['burn']; d.flame_smoke=0.0; d.flame_vorticity=0.3; d.flame_ignition=1.5; d.flame_max_temp=3.2
++d.use_dissolve_smoke=True; d.dissolve_speed=12
++d.cfl_condition=3; d.timesteps_max=5; d.timesteps_min=1; d.time_scale=1.0
++for side in ('back','front','left','right','top','bottom'): setattr(d,f'use_collision_border_{side}',side in('bottom','back'))
++cache=os.path.abspath(f'apercu/salon/.out/fire-{style}'); shutil.rmtree(cache,ignore_errors=True); os.makedirs(cache)
++d.cache_directory=cache; d.cache_type='ALL'; d.cache_data_format='OPENVDB'; d.cache_frame_start=1; d.cache_frame_end=scene.frame_end
++for l in S['logs']:
++    o=log(l); e=fluid(o,'EFFECTOR'); e.effector_type='COLLISION'; e.surface_distance=0.2
++# Le feu naît sur le lit de braises et le long des bûches, par touffes qui s'allument et s'éteignent.
++balls=[]; rng=np.random.default_rng(5); n=9 if style!='braises' else 7
++def puff(x,y,z,r,fuel,phase,pace):
++    balls.append((x,y,z,r))
++    bpy.ops.mesh.primitive_uv_sphere_add(segments=12,ring_count=8,radius=K*r,location=at(x,y,z)); o=bpy.context.object
++    f=fluid(o,'FLOW'); f.flow_type='FIRE'; f.flow_behavior='INFLOW'; f.surface_distance=0.8; f.fuel_amount=fuel; f.temperature=1.0; f.use_initial_velocity=False
++    for k in range(1,scene.frame_end+6,5):
++        beat=0.62+0.38*math.sin(pace*k/FPS*2*math.pi+phase)+0.25*math.sin(2.7*pace*k/FPS*2*math.pi+2*phase); f.fuel_amount=max(0,fuel*beat); f.keyframe_insert('fuel_amount',frame=k)
++for i in range(n):
++    u=-1+2*(i+0.5)/n; x=F['wide']*u+rng.uniform(-.012,.012); tall=1-0.55*u*u
++    puff(x,floor+0.035,S['bed']['middle']+F['deep']*rng.uniform(-.9,.9),0.018+0.008*tall,F['fuel']*(0.5+0.5*tall),rng.uniform(0,6.3),rng.uniform(.5,1.1))
++for l in S['logs'] if F['dense'] else []:
++    a,b=np.array(l['a']),np.array(l['b']); k=max(3,int(np.linalg.norm(b-a)*F.get('dense',16)))
++    for t in np.linspace(.2,.8,k):
++        t+=rng.uniform(-.05,.05); p=a+(b-a)*t; tall=1-1.6*abs(p[0])/0.4*abs(p[0])/0.4
++        if tall>0.1: puff(p[0],p[1]+l['r']*.8,p[2],0.012+0.012*rng.uniform(0,1)*tall,F['fuel']*rng.uniform(.5,1.2)*tall,rng.uniform(0,6.3),rng.uniform(.4,1.0))
++bpy.context.view_layer.objects.active=domain; domain.select_set(True)
++print('calcul',flush=True); bpy.ops.fluid.bake_all()
++files=sorted(os.path.join(r,f) for r,_,fs in os.walk(cache) for f in fs if f.endswith('.vdb')); print(len(files),'images',files[:1],flush=True)
++if files: print([g.name for g in vdb.readAllGridMetadata(files[-1])])
++frames=[]
++for f in files[WARM::2]:
++    g=vdb.read(f,'flame'); low,high=g.evalActiveVoxelBoundingBox(); k=[int(round(fine*v/max(W,D,H))) for v in(W,D,H)]
++    a=np.zeros(k,np.float32); g.copyToArray(a); frames.append(a)
++frames=np.array(frames); print('flamme',frames.shape,frames.max())
++# Ce qui brûle dans une source même se verrait comme une boule : on l'atténue.
++nx,ny,nz=frames.shape[1:]; gx,gy,gz=np.meshgrid((np.arange(nx)+.5)/nx*W-W/2,MID-((np.arange(ny)+.5)/ny*D-D/2),floor-.01+(np.arange(nz)+.5)/nz*H,indexing='ij')
++mask=np.ones((nx,ny,nz),np.float32)
++for x,y,z,r in balls: mask=np.minimum(mask,np.clip((np.sqrt((gx-x)**2+(gy-z)**2+(gz-y)**2)/r-.8)/.9,.12,1))
++light=(np.clip(frames,0,1)**1.3*mask).sum(2)*(D/ny) # mètres de flamme que traverse le regard
++half=keep//2; loop=light[:half].copy(); over=min(FADE//2,len(light)-half)
++# Les dernières images se fondent dans celles d'avant la première : la boucle n'a pas de couture.
++for k in range(over): w=(k+1)/(over+1); loop[k]=w*light[k]+(1-w)*light[half+k]
++np.save(f'apercu/salon/.out/light-{style}.npy',loop); print('boucle',loop.shape,loop.max())
 diff --git a/apercu/salon/bake/gap.ts b/apercu/salon/bake/gap.ts
 new file mode 100644
 index 0000000..645f4a4
@@ -86,10 +179,10 @@ index 0000000..645f4a4
 +}
 diff --git a/apercu/salon/bake/light.ts b/apercu/salon/bake/light.ts
 new file mode 100644
-index 0000000..0c512ed
+index 0000000..4b0e80e
 --- /dev/null
 +++ b/apercu/salon/bake/light.ts
-@@ -0,0 +1,442 @@
+@@ -0,0 +1,440 @@
 +// Cuit la lumière du salon : l'éclairage direct de chaque lampe avec ses ombres douces, puis quatre rebonds. Chaque point de
 +// la pièce lance des rayons autour de lui ; ce qu'ils touchent, lu une fois, sert à tous les rebonds et à toutes les ambiances.
 +import { readFileSync, writeFileSync } from 'node:fs';
@@ -103,7 +196,7 @@ index 0000000..0c512ed
 +import { REST } from '../../../src/scene/seat';
 +import { TABLE } from '../../../src/scene/table';
 +import type { Mass } from '../src/kit';
-+import { MOODS, type Mood, WINDOW } from '../src/moods';
++import { CORNERS, type Mood, WINDOW, moodsOf } from '../src/moods';
 +import { ROOM, buildRoom } from '../src/room';
 +import { SEATS, type SeatName, TABLES, type TableName, createSeat, createTableModel } from '../src/props';
 +
@@ -376,12 +469,16 @@ index 0000000..0c512ed
 +}
 +if (!isMainThread) { look(workerData as Work); parentPort!.postMessage('fini'); }
 +
-+/** Cuit la pièce avec ce siège et cette table ; les couples d'après ne changent que le sol et le tapis. */
-+export async function bake(rays = '128', seat: SeatName = SEATS[0]!.name, top: TableName = TABLES[0]!.name, samples = rays === '32' ? '16' : '36') {
++/** Cuit la pièce, une fois par disposition du coin de la porte. */
++export async function bake(rays = '128', only = '', samples = '36') {
++  for (const corner of CORNERS) if (!only || only === corner.name) await one(rays, corner, samples);
++}
++
++async function one(rays: string, corner: (typeof CORNERS)[number], samples: string, seat: SeatName = SEATS[0]!.name, top: TableName = TABLES[0]!.name) {
 +  const N = Number(rays);
 +  let clock = performance.now();
 +  const lap = (what: string) => { console.log(what, ((performance.now() - clock) / 1000).toFixed(1), 's'); clock = performance.now(); };
-+  const shapes = [...buildRoom().masses.values()].map(weld);
++  const shapes = [...buildRoom(corner).masses.values()].map(weld);
 +  const lit = shapes.filter(({ mass }) => !['glow', 'flame', 'pane'].includes(mass!.kind));
 +  let first = 0;
 +  for (const shape of lit) { shape.first = first; first += shape.slot.length; }
@@ -423,7 +520,7 @@ index 0000000..0c512ed
 +  }
 +
 +  const share = <T extends Float32Array | Int32Array | Uint32Array>(Kind: { new (buffer: SharedArrayBuffer): T; BYTES_PER_ELEMENT: number }, size: number) => new Kind(new SharedArrayBuffer(size * Kind.BYTES_PER_ELEMENT));
-+  const moods = MOODS;
++  const moods = moodsOf(corner);
 +  const work: Work = { count, N, moods, room: roomIndex.length, all: share(Float32Array, all.length), index: share(Uint32Array, index.length), from: share(Float32Array, from.length), to: share(Float32Array, to.length), hits: share(Int32Array, count * N), where: share(Float32Array, 2 * count * N), open: share(Float32Array, count), samples: Number(samples), direct: moods.map(() => share(Float32Array, 4 * count)), sun: moods.map(() => share(Float32Array, 2 * count)), part: 0, parts: 4 };
 +  work.all.set(all); work.index.set(index); work.from.set(from); work.to.set(to);
 +  await Promise.all(Array.from({ length: work.parts }, (_, part) => new Promise<void>((done, fail) => {
@@ -522,22 +619,60 @@ index 0000000..0c512ed
 +    });
 +    lap(`${mood.name}, au plus ${most.toFixed(2)}`);
 +  }
-+  if (seat !== SEATS[0]!.name || top !== TABLES[0]!.name) {
-+    // Un autre siège ou une autre table ne change à l'œil que son ombre, au sol et sur le tapis : le reste de la pièce est déjà gardé.
-+    const ground = Object.fromEntries(Object.entries(room.moods).map(([name, parts]) => [name, Object.fromEntries(parts.flatMap(({ light, open }, n) => (['floor', 'rug'].includes(room.masses[n]!.kind) ? [[room.masses[n]!.kind, { light, ...(open ? { open } : {}) }]] : [])))]));
-+    writeFileSync(`apercu/salon/baked/ground-${seat}-${top}.json`, JSON.stringify(ground));
-+    return;
-+  }
-+  writeFileSync('apercu/salon/baked/room.json', JSON.stringify(room));
++  writeFileSync(`apercu/salon/baked/room-${corner.name}.json`, JSON.stringify(room));
 +  writeFileSync('apercu/salon/baked/player.json', JSON.stringify({ glb: readFileSync('src/scene/assets/player.glb').toString('base64') }));
-+  console.log('room.json', (JSON.stringify(room).length / 1e6).toFixed(2), 'Mo');
++  console.log(corner.name, (JSON.stringify(room).length / 1e6).toFixed(2), 'Mo');
 +}
+diff --git a/apercu/salon/bake/mantafix.py b/apercu/salon/bake/mantafix.py
+new file mode 100644
+index 0000000..668cba8
+--- /dev/null
++++ b/apercu/salon/bake/mantafix.py
+@@ -0,0 +1,11 @@
++# Le paquet `bpy` perd l'héritage des grilles de Mantaflow : une grille de distances n'y est plus une grille. On le lui rend.
++import ctypes, manta
++def adopt(child, *parents):
++    mro=(child,*parents,object); p=id(child)
++    for o in (mro,parents[0]): ctypes.pythonapi.Py_IncRef(ctypes.py_object(o))
++    ctypes.c_void_p.from_address(p+256).value=id(parents[0]); ctypes.c_void_p.from_address(p+344).value=id(mro)
++    ctypes.pythonapi.PyType_Modified(ctypes.py_object(child))
++adopt(manta.LevelsetGrid,manta.Grid_Real,manta.GridBase)
++adopt(manta.FlagGrid,manta.Grid_int,manta.GridBase)
++adopt(manta.MACGrid,manta.Grid_Vec3,manta.GridBase)
++for g in (manta.Grid_Real,manta.Grid_int,manta.Grid_Vec3): adopt(g,manta.GridBase)
+diff --git a/apercu/salon/bake/pack.mjs b/apercu/salon/bake/pack.mjs
+new file mode 100644
+index 0000000..8904103
+--- /dev/null
++++ b/apercu/salon/bake/pack.mjs
+@@ -0,0 +1,21 @@
++// Range les pièces cuites en un seul paquet : ce qui est pareil d'une disposition à l'autre n'y est qu'une fois, et le tout est
++// compressé. node apercu/salon/bake/pack.mjs, après « light ».
++import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
++import { gzipSync } from 'node:zlib';
++const dir = new URL('../baked/', import.meta.url);
++const [texts, ranks] = [[], new Map()];
++const rank = (text) => { if (!ranks.has(text)) { ranks.set(text, texts.length); texts.push(text); } return ranks.get(text); };
++const data = new Set(['position', 'uv', 'index', 'color', 'light', 'fire', 'sun', 'open']);
++const rooms = {};
++for (const file of readdirSync(dir).filter((name) => /^room-.*\.json$/.test(name))) {
++  const room = JSON.parse(readFileSync(new URL(file, dir), 'utf8'));
++  const thin = (part) => Object.fromEntries(Object.entries(part).map(([key, value]) => [key, data.has(key) ? rank(value) : value]));
++  rooms[file.slice(5, -5)] = { ...room, masses: room.masses.map(thin), moods: Object.fromEntries(Object.entries(room.moods).map(([mood, parts]) => [mood, parts.map(thin)])) };
++}
++// Les octets eux-mêmes, et non leur écriture en lettres : ils se compressent bien mieux.
++const raw = texts.map((text) => Buffer.from(text, 'base64'));
++const head = Buffer.from(JSON.stringify({ rooms, sizes: raw.map(({ length }) => length) }));
++const size = Buffer.alloc(4); size.writeUInt32LE(head.length);
++const packed = gzipSync(Buffer.concat([size, head, ...raw]), { level: 9 });
++writeFileSync(new URL('rooms.json', dir), JSON.stringify({ gz: packed.toString('base64') }));
++console.log('paquet', (packed.length / 1e6).toFixed(2), 'Mo', texts.length, 'morceaux');
 diff --git a/apercu/salon/bake/props.py b/apercu/salon/bake/props.py
 new file mode 100644
-index 0000000..3cbbbc1
+index 0000000..7b114be
 --- /dev/null
 +++ b/apercu/salon/bake/props.py
-@@ -0,0 +1,81 @@
+@@ -0,0 +1,86 @@
 +# Allège les sièges et les tables de Poly Haven (CC0) pour la page, les met à la taille de la scène, et vérifie que rien n'entre
 +# dans un joueur, sur toute la partie. « bake/props_get.py » d'abord.
 +import json,base64,io,os
@@ -553,6 +688,13 @@ index 0000000..3cbbbc1
 +    def fit(at,no):
 +        s=np.array([sx,sy,sz]); at=at*s; no=unit(no/s)
 +        return np.c_[-at[:,0],at[:,1],back-at[:,2]],np.c_[-no[:,0],no[:,1],-no[:,2]]
++    return fit
++def ancien(wide,deep,tall,back,sink=.0):
++    """Le fauteuil ancien : plus large et plus haut de dossier, sans lever son assise ni ses accoudoirs, où les joueurs s'appuient."""
++    def fit(at,no):
++        a,b=ANCIEN[0],np.array([0,ANCIEN[1],ANCIEN[2],tall]); k=slope(at[:,1],a,b); y=np.interp(at[:,1],a,b)
++        s=np.c_[0*k+wide,k,0*k+deep]; q=np.c_[at[:,0]*wide,y,at[:,2]*deep]; no=unit(no/s)
++        return np.c_[-q[:,0],q[:,1],back-q[:,2]],np.c_[-no[:,0],no[:,1],-no[:,2]]
 +    return fit
 +def knots(v,a,b): return np.sign(v)*np.interp(abs(v),a,b)
 +def slope(v,a,b): i=np.clip(np.searchsorted(a,abs(v),side='right')-1,0,len(a)-2); return (np.diff(b)/np.diff(a))[i]
@@ -577,12 +719,10 @@ index 0000000..3cbbbc1
 +    # Peinte en bleu à l'origine : la même usure, en noyer.
 +    a=(np.asarray(im)/255.)**2.2; l=a@[.2126,.7152,.0722]; l=np.clip((l/l.mean())**1.5,0.25,1.9)[...,None]*np.array([0.078,0.037,0.019])
 +    return Image.fromarray((np.clip(l,0,1)**(1/2.2)*255).astype(np.uint8))
++ANCIEN=np.array([0,.48,.66,1.06]),.475,.645 # le modèle : son assise, ses accoudoirs, son dossier ; puis la hauteur des deux premiers dans la scène
 +PROPS={ # nom : modèle, mise en place, taille des images, teinte
-+ 'ancien':('GreenChair_01',seat(.93,.99,.70,.597),640,None),
-+ 'capitonnee':('dining_chair_02',seat(1.0,1.015,1.0,.655),640,None),
++ 'ancien':('GreenChair_01',ancien(1.16,.77,1.20,.613),768,None),
 + 'pied':('round_wooden_table_01',pied,1024,None),
-+ 'chinoise':('chinese_tea_table',chinoise,1024,None),
-+ 'treteaux':('painted_wooden_table',treteaux,1024,walnut),
 +}
 +out={}
 +for name,(model,fit,size,tint) in PROPS.items():
@@ -725,12 +865,34 @@ index 0000000..67b342c
 +  build: { ssr: `${here}${name}.ts`, outDir: `${here}../../../apercu/salon/.out/${name}`, emptyOutDir: true, target: 'node22', minify: false, rollupOptions: { output: { entryFileNames: 'bake.mjs' } } }, ssr: { noExternal: true } });
 +const { bake } = await import(`${here}../.out/${name}/bake.mjs`);
 +await bake(...rest);
+diff --git a/apercu/salon/bake/sheets.py b/apercu/salon/bake/sheets.py
+new file mode 100644
+index 0000000..fecc937
+--- /dev/null
++++ b/apercu/salon/bake/sheets.py
+@@ -0,0 +1,16 @@
++# Range les flammes simulées sur une planche de huit images par huit : python3 apercu/salon/bake/sheets.py [feux], depuis la racine.
++import base64,io,json,sys
++import numpy as np
++from PIL import Image
++W,H,floor=0.84,0.70,0.328
++GAIN={'buches':(20,0.62),'flambee':(17,0.70),'braises':(24,0.40)} # l'éclat, et la hauteur gardée, en mètres
++for style in sys.argv[1:] or GAIN:
++    a=np.load(f'apercu/salon/.out/light-{style}.npy'); gain,tall=GAIN[style]; n,nx,nz=a.shape
++    keep=int(round(nz*tall/H)); a=a[:,:,:keep]; x=np.where(a.max((0,2))>0.002)[0]; half=min(nx//2,max(nx//2-x.min(),x.max()-nx//2)+3); a=a[:,nx//2-half:nx//2+half]
++    wide=2*half/nx*W; v=1-np.exp(-a*gain); tw=256; th=int(round(tw*tall/wide/4))*4; th=min(th,320)
++    sheet=Image.new('L',(8*tw,8*th))
++    for i in range(64):
++        im=Image.fromarray((v[i%n].T[::-1]*255).astype(np.uint8)).resize((tw,th),Image.BICUBIC); sheet.paste(im,(i%8*tw,i//8*th))
++    f=io.BytesIO(); sheet.save(f,'WEBP',quality=74,method=6)
++    json.dump(dict(image='data:image/webp;base64,'+base64.b64encode(f.getvalue()).decode(),columns=8,rows=8,fps=30,wide=round(wide,4),tall=tall,low=round(floor-.01,4)),open(f'apercu/salon/baked/flames-{style}.json','w'))
++    sheet.save(f'apercu/salon/.out/sheet-{style}.png'); print(style,a.shape,'au plus',round(float(v.max()),2),'médiane des maxima',round(float(np.median(v.max((1,2)))),2),sheet.size,len(f.getvalue())//1000,'Ko')
 diff --git a/apercu/salon/build.mjs b/apercu/salon/build.mjs
 new file mode 100644
-index 0000000..9d45249
+index 0000000..e788bfe
 --- /dev/null
 +++ b/apercu/salon/build.mjs
-@@ -0,0 +1,41 @@
+@@ -0,0 +1,39 @@
 +// Construit la page en un seul fichier, qui ne va rien chercher ailleurs : node apercu/salon/build.mjs [sortie.html]
 +import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 +import { dirname } from 'node:path';
@@ -747,7 +909,6 @@ index 0000000..9d45249
 +const three = readFileSync(`${here}../../node_modules/three/LICENSE`, 'utf8');
 +const player = readFileSync(`${here}../../src/scene/assets/player-license.txt`, 'utf8');
 +const chess = readFileSync(`${here}../../node_modules/chess.js/LICENSE`, 'utf8');
-+const fire = readFileSync(`${here}src/fire-license.txt`, 'utf8');
 +const licences = `<!--
 +Ce que cette page contient et qui vient d'ailleurs.
 +
@@ -759,11 +920,10 @@ index 0000000..9d45249
 +Meubles (cheminée, fauteuil de lecture, buffet, petite commode, guéridon, plantes, poignée de porte) : « LowPoly House Interior Pack », de Quaternius,
 +https://opengameart.org/content/lowpoly-house-interior-pack, sous CC0 1.0, recolorés :
 +https://creativecommons.org/publicdomain/zero/1.0/
-+Sièges et tables : « GreenChair_01 », « dining_chair_02 », « round_wooden_table_01 », « chinese_tea_table » et « painted_wooden_table »,
-+de Poly Haven, https://polyhaven.com, sous CC0 1.0, allégés et remis à cette taille ; la table actuelle est celle du jeu.
-+Feu : THREE.Fire, de mattatz, dans la version de @wolffo/three-fire, https://github.com/typeWolffo/THREE.Fire, réduit à ce foyer :
-+${fire}
-+Les murs, la porte, les livres, les lampes, le tapis, les tableaux et leur lumière sont faits pour cette page.
++Sièges, table et écorce des bûches : « GreenChair_01 », « round_wooden_table_01 » et « bark_brown_01 », de Poly Haven,
++https://polyhaven.com, sous CC0 1.0, allégés et remis à cette taille.
++Les flammes sont simulées pour cette page avec Blender, https://www.blender.org.
++Les murs, la porte, l'horloge, la console, la banquette, les livres, les bûches, les bougies, les lampes, le tapis, les tableaux et leur lumière sont faits pour cette page.
 +-->`.replaceAll(/--(?!>$)/g, (dashes, at) => (at === 2 ? dashes : '- -'));
 +const code = chunk.code.replaceAll('</script', '<\\/script').replaceAll('<!--', '<\\!--');
 +const html = readFileSync(`${here}page.html`, 'utf8')
@@ -774,10 +934,10 @@ index 0000000..9d45249
 +console.log(out, (Buffer.byteLength(html) / 1e6).toFixed(2), 'Mo');
 diff --git a/apercu/salon/check.mjs b/apercu/salon/check.mjs
 new file mode 100644
-index 0000000..e3dfc21
+index 0000000..10902dd
 --- /dev/null
 +++ b/apercu/salon/check.mjs
-@@ -0,0 +1,73 @@
+@@ -0,0 +1,71 @@
 +// Ouvre la page construite comme un téléphone et comme un ordinateur, touche chaque bouton, tourne au doigt, et photographie :
 +// node apercu/salon/check.mjs page.html dossier
 +import { mkdirSync, readFileSync } from 'node:fs';
@@ -826,11 +986,9 @@ index 0000000..e3dfc21
 +    await press('views', 'Feu', 2600);
 +    for (const text of await texts('blazes')) { await press('blazes', text, 900); await shot(`feu-${text}`); }
 +    await press('views', 'Loin', 2600);
-+    for (const id of ['tables', 'seats']) for (const text of (await texts(id)).reverse()) {
-+      await press(id, text, 1500);
-+      const there = await page.evaluate(() => [...['white-seat', 'black-seat'].map((name) => window.apercu.scene.getObjectByName(name).children.filter((c) => c.name === 'chair').length), window.apercu.scene.getObjectByName('table').children.filter((c) => c.name === 'table-model').length].join());
-+      if (there !== '1,1,1') fault('meubles', there);
-+      await shot(`${id}-${text}`);
++    for (const text of await texts('corners')) {
++      await press('views', 'Porte', 2400); await press('corners', text, 1500); await shot(`coin-${text}`);
++      await press('views', 'Noirs', 2400); await shot(`coin-${text}-noirs`);
 +    }
 +    await press('moods', 'Le jour', 1500);
 +    if (await page.locator('#fire').isVisible()) fault('le feu se choisit encore en plein jour');
@@ -892,7 +1050,7 @@ index 0000000..8c77f33
 +} finally { await browser.close(); server.close(); }
 diff --git a/apercu/salon/page.html b/apercu/salon/page.html
 new file mode 100644
-index 0000000..c0e511b
+index 0000000..1e74ec3
 --- /dev/null
 +++ b/apercu/salon/page.html
 @@ -0,0 +1,62 @@
@@ -901,7 +1059,7 @@ index 0000000..c0e511b
 +<head>
 +<meta charset="utf-8">
 +<title>Le salon</title>
-+<meta name="claude:search" content="Aperçu en 3D d’un petit salon vert où deux mannequins assis à une table jouent une partie d’échecs à la main, le soir ou le jour. On y compare trois feux de cheminée, deux sièges et quatre tables. Six boutons changent la vue, et on tourne autour de la table en glissant.">
++<meta name="claude:search" content="Aperçu en 3D d’un petit salon vert où deux mannequins assis à une table jouent une partie d’échecs à la main, le soir ou le jour. On y compare cinq feux de cheminée et quatre dispositions du coin de la porte. Six boutons changent la vue, et on tourne autour de la table en glissant.">
 +<meta name="viewport" content="width=device-width, initial-scale=1">
 +<!--LICENCES-->
 +<style>
@@ -937,7 +1095,8 @@ index 0000000..c0e511b
 +  body { flex-direction: row; }
 +  #panel { width: 272px; align-content: safe center; padding: 16px; gap: 14px; overflow: auto; }
 +  .row { grid-template-columns: 1fr; gap: 5px; }
-+  #tables { grid-auto-flow: row; grid-template-columns: 1fr 1fr; }
++  #corners { grid-auto-flow: row; grid-template-columns: 1fr 1fr; }
++  #blazes { grid-auto-flow: row; grid-template-columns: 1fr 1fr 1fr; }
 +  #views { grid-auto-flow: row; grid-template-columns: 1fr 1fr 1fr; }
 +}
 +@media (prefers-reduced-motion: reduce) { canvas { transition: none; } }
@@ -951,8 +1110,7 @@ index 0000000..c0e511b
 +<div id="panel">
 +  <div id="moods" role="group" aria-label="Moment de la journée"></div>
 +  <div class="row" id="fire"><span>Feu</span><div id="blazes" role="group" aria-label="Feu"></div></div>
-+  <div class="row"><span>Siège</span><div id="seats" role="group" aria-label="Siège"></div></div>
-+  <div class="row"><span>Table</span><div id="tables" role="group" aria-label="Table"></div></div>
++  <div class="row"><span>Coin</span><div id="corners" role="group" aria-label="Coin de la porte"></div></div>
 +  <div class="row"><span>Vue</span><div id="views" role="group" aria-label="Vue"></div></div>
 +</div>
 +<!--CODE-->
@@ -982,10 +1140,10 @@ index 0000000..f84c7b6
 +} finally { await browser.close(); server.close(); }
 diff --git a/apercu/salon/shots.mjs b/apercu/salon/shots.mjs
 new file mode 100644
-index 0000000..db8555b
+index 0000000..7e5444f
 --- /dev/null
 +++ b/apercu/salon/shots.mjs
-@@ -0,0 +1,36 @@
+@@ -0,0 +1,37 @@
 +// Des images de l'aperçu, côte à côte sur une planche : node apercu/salon/shots.mjs sortie.png largeur hauteur colonnes '[{"mood":"lampe","view":0},{"mood":"feu","view":{"azimuth":90,"elevation":20,"radius":1}},…]'
 +// `view` est le rang d'une vue de la page, ou une vue du jeu ; `run` fait passer autant de secondes de partie avant l'image.
 +import { writeFileSync } from 'node:fs';
@@ -1006,14 +1164,15 @@ index 0000000..db8555b
 +    const sheet = document.createElement('canvas');
 +    sheet.width = w * columns; sheet.height = h * Math.ceil(shots.length / columns);
 +    const ink = sheet.getContext('2d');
-+    let mood;
++    let mood, corner;
 +    for (const [i, s] of shots.entries()) {
 +      if (s.mood && s.mood !== mood) a.enter(mood = s.mood);
 +      if (s.run) a.run(s.run);
 +      // Un essai en passant, avant l'image : du code, où `a` est l'aperçu.
 +      if (s.fire) a.kindle(s.fire);
-+      if (s.seat || s.top) await a.furnish({ ...(s.seat ? { seat: s.seat } : {}), ...(s.top ? { top: s.top } : {}) });
++      if (s.corner && s.corner !== corner) a.arrange(corner = s.corner);
 +      if (s.try) new Function('a', s.try)(a);
++      a.camera.zoom = s.zoom ?? 1;
 +      a.shoot(w, h, typeof s.view === 'number' ? a.viewAt(s.view, w / h) : { x: 0, z: 0, ...s.view });
 +      ink.drawImage(document.querySelector('canvas'), (i % columns) * w, Math.floor(i / columns) * h, w, h);
 +    }
@@ -1045,22 +1204,39 @@ index 0000000..8ddabb2
 +}
 diff --git a/apercu/salon/src/decor.ts b/apercu/salon/src/decor.ts
 new file mode 100644
-index 0000000..054b29b
+index 0000000..cec63bf
 --- /dev/null
 +++ b/apercu/salon/src/decor.ts
-@@ -0,0 +1,562 @@
+@@ -0,0 +1,557 @@
 +// Monte le salon cuit : ses masses, ses images, sa lampe, son feu. Rien ne s'y éclaire en direct, sauf la table et les joueurs.
 +import {
 +  AdditiveBlending, BufferAttribute, BufferGeometry, type Camera, CanvasTexture, Color, CylinderGeometry, DoubleSide, Group, LatheGeometry, type Material, MathUtils, Mesh, MeshBasicMaterial, MeshStandardMaterial,
 +  CustomToneMapping, PMREMGenerator, PointLight, RepeatWrapping, SRGBColorSpace, type Scene, ShaderChunk, ShaderMaterial, SphereGeometry, SpotLight, Sprite, SpriteMaterial, type Texture, TorusGeometry, Vector2, Vector3, Vector4,
 +  type WebGLRenderer, ConeGeometry,
 +} from 'three';
-+import baked from '../baked/room.json';
++import packed from '../baked/rooms.json';
 +import { dice } from './kit';
-+import { Flames } from './fire';
-+import { BLAZES, type Blaze, HEARTH, LAMPS, MOODS, type Mood, NOOK, WINDOW } from './moods';
-+import { SEATS, type SeatName, TABLES, type TableName, groundOf } from './props';
++import { Hearth } from './hearth';
++import { BLAZES, type Blaze, CORNERS, type Corner, HEARTH, MOODS, type Mood, NOOK, WINDOW, lampsOf } from './moods';
 +import { ROOM } from './bounds';
++
++/** La pièce cuite, une fois par disposition du coin de la porte ; `bake/pack.mjs` les range ensemble. */
++interface Baked { grid: number; masses: { side: string; kind: string; count: number; position: ArrayBuffer; uv: ArrayBuffer; index: ArrayBuffer }[]; moods: Record<string, { color: ArrayBuffer; light: ArrayBuffer; fire: ArrayBuffer; sun?: ArrayBuffer; open?: ArrayBuffer }[]> }
++let rooms: Record<string, Baked> = {};
++/** À attendre avant de monter le salon. */
++export async function openRooms(): Promise<void> {
++  const stream = new Blob([Uint8Array.from(atob(packed.gz), (c) => c.charCodeAt(0))]).stream().pipeThrough(new DecompressionStream('gzip'));
++  const whole = await new Response(stream).arrayBuffer();
++  const long = new DataView(whole).getUint32(0, true);
++  const head = JSON.parse(new TextDecoder().decode(new Uint8Array(whole, 4, long))) as { rooms: Record<string, unknown>; sizes: number[] };
++  let at = 4 + long;
++  const parts = head.sizes.map((size) => whole.slice(at, (at += size)));
++  const data = ['position', 'uv', 'index', 'color', 'light', 'fire', 'sun', 'open'];
++  const thaw = (part: Record<string, unknown>) => Object.fromEntries(Object.entries(part).map(([key, value]) => [key, data.includes(key) ? parts[value as number] : value]));
++  rooms = Object.fromEntries(Object.entries(head.rooms as Record<string, { masses: Record<string, unknown>[]; moods: Record<string, Record<string, unknown>[]> }>).map(([name, room]) => [name, { ...room, masses: room.masses.map(thaw), moods: Object.fromEntries(Object.entries(room.moods).map(([mood, list]) => [mood, list.map(thaw)])) } as unknown as Baked]));
++}
++/** Ce qu'un octet garde de lumière : voir `bake/light.ts`. */
++const RANGE = 4;
 +
 +/**
 + * La pellicule : AgX, qui garde leur nuance aux ombres et ne brûle pas une lampe, un peu plus contrastée et colorée. Elle se
@@ -1071,13 +1247,6 @@ index 0000000..054b29b
 +    vec3 film = pow(AgXToneMapping(color), vec3(1.2)) * 1.11;
 +    return clamp(mix(vec3(dot(film, vec3(0.2126, 0.7152, 0.0722))), film, 1.1), 0.0, 1.0);
 +  }`);
-+
-+const bytes = (text: string): ArrayBuffer => {
-+  const raw = atob(text);
-+  const out = new Uint8Array(raw.length);
-+  for (let i = 0; i < raw.length; i += 1) out[i] = raw.charCodeAt(i);
-+  return out.buffer;
-+};
 +
 +function picture(width: number, height: number, draw: (pen: CanvasRenderingContext2D) => void, tile = false): CanvasTexture {
 +  const sheet = document.createElement('canvas');
@@ -1289,7 +1458,7 @@ index 0000000..054b29b
 +  walls: 'float veil = lid * smoothstep(HEIGHT - 0.6, HEIGHT - 0.03, vAt.y);',
 +};
 +const FIRE = 'ember';
-+const fill = (code: string) => Object.entries({ APRON: ROOM.apron, HEIGHT: ROOM.height, WALL_X: ROOM.x, WALL_Z: ROOM.z, RANGE: baked.range, FIRE_X: HEARTH.front, PANE_Z: -ROOM.z, PANE_X: WINDOW.x, NOOK_X: NOOK.x + 0.1, NOOK_Z: NOOK.z - 0.1, HALF_W: WINDOW.width / 2 - 0.0325, HALF_H: WINDOW.height / 2 - 0.0325, PANE_Y: WINDOW.low + WINDOW.height / 2 })
++const fill = (code: string) => Object.entries({ APRON: ROOM.apron, HEIGHT: ROOM.height, WALL_X: ROOM.x, WALL_Z: ROOM.z, RANGE, FIRE_X: HEARTH.front, PANE_Z: -ROOM.z, PANE_X: WINDOW.x, NOOK_X: NOOK.x + 0.1, NOOK_Z: NOOK.z - 0.1, HALF_W: WINDOW.width / 2 - 0.0325, HALF_H: WINDOW.height / 2 - 0.0325, PANE_Y: WINDOW.low + WINDOW.height / 2 })
 +  .reduce((text, [name, value]) => text.replaceAll(name, value.toFixed(3)), code).replaceAll('FIRE', FIRE);
 +
 +/**
@@ -1356,52 +1525,74 @@ index 0000000..054b29b
 +export class Salon {
 +  readonly group = new Group();
 +  readonly spot = new SpotLight();
-+  private readonly meshes: { mesh: Mesh<BufferGeometry, MeshBasicMaterial>; kind: string; side: Side }[] = [];
++  private readonly walls = new Group();
++  private baked!: Baked;
++  private meshes: { mesh: Mesh<BufferGeometry, MeshBasicMaterial>; kind: string; side: Side }[] = [];
 +  private readonly maps = { floor: planks(), paper: paper(), art: gallery(), shade: shade() } as Record<string, Texture>;
-+  private readonly own: Record<string, Own> = {};
++  private own: Record<string, Own> = {};
++  private readonly rugs = new Map<string, { rug: Texture; pane: Texture }>();
 +  private readonly fades = Object.fromEntries((['base', 'west', 'north', 'east', 'south', 'nook', 'lamp'] as const).map((side) => [side, { value: 1 }])) as Record<Side, Fade>;
 +  private readonly lamp = new Group();
 +  private readonly inside = new MeshBasicMaterial({ side: DoubleSide });
 +  private readonly bulb = new MeshBasicMaterial();
 +  private readonly air = new Mesh();
-+  private readonly flames = new Flames(this.fades.west);
-+  private readonly coals = dissolving(new MeshBasicMaterial(), this.fades.west);
++  readonly hearth = new Hearth(this.fades.west);
 +  /** Une lueur par lampe, et celle du feu ; chacune s'efface avec son mur. */
-+  private readonly halos: { sprite: Sprite; at: Vector3; side: Side; fire: boolean }[] = [];
++  private readonly halos: { sprite: Sprite; at: Vector3; side: Side; fire: boolean; name: string }[] = [];
 +  private readonly rims = MOODS[0]!.rims.map(() => new PointLight());
 +  private readonly enamel = dissolving(new MeshStandardMaterial({ roughness: 0.35, side: DoubleSide }), this.fades.lamp);
 +  mood: Mood = MOODS[0]!;
 +  blaze: Blaze = BLAZES[1]!;
-+  private seat: SeatName = SEATS[0]!.name;
-+  private top: TableName = TABLES[0]!.name;
++  corner: Corner = CORNERS[0]!;
 +
 +  constructor(private readonly renderer: WebGLRenderer, private readonly scene: Scene) {
++    this.group.add(this.walls, this.hearth);
++    this.raise();
++    this.hang();
++    const air = glare();
++    const at = lampsOf(this.corner);
++    const sides: [string, readonly number[], number, Side, boolean][] = [
++      ['mantelNorth', at.mantelNorth, 0.6, 'west', false], ['mantelSouth', at.mantelSouth, 0.6, 'west', false], ['floor', at.floor, 1.1, 'nook', false], ['chest', at.chest, 0.95, 'east', false], ['dresser', at.dresser, 0.95, 'south', false],
++      ['fire', [HEARTH.front, 0.52, 0], 1.7, 'west', true],
++    ];
++    for (const [name, at, width, side, fire] of sides) {
++      const sprite = new Sprite(new SpriteMaterial({ map: air, blending: AdditiveBlending, transparent: true, depthWrite: false }));
++      sprite.scale.setScalar(width);
++      this.halos.push({ sprite, at: new Vector3(...at), side, fire, name });
++      this.group.add(sprite);
++    }
++    scene.add(this.group, this.spot, this.spot.target, ...this.rims);
++  }
++
++  /** Monte les murs et les meubles de cette disposition, à la place des précédents. */
++  private raise(): void {
++    for (const { mesh } of this.meshes) { mesh.geometry.dispose(); mesh.material.dispose(); }
++    this.walls.clear();
++    this.meshes = [];
++    this.own = {};
++    this.baked = rooms[this.corner.name]!;
++    const { baked } = this;
 +    for (const { side, kind, count, position, uv, index } of baked.masses) {
 +      const geometry = new BufferGeometry();
-+      geometry.setAttribute('position', new BufferAttribute(Float32Array.from(new Int16Array(bytes(position)), (value) => value / baked.grid), 3));
-+      if (uv) geometry.setAttribute('uv', new BufferAttribute(new Float32Array(bytes(uv)), 2));
-+      geometry.setIndex(new BufferAttribute(count > 65535 ? new Uint32Array(bytes(index)) : new Uint16Array(bytes(index)), 1));
++      geometry.setAttribute('position', new BufferAttribute(Float32Array.from(new Int16Array(position), (value) => value / baked.grid), 3));
++      if (uv.byteLength) geometry.setAttribute('uv', new BufferAttribute(new Float32Array(uv), 2));
++      geometry.setIndex(new BufferAttribute(count > 65535 ? new Uint32Array(index) : new Uint16Array(index), 1));
 +      const fade = this.fades[side as Side];
 +      const plain = ['glow', 'flame', 'pane'].includes(kind);
 +      const material = plain ? dissolving(new MeshBasicMaterial({ side: DoubleSide, map: kind === 'glow' || kind === 'flame' ? this.maps.shade! : null }), fade) : surface(kind, this.maps[kind], fade);
 +      const mesh = new Mesh(geometry, material);
 +      this.meshes.push({ mesh, kind, side: side as Side });
-+      this.group.add(mesh);
++      this.walls.add(mesh);
 +    }
-+    this.hang();
-+    this.light();
-+    const air = glare();
-+    const sides: [readonly number[], number, Side, boolean][] = [
-+      [LAMPS.mantelNorth, 0.6, 'west', false], [LAMPS.mantelSouth, 0.6, 'west', false], [LAMPS.floor, 1.1, 'nook', false], [LAMPS.chest, 0.95, 'east', false], [LAMPS.dresser, 0.95, 'south', false],
-+      [[HEARTH.front, 0.52, 0], 1.7, 'west', true],
-+    ];
-+    for (const [at, width, side, fire] of sides) {
-+      const sprite = new Sprite(new SpriteMaterial({ map: air, blending: AdditiveBlending, transparent: true, depthWrite: false }));
-+      sprite.scale.setScalar(width);
-+      this.halos.push({ sprite, at: new Vector3(...at), side, fire });
-+      this.group.add(sprite);
-+    }
-+    scene.add(this.group, this.spot, this.spot.target, ...this.rims);
++  }
++
++  /** Change le coin de la porte : sa porte, ses meubles, et toute la lumière de la pièce avec eux. */
++  arrange(corner: Corner): void {
++    this.corner = corner;
++    this.raise();
++    const at = lampsOf(corner) as Record<string, readonly number[]>;
++    for (const halo of this.halos) if (at[halo.name]) halo.at.set(...(at[halo.name] as [number, number, number]));
++    this.enter(this.mood);
 +  }
 +
 +  /** La suspension : son abat-jour, son ampoule, et l'air éclairé dessous. */
@@ -1442,29 +1633,15 @@ index 0000000..054b29b
 +    this.spot.shadow.radius = 2.5;
 +  }
 +
-+  /** Les flammes, et les braises dessous. */
-+  private light(): void {
-+    this.group.add(this.flames);
-+    const roll = dice(3);
-+    const at: number[] = [];
-+    const ember = new SphereGeometry(1, 9, 6).toNonIndexed().getAttribute('position');
-+    for (let n = 0; n < 70; n += 1) {
-+      const [x, y, z, r] = [0.2 - ROOM.x + roll(-0.045, 0.05), HEARTH.low + 0.008, roll(-0.2, 0.2), roll(0.006, 0.014)];
-+      for (let i = 0; i < ember.count; i += 1) at.push(x + r * ember.getX(i), y + 0.7 * r * ember.getY(i), z + r * ember.getZ(i));
-+    }
-+    const heap = new BufferGeometry();
-+    heap.setAttribute('position', new BufferAttribute(new Float32Array(at), 3));
-+    const mesh = new Mesh(heap, this.coals);
-+    this.meshes.push({ mesh: mesh as never, kind: 'coals', side: 'west' });
-+    this.group.add(mesh);
-+  }
-+
 +  /** Ce que l'ambiance a en propre, lu une fois : ses images, et la lumière cuite de chaque masse. */
 +  private read(mood: Mood): Own {
-+    const parts = (baked.moods as unknown as Record<string, { color: string; light: string; fire: string; sun?: string; open?: string }[]>)[mood.name]!;
-+    const channel = (text: string, size: number) => new BufferAttribute(new Uint8Array(bytes(text)), size, true);
++    const { baked } = this;
++    const parts = baked.moods[mood.name]!;
++    const images = this.rugs.get(mood.name) ?? { rug: rug(mood), pane: outside(mood) };
++    this.rugs.set(mood.name, images);
++    const channel = (data: ArrayBuffer, size: number) => new BufferAttribute(new Uint8Array(data), size, true);
 +    return {
-+      rug: rug(mood), pane: outside(mood),
++      ...images,
 +      baked: parts.map(({ color, light, fire, sun: clear, open }, n) => ({
 +        // L'image du tapis porte ses couleurs : celles des points n'y ajoutent rien.
 +        color: baked.masses[n]!.kind === 'rug' ? new BufferAttribute(new Uint8Array(3 * baked.masses[n]!.count).fill(255), 3, true) : channel(color, 3),
@@ -1476,14 +1653,13 @@ index 0000000..054b29b
 +  enter(mood: Mood): void {
 +    this.mood = mood;
 +    const own = this.own[mood.name] ??= this.read(mood);
-+    baked.masses.forEach(({ kind }, n) => {
++    this.baked.masses.forEach(({ kind }, n) => {
 +      const { mesh } = this.meshes[n]!;
 +      if (kind === 'glow' || kind === 'flame') return;
 +      if (kind === 'pane') { mesh.material.map = own.pane; mesh.material.color.setScalar(mood.glow.pane); return; }
 +      for (const [name, values] of Object.entries(own.baked[n]!)) mesh.geometry.setAttribute(name, values);
 +      if (kind === 'rug') mesh.material.map = own.rug;
 +    });
-+    this.ground();
 +    const { hanging } = mood;
 +    this.spot.color.set(hanging.color);
 +    this.spot.intensity = hanging.power;
@@ -1518,13 +1694,6 @@ index 0000000..054b29b
 +    this.scene.environmentIntensity = mood.ambient;
 +  }
 +
-+  /** Pose au sol l'ombre de ce siège et de cette table : la seule lumière cuite qui change avec eux. */
-+  furnish(seat: SeatName, top: TableName): void {
-+    this.seat = seat;
-+    this.top = top;
-+    this.ground();
-+  }
-+
 +  /** Allume ce feu : les lampes baissent quand il monte, et la pièce qui se reflète dans la table change avec eux. */
 +  kindle(blaze: Blaze): void {
 +    this.blaze = blaze;
@@ -1534,26 +1703,11 @@ index 0000000..054b29b
 +    lamps.value = dimmed;
 +    flame.value = mood.day ? 0 : blaze.light;
 +    shine.fire.value = mood.day ? 0 : 6.5;
-+    this.flames.kindle(blaze);
++    this.hearth.kindle(blaze);
 +    for (const { mesh, kind } of this.meshes) if (kind === 'glow' || kind === 'flame') mesh.material.color.setScalar(mood.glow.shade * (mood.day ? 1 : 0.55 + 0.45 * dimmed));
 +    for (const { sprite, fire } of this.halos) sprite.material.color.set(fire ? 0xff8a3c : 0xffc98a).multiplyScalar(mood.glow.halo * (fire ? 0.9 * Math.sqrt(blaze.light) : dimmed));
 +    this.scene.environment?.dispose();
 +    this.scene.environment = this.reflect();
-+  }
-+
-+  private ground(): void {
-+    const parts = groundOf(this.seat, this.top)?.[this.mood.name];
-+    baked.masses.forEach(({ kind }, n) => {
-+      if (kind !== 'floor' && kind !== 'rug') return;
-+      const own = this.own[this.mood.name]?.baked[n];
-+      const part = parts?.[kind];
-+      const { geometry } = this.meshes[n]!.mesh;
-+      const channel = (text: string, size: number) => new BufferAttribute(new Uint8Array(bytes(text)), size, true);
-+      if (part) {
-+        geometry.setAttribute('light', channel(part.light, 3));
-+        if (part.open) geometry.setAttribute('open', channel(part.open, 4));
-+      } else if (own) for (const name of ['light', 'open']) if (own[name]) geometry.setAttribute(name, own[name]);
-+    });
 +  }
 +
 +  /** Ce que la pièce renvoie sur la table et les joueurs : elle-même, photographiée depuis l'échiquier. */
@@ -1562,7 +1716,7 @@ index 0000000..054b29b
 +    const parent = this.group.parent;
 +    this.lamp.visible = false;
 +    for (const { sprite } of this.halos) sprite.visible = false;
-+    this.flames.visible = false;
++    this.hearth.visible = false;
 +    alone.background = new Color(this.mood.background);
 +    alone.environment = null;
 +    alone.add(this.group);
@@ -1570,6 +1724,7 @@ index 0000000..054b29b
 +    const { texture } = maker.fromScene(alone, 0.02, 0.05, 20, { position: new Vector3(0, 1.05, 0) });
 +    parent?.add(this.group);
 +    this.lamp.visible = true;
++    this.hearth.visible = true;
 +    maker.dispose();
 +    return texture;
 +  }
@@ -1590,7 +1745,7 @@ index 0000000..054b29b
 +      fade.value = Math.max(0, Math.min(1, fade.value + (on ? 1 : -1) * seconds * 3.5));
 +    }
 +    // De jour, les flammes des bougies sont les seules choses à ne plus être là.
-+    for (const { mesh, kind, side } of this.meshes) mesh.visible = this.fades[side].value > 0 && !(this.mood.day && (kind === 'coals' || kind === 'flame'));
++    for (const { mesh, kind, side } of this.meshes) mesh.visible = this.fades[side].value > 0 && !(this.mood.day && kind === 'flame');
 +    this.lamp.visible = this.fades.lamp.value > 0;
 +    shown.value.set(this.fades.west.value, this.fades.east.value, this.fades.north.value, this.fades.south.value);
 +    nook.value = this.fades.nook.value;
@@ -1602,168 +1757,453 @@ index 0000000..054b29b
 +      sprite.position.copy(camera.position).sub(at).normalize().multiplyScalar(0.3).add(at);
 +    }
 +    const { day, rims } = this.mood;
-+    const { light, lamps: dimmed, waver, pace, coals } = this.blaze;
++    const { light, lamps: dimmed, waver, pace } = this.blaze;
 +    const beat = 1 + waver * (0.1 * Math.sin(time * 3.7 * pace) + 0.07 * Math.sin(time * 9.1 * pace + 1) + 0.05 * Math.sin(time * 14.3 * pace + 2));
 +    flame.value = day ? 0 : light * beat;
 +    rims.forEach(({ power, fire: burns }, rank) => { this.rims[rank]!.intensity = power * (day ? 1 : burns ? light * beat : 0.4 + 0.6 * dimmed); });
-+    this.flames.visible = this.fades.west.value > 0 && !day;
-+    this.flames.burn(time, beat);
-+    this.coals.color.setRGB(1, 0.1, 0.01).multiplyScalar((0.2 + 0.35 * beat) * coals);
++    this.hearth.visible = this.fades.west.value > 0;
++    this.hearth.burn(time, beat, !day, this.renderer.domElement.height, camera);
 +  }
 +}
-diff --git a/apercu/salon/src/fire-license.txt b/apercu/salon/src/fire-license.txt
+diff --git a/apercu/salon/src/hearth.ts b/apercu/salon/src/hearth.ts
 new file mode 100644
-index 0000000..9dfc17b
+index 0000000..0507470
 --- /dev/null
-+++ b/apercu/salon/src/fire-license.txt
-@@ -0,0 +1,21 @@
-+The MIT License (MIT)
++++ b/apercu/salon/src/hearth.ts
+@@ -0,0 +1,396 @@
++// Le foyer : pour chaque feu, ses bûches, ses braises et ses flammes. Les flammes des trois feux de bois viennent d'une vraie
++// simulation autour de ces mêmes bûches (`bake/flames.py`), jouée en images ; l'ancien feu est celui de la première page.
++import {
++  AdditiveBlending, BufferAttribute, BufferGeometry, type Camera, DoubleSide, Group, LinearFilter, Mesh, PlaneGeometry, Points, RepeatWrapping, ShaderMaterial, type Texture, TextureLoader, Vector3,
++} from 'three';
++import bark from '../baked/bark.json';
++import { ROOM } from './bounds';
++import hearths from './hearths.json';
++import { dice } from './kit';
++import { type Blaze, HEARTH, type Vec } from './moods';
 +
-+Copyright (c) 2015 typeWolffo
++interface Log { a: number[]; b: number[]; r: number; seed: number; split?: number }
++interface Sheet { image: string; columns: number; rows: number; fps: number; wide: number; tall: number; low: number }
++const sheets = import.meta.glob<{ default: Sheet }>('../baked/flames-*.json', { eager: true });
++const styles = hearths.styles as Record<string, { logs: Log[]; bed: { wide: number; deep: number; high: number; middle: number } }>;
++const FLOOR = hearths.floor;
 +
-+Permission is hereby granted, free of charge, to any person obtaining a copy
-+of this software and associated documentation files (the "Software"), to deal
-+in the Software without restriction, including without limitation the rights
-+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-+copies of the Software, and to permit persons to whom the Software is
-+furnished to do so, subject to the following conditions:
++/** Les trois bûches fines du premier feu, là où elles étaient. */
++const FIRST: Log[] = ([[-0.02, 0.36, 0.156, 0.06, 0.5], [0.03, 0.36, 0.246, -0.05, 0.46], [0, 0.415, 0.201, 0.34, 0.42]] as const).map(([x, y, z, roll, long], seed) => {
++  const [dx, dy] = [(Math.cos(roll) * long) / 2, (Math.sin(roll) * long) / 2];
++  return { a: [x - dx, y - dy, z], b: [x + dx, y + dy, z], r: 0.03, seed: 40 + seed };
++});
++/** Des bûches rangées derrière les bougies, qui ne brûlent pas. */
++const STACK: Log[] = [
++  { a: [-0.27, 0.372, 0.112], b: [0.26, 0.372, 0.11], r: 0.044, seed: 51 }, { a: [-0.25, 0.362, 0.19], b: [0.25, 0.362, 0.186], r: 0.034, seed: 57 },
++  { a: [-0.24, 0.442, 0.14], b: [0.27, 0.44, 0.136], r: 0.037, seed: 63 },
++];
++/** Les bougies : où, leur rayon, leur hauteur. */
++const CANDLES = [[-0.3, 0.2, 0.026, 0.2], [-0.225, 0.25, 0.03, 0.12], [-0.135, 0.262, 0.024, 0.075], [0.0, 0.25, 0.034, 0.1], [0.125, 0.262, 0.026, 0.062], [0.215, 0.25, 0.03, 0.15], [0.3, 0.2, 0.027, 0.225], [-0.335, 0.262, 0.022, 0.06], [0.305, 0.268, 0.022, 0.08]] as const;
 +
-+The above copyright notice and this permission notice shall be included in all
-+copies or substantial portions of the Software.
++/** Ce que la matière sait de chaque point : 0 l'écorce, 1 le bois coupé, 2 le fer, 3 le laiton, 4 la cire, 5 les braises. */
++class Heap {
++  private readonly at: number[] = [];
++  private readonly uv: number[] = [];
++  private readonly kind: number[] = [];
++  private readonly index: number[] = [];
 +
-+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-+SOFTWARE.
-diff --git a/apercu/salon/src/fire.ts b/apercu/salon/src/fire.ts
-new file mode 100644
-index 0000000..c990475
---- /dev/null
-+++ b/apercu/salon/src/fire.ts
-@@ -0,0 +1,123 @@
-+// Le feu : des flammes en volume, traversées pas à pas par le regard. Repris de THREE.Fire, de mattatz, dans sa version de
-+// @wolffo/three-fire 1.4.0 (MIT, `fire-license.txt`), réduit à ce foyer. La palette est peinte ici.
-+import { AdditiveBlending, BoxGeometry, CanvasTexture, Group, LinearFilter, Matrix4, Mesh, ShaderMaterial, Vector3 } from 'three';
-+import { type Blaze, HEARTH } from './moods';
-+
-+/** Du cœur au bord, de bas en haut : ce que vaut la flamme à cette distance de son axe, à cette hauteur. */
-+function palette(): CanvasTexture {
-+  const [wide, tall] = [64, 128];
-+  const sheet = document.createElement('canvas');
-+  Object.assign(sheet, { width: wide, height: tall });
-+  const pen = sheet.getContext('2d')!;
-+  const image = pen.createImageData(wide, tall);
-+  const ramp = [[0, 0, 0, 0], [0.12, 40, 4, 0], [0.34, 176, 40, 4], [0.6, 246, 120, 20], [0.85, 255, 196, 84], [1, 255, 232, 168]] as const;
-+  for (let y = 0; y < tall; y += 1) for (let x = 0; x < wide; x += 1) {
-+    const [r, h] = [x / (wide - 1), 1 - y / (tall - 1)];
-+    const heat = Math.max(0, Math.min(1, 1.12 * (1 - 0.92 * h ** 0.85 - 1.05 * r ** 1.7)));
-+    const n = Math.max(1, ramp.findIndex(([at]) => at >= heat));
-+    const [low, high] = [ramp[n - 1]!, ramp[n]!];
-+    const share = (heat - low[0]) / (high[0] - low[0]);
-+    for (let k = 0; k < 3; k += 1) image.data[4 * (y * wide + x) + k] = low[k + 1]! + share * (high[k + 1]! - low[k + 1]!);
-+    image.data[4 * (y * wide + x) + 3] = 255;
++  private grid(nu: number, nv: number, kindAt: (i: number, j: number) => number, point: (u: number, v: number) => Vec, uv: (u: number, v: number) => [number, number]): void {
++    const first = this.kind.length;
++    for (let j = 0; j <= nv; j += 1) for (let i = 0; i <= nu; i += 1) { this.at.push(...point(i / nu, j / nv)); this.uv.push(...uv(i / nu, j / nv)); this.kind.push(kindAt(i, j)); }
++    for (let j = 0; j < nv; j += 1) for (let i = 0; i < nu; i += 1) { const a = first + j * (nu + 1) + i; this.index.push(a, a + 1, a + nu + 1, a + 1, a + nu + 2, a + nu + 1); }
 +  }
-+  pen.putImageData(image, 0, 0);
-+  const texture = new CanvasTexture(sheet);
-+  texture.minFilter = texture.magFilter = LinearFilter;
-+  texture.generateMipmaps = false;
-+  return texture;
-+}
 +
-+const VERTEX = 'varying vec3 vAt; void main() { vAt = (modelMatrix * vec4(position, 1.0)).xyz; gl_Position = projectionMatrix * viewMatrix * vec4(vAt, 1.0); }';
-+const FRAGMENT = `
-+  varying vec3 vAt;
-+  uniform float time, seed, magnitude, power, fade; uniform mat4 inside; uniform vec3 size; uniform vec4 grain; uniform sampler2D palette;
-+  // Bruit simplex d'Ashima Arts et Stefan Gustavson (MIT).
-+  vec3 mod289(vec3 x) { return x - floor(x * (1.0 / 289.0)) * 289.0; }
-+  vec4 mod289(vec4 x) { return x - floor(x * (1.0 / 289.0)) * 289.0; }
-+  vec4 permute(vec4 x) { return mod289(((x * 34.0) + 1.0) * x); }
-+  float snoise(vec3 v) {
-+    const vec2 C = vec2(1.0 / 6.0, 1.0 / 3.0); const vec4 D = vec4(0.0, 0.5, 1.0, 2.0);
-+    vec3 i = floor(v + dot(v, C.yyy)); vec3 x0 = v - i + dot(i, C.xxx);
-+    vec3 g = step(x0.yzx, x0.xyz); vec3 l = 1.0 - g; vec3 i1 = min(g.xyz, l.zxy); vec3 i2 = max(g.xyz, l.zxy);
-+    vec3 x1 = x0 - i1 + C.xxx; vec3 x2 = x0 - i2 + C.yyy; vec3 x3 = x0 - D.yyy;
-+    i = mod289(i);
-+    vec4 p = permute(permute(permute(i.z + vec4(0.0, i1.z, i2.z, 1.0)) + i.y + vec4(0.0, i1.y, i2.y, 1.0)) + i.x + vec4(0.0, i1.x, i2.x, 1.0));
-+    vec3 ns = 0.142857142857 * D.wyz - D.xzx;
-+    vec4 j = p - 49.0 * floor(p * ns.z * ns.z); vec4 x_ = floor(j * ns.z); vec4 y_ = floor(j - 7.0 * x_);
-+    vec4 x = x_ * ns.x + ns.yyyy; vec4 y = y_ * ns.x + ns.yyyy; vec4 h = 1.0 - abs(x) - abs(y);
-+    vec4 b0 = vec4(x.xy, y.xy); vec4 b1 = vec4(x.zw, y.zw); vec4 s0 = floor(b0) * 2.0 + 1.0; vec4 s1 = floor(b1) * 2.0 + 1.0; vec4 sh = -step(h, vec4(0.0));
-+    vec4 a0 = b0.xzyw + s0.xzyw * sh.xxyy; vec4 a1 = b1.xzyw + s1.xzyw * sh.zzww;
-+    vec3 p0 = vec3(a0.xy, h.x); vec3 p1 = vec3(a0.zw, h.y); vec3 p2 = vec3(a1.xy, h.z); vec3 p3 = vec3(a1.zw, h.w);
-+    vec4 norm = 1.79284291400159 - 0.85373472095314 * vec4(dot(p0, p0), dot(p1, p1), dot(p2, p2), dot(p3, p3));
-+    p0 *= norm.x; p1 *= norm.y; p2 *= norm.z; p3 *= norm.w;
-+    vec4 m = max(0.6 - vec4(dot(x0, x0), dot(x1, x1), dot(x2, x2), dot(x3, x3)), 0.0); m = m * m;
-+    return 42.0 * dot(m * m, vec4(dot(p0, x0), dot(p1, x1), dot(p2, x2), dot(p3, x3)));
++  /** Une bûche : jamais tout à fait ronde, un peu courbe, souvent fendue d'un côté. */
++  log({ a, b, r, seed, split }: Log): void {
++    const roll = dice(seed * 7919);
++    const [from, to] = [new Vector3(...(a as Vec)), new Vector3(...(b as Vec))];
++    const along = to.clone().sub(from);
++    const long = along.length();
++    const way = along.clone().normalize();
++    const side = new Vector3(0, 1, 0).cross(way).normalize();
++    const up = way.clone().cross(side);
++    const waves = Array.from({ length: 4 }, (_, n) => [n + 2, roll(0, 7), roll(0.012, 0.04), roll(2, 9), roll(0, 7)] as const);
++    const face = split ?? (roll() < 0.6 ? roll(0.2, 2.9) : undefined);
++    const flat = roll(0.35, 0.6);
++    const bow = roll(-0.006, 0.006);
++    const radius = (turn: number, v: number): [number, boolean] => {
++      const round = r * (0.97 + 0.05 * v + waves.reduce((sum, [n, phase, size, pitch, shift]) => sum + size * Math.sin(n * turn + phase + 0.6 * Math.sin(pitch * v + shift)), 0));
++      if (face === undefined) return [round, false];
++      const cos = Math.cos(turn - face);
++      const cut = cos > 0 ? (flat * r * (1 + 0.06 * Math.sin(11 * v + seed))) / cos : Infinity;
++      return [Math.min(round, cut), cut < round];
++    };
++    const place = (turn: number, v: number, share = 1): Vec => {
++      const far = radius(turn, v)[0] * share;
++      const p = from.clone().addScaledVector(along, v).addScaledVector(side, far * Math.cos(turn)).addScaledVector(up, far * Math.sin(turn) + bow * Math.sin(Math.PI * v));
++      return [p.x, p.y, p.z];
++    };
++    const nu = 30;
++    this.grid(nu, 18, (i, j) => (radius((2 * Math.PI * i) / nu, j / 18)[1] ? 1 : 0), (u, v) => place(2 * Math.PI * u, v), (u, v) => [(u * 2 * Math.PI * r) / 0.28 + seed * 0.37, (v * long) / 0.28]);
++    for (const end of [0, 1]) this.grid(nu, 3, () => 1, (u, v) => place((end ? 1 : -1) * 2 * Math.PI * u, end, 1 - v), (_, v) => [0, 10 + (1 - v)]);
 +  }
-+  float turbulence(vec3 p) { return abs(snoise(p)) + 0.5 * abs(snoise(2.0 * p)) + 0.25 * abs(snoise(4.0 * p)); }
-+  vec3 flameAt(vec3 p) {
-+    vec2 st = vec2(length(p.xz), p.y);
-+    if (st.x >= 1.0 || st.y <= 0.0 || st.y >= 1.0) return vec3(0.0);
-+    p.y -= (seed + time) * grain.w;
-+    st.y += sqrt(st.y) * magnitude * turbulence(p * grain.xyz);
-+    return st.y >= 1.0 ? vec3(0.0) : texture2D(palette, st).rgb;
++
++  /** Un volume de révolution debout, décrit par son profil. */
++  turned(profile: [number, number][], [x, y, z]: Vec, kind: number): void {
++    this.grid(20, profile.length - 1, () => kind, (u, v) => {
++      const [r, h] = profile[Math.round(v * (profile.length - 1))]!;
++      return [x - r * Math.cos(2 * Math.PI * u), y + h, z + r * Math.sin(2 * Math.PI * u)];
++    }, (_, v) => [0, profile.at(-1)![1] - profile[Math.round(v * (profile.length - 1))]![1]]);
 +  }
-+  void main() {
-+    vec3 way = normalize(vAt - cameraPosition);
-+    float stride = length(size) / float(STEPS);
-+    vec3 at = vAt + stride * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * way;
-+    vec3 sum = vec3(0.0);
-+    for (int i = 0; i < STEPS; i++) {
-+      vec3 p = (inside * vec4(at, 1.0)).xyz;
-+      if (abs(p.x) > 0.501 || abs(p.y) > 0.501 || abs(p.z) > 0.501) break;
-+      sum += flameAt(vec3(2.0 * p.x, p.y + 0.5, 2.0 * p.z));
-+      at += stride * way;
++
++  bar([x0, y0, z0]: Vec, [x1, y1, z1]: Vec, kind: number): void {
++    const corner = (k: number): Vec => [k & 1 ? x1 : x0, k & 2 ? y1 : y0, k & 4 ? z1 : z0];
++    for (const [a, b, c] of [[0, 1, 2], [5, 4, 7], [4, 0, 6], [1, 5, 3], [2, 3, 6], [4, 5, 0]] as const) {
++      const [p, q, s] = [corner(a), corner(b), corner(c)];
++      this.grid(1, 1, () => kind, (u, v) => [0, 1, 2].map((k) => p[k]! + u * (q[k]! - p[k]!) + v * (s[k]! - p[k]!)) as Vec, () => [0, 0]);
 +    }
-+    sum *= power * fade * stride * 9.0;
-+    gl_FragColor = vec4(1.0 - exp(-sum * 2.2), 1.0);
-+  }`;
++  }
 +
-+export class Flames extends Group {
-+  private readonly tongues: Mesh<BoxGeometry, ShaderMaterial>[];
-+  private blaze: Blaze | undefined;
++  /** Le lit de braises : un tas bas, bosselé, plus haut au milieu. */
++  bed({ wide, deep, high, middle }: { wide: number; deep: number; high: number; middle: number }): void {
++    const lump = (x: number, z: number) => 0.5 + 0.25 * Math.sin(x * 131 + 3 * Math.sin(z * 90)) + 0.25 * Math.sin(z * 173 + 2 * Math.sin(x * 77));
++    this.grid(64, 22, () => 5, (u, v) => {
++      const [x, z] = [(2 * u - 1) * wide * 1.15, (1 - 2 * v) * deep * 1.15];
++      const near = Math.max(0, 1 - (x / (wide * 1.15)) ** 2 - (z / (deep * 1.15)) ** 2);
++      return [x, FLOOR - 0.004 + high * Math.sqrt(near) * (0.72 + 0.5 * lump(x, z)), middle + z];
++    }, (u, v) => [2 * u - 1, 2 * v - 1]);
++  }
 +
-+  constructor(fade: { value: number }) {
++  /** Deux chenets de fer, à boule de laiton : ce qui porte les bûches. */
++  andirons(): void {
++    for (const x of [-0.205, 0.205]) {
++      this.bar([x - 0.009, 0.358, 0.075], [x + 0.009, 0.379, 0.288], 2);
++      this.bar([x - 0.009, FLOOR, 0.08], [x + 0.009, 0.36, 0.098], 2);
++      this.bar([x - 0.0075, FLOOR, 0.283], [x + 0.0075, 0.462, 0.298], 2);
++      for (const way of [-1, 1]) this.bar([x + Math.min(0, way * 0.045), FLOOR, 0.282], [x + Math.max(0, way * 0.045), FLOOR + 0.014, 0.298], 2);
++      this.turned([[0, 0], [0.01, 0.002], [0.007, 0.008], [0.014, 0.014], [0.0175, 0.024], [0.0165, 0.033], [0.01, 0.041], [0, 0.044]], [x, 0.46, 0.2905], 3);
++    }
++  }
++
++  finish(): BufferGeometry {
++    const geometry = new BufferGeometry();
++    geometry.setAttribute('position', new BufferAttribute(new Float32Array(this.at), 3));
++    geometry.setAttribute('uv', new BufferAttribute(new Float32Array(this.uv), 2));
++    geometry.setAttribute('kind', new BufferAttribute(new Float32Array(this.kind), 1));
++    geometry.setIndex(this.index);
++    geometry.computeVertexNormals();
++    return geometry;
++  }
++}
++
++const NOISE = `
++  float hash(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yzx + 33.33); return fract((p.x + p.y) * p.z); }
++  float noise(vec3 p) { vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
++    return mix(mix(mix(hash(i), hash(i + vec3(1,0,0)), f.x), mix(hash(i + vec3(0,1,0)), hash(i + vec3(1,1,0)), f.x), f.y), mix(mix(hash(i + vec3(0,0,1)), hash(i + vec3(1,0,1)), f.x), mix(hash(i + vec3(0,1,1)), hash(i + vec3(1,1,1)), f.x), f.y), f.z); }
++  float fbm(vec3 p) { return 0.55 * noise(p) + 0.28 * noise(2.1 * p + 7.0) + 0.17 * noise(4.3 * p + 19.0); }
++  // Les morceaux d'un tas : la distance au plus proche, celle du suivant, et son tirage.
++  vec3 lumps(vec2 p) { vec2 i = floor(p); float a = 9.0, b = 9.0, id = 0.0;
++    for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) { vec2 c = i + vec2(x, y); vec2 o = vec2(hash(vec3(c, 3.0)), hash(vec3(c, 9.0))); float d = length(c + 0.15 + 0.7 * o - p); if (d < a) { b = a; a = d; id = hash(vec3(c, 21.0)); } else if (d < b) b = d; }
++    return vec3(a, b, id); }`;
++const DISSOLVE = 'if (fade < 1.0 && fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715)))) >= fade) discard;';
++
++/** Le bois, le fer, la cire et les braises, éclairés par les flammes toutes proches et par un peu de la pièce. */
++const SOLID = {
++  vertexShader: 'attribute float kind; varying float vKind; varying vec3 vAt; varying vec3 vTo; varying vec2 vUv; void main() { vKind = kind; vAt = position; vTo = normal; vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
++  fragmentShader: `
++    varying float vKind; varying vec3 vAt; varying vec3 vTo; varying vec2 vUv;
++    uniform sampler2D bark; uniform float time, fade, power, coals, burnt, ambient, wide, hot; uniform vec3 flames[3]; uniform vec3 ember;
++    ${NOISE}
++    void main() {
++      ${DISSOLVE}
++      vec3 n = normalize(vTo);
++      if (!gl_FrontFacing) n = -n;
++      float grain = fbm(vAt * vec3(38.0, 90.0, 90.0));
++      float fine = fbm(vAt * 150.0);
++      float middle = exp(-pow(abs(vAt.x) / wide, 2.4));
++      vec3 ink; float glow = 0.0; float shiny = 0.0;
++      if (vKind > 4.5) {
++        // Un tas de morceaux : gris de cendre au-dessus, rouges entre eux et là où le feu couve.
++        vec3 cell = lumps(vAt.xz * vec2(62.0, 74.0) + 2.0 * grain);
++        float gap = 1.0 - smoothstep(0.02, 0.3, cell.y - cell.x);
++        float heart = clamp(1.25 - 1.15 * length(vUv), 0.0, 1.0);
++        float breath = 0.72 + 0.28 * sin(0.9 * time + 17.0 * cell.z + 4.0 * grain);
++        ink = mix(vec3(0.05, 0.042, 0.038), vec3(0.25, 0.235, 0.22), smoothstep(0.42, 0.85, fine + 0.35 * cell.z - 0.3 * heart)) * (1.0 - 0.75 * gap);
++        glow = heart * breath * (0.9 * gap + 1.15 * smoothstep(0.42, 0.95, cell.z) * smoothstep(0.75, 0.3, fine)) * 1.1;
++      } else if (vKind > 3.5) { ink = vec3(0.8, 0.72, 0.56); }
++      else if (vKind > 2.5) { ink = vec3(0.55, 0.38, 0.14); shiny = 1.0; }
++      else if (vKind > 1.5) { ink = vec3(0.022) + 0.02 * fine; shiny = 0.3; }
++      else {
++        float rough = texture2D(bark, vUv).r;
++        if (vKind > 0.5) {
++          // Le bois coupé : des cernes au bout, du fil le long de la fente.
++          float ring = vUv.y > 9.0 ? sin(95.0 * (vUv.y - 10.0) + 9.0 * grain) : sin(9.0 * grain + 260.0 * (vAt.y + vAt.z));
++          ink = mix(vec3(0.42, 0.25, 0.12), vec3(0.6, 0.4, 0.21), 0.5 + 0.5 * ring) * (0.72 + 0.5 * grain);
++        } else ink = vec3(0.3, 0.2, 0.135) * pow(rough * 2.0, 1.8) * (0.7 + 0.6 * grain);
++        // Là où le feu a pris : du charbon craquelé, et du rouge au fond de ses fentes, surtout dessous.
++        float low = 0.5 - 0.5 * n.y;
++        float coal = clamp(burnt * (1.5 * middle + 0.35 * low + 1.1 * (grain - 0.5)) - 0.18, 0.0, 1.0);
++        coal = smoothstep(0.12, 0.55, coal);
++        vec3 cell = lumps(vec2(vAt.x * 46.0, atan(n.y, n.z) * 3.2) + 1.6 * grain);
++        float crack = pow(1.0 - smoothstep(0.0, 0.2, cell.y - cell.x), 1.5) * smoothstep(0.35, 0.62, noise(vAt * 31.0 + 5.0) + 0.3 * low);
++        float ash = smoothstep(0.42, 0.9, 0.6 * fine + 0.4 * grain + 0.28 * n.y) * coal * 0.42;
++        ink = mix(ink, vec3(0.018, 0.015, 0.014) * (1.0 + 2.0 * fine), coal);
++        ink = mix(ink, vec3(0.2, 0.185, 0.175), ash);
++        float breath = 0.7 + 0.3 * sin(0.8 * time + 11.0 * cell.z + 6.0 * grain);
++        glow = coal * hot * breath * (crack * (0.35 + 0.9 * low) + 0.55 * low * low * smoothstep(0.35, 0.7, grain));
++      }
++      vec3 light = vec3(0.0);
++      vec3 look = normalize(cameraPosition.zyx * vec3(-1.0, 1.0, 1.0) - vec3(0.0, 0.0, ${(-ROOM.x).toFixed(2)}) - vAt);
++      for (int k = 0; k < 3; k++) {
++        vec3 way = flames[k] - vAt; float far = dot(way, way); way /= sqrt(far);
++        float lit = max(0.0, 0.25 + 0.75 * dot(n, way)) / (far + 0.012);
++        light += lit * (1.0 + shiny * 9.0 * pow(max(0.0, dot(n, normalize(way + look))), 26.0));
++      }
++      vec3 color = ink * (min(light, 42.0) * power * 0.0115 * ember + ambient * (0.55 + 0.45 * n.y));
++      // La cire laisse passer la lumière de sa propre flamme.
++      if (vKind > 3.5 && vKind < 4.5) color += power * vec3(1.0, 0.46, 0.15) * 1.1 * exp(-vUv.y * 26.0);
++      float heat = glow * coals;
++      color += vec3(1.25, 0.12, 0.008) * heat + vec3(1.0, 0.36, 0.04) * heat * heat * 0.45;
++      gl_FragColor = vec4(color, 1.0);
++      #include <tonemapping_fragment>
++      #include <colorspace_fragment>
++    }`,
++};
++
++/** Les flammes simulées : deux images qui se suivent, fondues, et la chaleur pour couleur. */
++const FILM = {
++  vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
++  fragmentShader: `
++    varying vec2 vUv; uniform sampler2D film; uniform vec2 tiles; uniform float frame, power, fade, flip;
++    float at(float n) { n = mod(n, tiles.x * tiles.y); vec2 cell = vec2(mod(n, tiles.x), floor(n / tiles.x)); vec2 p = clamp(vec2(mix(vUv.x, 1.0 - vUv.x, flip), 1.0 - vUv.y), 0.006, 0.994); return texture2D(film, vec2(cell.x + p.x, cell.y + p.y) / tiles).r; }
++    void main() {
++      float v = mix(at(floor(frame)), at(floor(frame) + 1.0), fract(frame)) * power;
++      // Rien ne se coupe net au bord de l'image.
++      v *= smoothstep(0.0, 0.07, vUv.x) * smoothstep(1.0, 0.93, vUv.x) * smoothstep(1.0, 0.62, vUv.y);
++      vec3 color = vec3(1.25 * pow(v, 0.85), 0.92 * pow(v, 1.75), 0.62 * pow(v, 3.4));
++      gl_FragColor = vec4(min(color, vec3(1.0, 0.93, 0.7)) * fade, 1.0);
++    }`,
++};
++
++/** Le premier feu : trois langues, du rouge au jaune, d'un bruit qui monte. */
++const TONGUES = {
++  vertexShader: FILM.vertexShader,
++  fragmentShader: `varying vec2 vUv; uniform float time; uniform float power; uniform float seed; uniform float fade;
++    float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7)) + seed) * 43758.5453); }
++    float noise(vec2 p) { vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + 1.0), f.x), f.y); }
++    void main() {
++      float x = 2.0 * vUv.x - 1.0; float t = time * 1.5;
++      float n = 0.6 * noise(vec2(x * 3.2, vUv.y * 2.6 - t)) + 0.4 * noise(vec2(x * 7.0, vUv.y * 5.5 - 1.7 * t));
++      float tongues = 0.62 + 0.38 * sin(x * 7.5 + seed + 0.6 * sin(t));
++      float height = (1.0 - x * x) * tongues * (0.55 + 0.75 * n);
++      float body = smoothstep(0.0, 0.4, height - vUv.y * 0.92);
++      vec3 color = mix(vec3(1.0, 0.16, 0.02), vec3(1.0, 0.72, 0.25), smoothstep(0.1, 0.75, body * (1.15 - vUv.y)));
++      gl_FragColor = vec4(color * body * smoothstep(0.0, 0.08, vUv.y) * power * fade, 1.0);
++    }`,
++};
++
++/** Les flammes des bougies : une goutte claire, bleue à son pied, qui tremble un peu. */
++const WICKS = {
++  vertexShader: `attribute vec2 corner; attribute float seed; varying vec2 vAt; varying float vSeed; uniform float time;
++    void main() { vAt = corner; vSeed = seed; vec4 p = modelViewMatrix * vec4(position, 1.0);
++      float sway = 0.0022 * sin(time * 2.3 + seed * 9.0) + 0.0012 * sin(time * 6.1 + seed * 23.0);
++      p.xy += vec2(corner.x * 0.03 + sway * max(0.0, corner.y + 0.4), corner.y * 0.036 + 0.018); gl_Position = projectionMatrix * p; }`,
++  fragmentShader: `varying vec2 vAt; varying float vSeed; uniform float time, power, fade;
++    void main() {
++      float tall = 0.88 + 0.08 * sin(time * 3.1 + vSeed * 17.0) + 0.04 * sin(time * 11.0 + vSeed * 5.0);
++      float y = (vAt.y + 0.72) / (1.25 * tall); float w = 0.27 * sqrt(clamp(y * 3.0, 0.0, 1.0)) * pow(clamp(1.0 - y, 0.0, 1.0), 0.62);
++      float body = y > 0.0 && y < 1.0 ? smoothstep(0.0, 0.1, w - abs(vAt.x)) : 0.0;
++      vec3 color = mix(vec3(1.0, 0.5, 0.12), vec3(1.0, 0.93, 0.72), smoothstep(0.0, 0.16, w - abs(vAt.x)) * smoothstep(0.1, 0.4, y)) * body;
++      color = mix(color, vec3(0.1, 0.16, 0.5) * body, smoothstep(0.2, 0.02, y));
++      color += vec3(1.0, 0.48, 0.14) * 0.3 * pow(max(0.0, 1.0 - length(vAt * vec2(0.95, 0.85) + vec2(0.0, 0.15))), 2.2);
++      gl_FragColor = vec4(color * power * fade, 1.0);
++    }`,
++};
++
++/** Des étincelles qui montent et s'éteignent. */
++const SPARKS = {
++  vertexShader: `attribute float seed; varying float vLeft; uniform float time, size;
++    float h(float n) { return fract(sin(n * 91.7) * 43758.5); }
++    void main() { float life = 1.1 + 1.3 * h(seed); float t = time / life + h(seed + 3.0); float turn = floor(t); float s = fract(t);
++      float a = h(seed * 7.0 + turn), b = h(seed * 3.0 + turn * 1.7);
++      vec3 p = vec3((a - 0.5) * 0.3 + 0.05 * sin(5.0 * s + 9.0 * b), 0.44 + 0.5 * s * (0.6 + 0.5 * b), 0.13 + 0.11 * b + 0.05 * s);
++      vLeft = step(0.45, h(seed + turn * 5.0)) * smoothstep(0.0, 0.06, s) * pow(1.0 - s, 1.5);
++      vec4 v = modelViewMatrix * vec4(p, 1.0); gl_PointSize = size * (0.6 + 0.6 * a) / -v.z; gl_Position = projectionMatrix * v; }`,
++  fragmentShader: 'varying float vLeft; uniform float fade; void main() { float d = length(gl_PointCoord - 0.5); gl_FragColor = vec4(vec3(1.0, 0.55, 0.16) * 1.4 * vLeft * smoothstep(0.5, 0.1, d) * fade, 1.0); }',
++};
++
++interface Scene { group: Group; solid: ShaderMaterial; films: { mesh: Mesh<BufferGeometry, ShaderMaterial>; speed: number; start: number }[]; airs: ShaderMaterial[]; lively: Group }
++type Values = Record<string, { value: unknown }>;
++
++export class Hearth extends Group {
++  private readonly scenes = new Map<string, Scene>();
++  private readonly bark: Texture;
++  private readonly clock = { value: 0 };
++  private blaze!: Blaze;
++  /** Attend que l'image des flammes de chaque feu soit lue. */
++  readonly loading: Promise<unknown>[] = [];
++
++  constructor(private readonly fade: { value: number }) {
 +    super();
-+    const shared = palette();
-+    // Trois foyers qui se mêlent, un grand au milieu : un seul ferait une boule.
-+    this.tongues = [0, -1, 1].map((side) => {
-+      const material = new ShaderMaterial({
-+        defines: { STEPS: 18 }, transparent: true, blending: AdditiveBlending, depthWrite: false, vertexShader: VERTEX, fragmentShader: FRAGMENT,
-+        uniforms: { time: { value: 0 }, seed: { value: 7.3 * (side + 2) }, magnitude: { value: 1.2 }, power: { value: 1 }, fade, inside: { value: new Matrix4() }, size: { value: new Vector3(1, 1, 1) }, grain: { value: [2.1, 1.5, 1.4, 0.55] }, palette: { value: shared } },
-+      });
-+      const mesh = new Mesh(new BoxGeometry(1, 1, 1), material);
-+      mesh.userData.side = side;
-+      this.add(mesh);
-+      return mesh;
-+    });
++    // Vu du foyer : x court le long du mur, z en sort.
++    this.position.x = -ROOM.x;
++    this.rotation.y = Math.PI / 2;
++    this.bark = this.image(bark.image);
++    this.bark.wrapS = this.bark.wrapT = RepeatWrapping;
++  }
++
++  private image(text: string): Texture {
++    let texture!: Texture;
++    this.loading.push(new Promise((done, fail) => { texture = new TextureLoader().load(text, done, undefined, fail); }));
++    texture.flipY = false;
++    texture.generateMipmaps = false;
++    texture.minFilter = texture.magFilter = LinearFilter;
++    return texture;
++  }
++
++  private air(shader: { vertexShader: string; fragmentShader: string }, uniforms: Values): ShaderMaterial {
++    return new ShaderMaterial({ ...shader, uniforms: { time: this.clock, fade: this.fade, power: { value: 1 }, ...uniforms }, transparent: true, blending: AdditiveBlending, depthWrite: false, side: DoubleSide });
++  }
++
++  private build(name: string): Scene {
++    const [group, lively, heap] = [new Group(), new Group(), new Heap()];
++    const scene: Scene = { group, solid: null!, films: [], airs: [], lively };
++    const style = styles[name];
++    const logs = name === 'ancien' ? FIRST : name === 'bougies' ? STACK : style!.logs;
++    for (const log of logs) heap.log(log);
++    const burnt = { ancien: 0.5, buches: 0.62, flambee: 0.55, braises: 1.25, bougies: 0 }[name]!;
++    let lights: Vec[] = [[-0.12, 0.56, 0.2], [0.12, 0.56, 0.2], [0, 0.4, 0.27]];
++    if (name === 'ancien') heap.bed({ wide: 0.2, deep: 0.05, high: 0.012, middle: 0.2 });
++    if (style) heap.bed(style.bed);
++    if (name === 'buches' || name === 'flambee') heap.andirons();
++    if (name === 'flambee') lights = [[-0.14, 0.62, 0.2], [0.14, 0.64, 0.2], [0, 0.44, 0.28]];
++    if (name === 'braises') lights = [[-0.1, 0.43, 0.2], [0.1, 0.43, 0.2], [0, 0.37, 0.25]];
++    if (name === 'bougies') {
++      lights = [[-0.25, 0.53, 0.24], [0.25, 0.55, 0.24], [0, 0.47, 0.27]];
++      for (const [x, z, r, tall] of CANDLES) heap.turned([[r, 0], [r, tall * 0.5], [r, tall - 0.004], [r * 0.93, tall], [r * 0.6, tall - 0.004], [0, tall - 0.005]], [x, FLOOR - 0.002, z], 4);
++      this.wicks(scene);
++    }
++    scene.solid = new ShaderMaterial({ ...SOLID, side: DoubleSide, uniforms: { time: this.clock, fade: this.fade, bark: { value: this.bark }, power: { value: 1 }, coals: { value: 1 }, ambient: { value: 0.1 }, burnt: { value: burnt }, hot: { value: name === 'braises' ? 1.5 : 0.8 }, wide: { value: name === 'braises' ? 0.24 : 0.2 }, flames: { value: lights.map((at) => new Vector3(...at)) }, ember: { value: new Vector3(1, 0.4, 0.13) } } });
++    group.add(new Mesh(heap.finish(), scene.solid), lively);
++    if (name === 'ancien') this.tongues(scene);
++    else if (style) this.film(scene, name);
++    if (name === 'flambee' || name === 'buches') this.sparks(scene, name === 'flambee' ? 34 : 9);
++    this.add(group);
++    return scene;
++  }
++
++  private film(scene: Scene, name: string): void {
++    const sheet = sheets[`../baked/flames-${name}.json`]!.default;
++    const film = this.image(sheet.image);
++    // Une grande image entre les bûches, une petite, retournée et décalée, devant elles : le feu a une épaisseur.
++    const layers = { buches: [[1, 0.168, 1], [0.62, 0.262, 0.55]], flambee: [[1, 0.165, 0.95], [0.6, 0.262, 0.5]], braises: [[1, 0.175, 1], [0.8, 0.245, 0.75]] }[name as 'buches'];
++    for (const [n, [share, z, bright]] of (layers as [number, number, number][]).entries()) {
++      const material = this.air(FILM, { film: { value: film }, tiles: { value: [sheet.columns, sheet.rows] }, frame: { value: 0 }, flip: { value: n } });
++      material.userData.bright = bright;
++      const mesh = new Mesh(new PlaneGeometry(sheet.wide * share, sheet.tall * share).translate(0, (sheet.tall * share) / 2, 0), material);
++      mesh.position.set(n * 0.02, sheet.low, z);
++      scene.films.push({ mesh, speed: sheet.fps * (n ? 1.13 : 1), start: 23 * n });
++      scene.lively.add(mesh);
++    }
++  }
++
++  private tongues(scene: Scene): void {
++    for (const [n, [z, x, wide, tall]] of ([[0.15, 0, 0.5, 0.4], [0.21, 0.05, 0.36, 0.3], [0.2, -0.09, 0.3, 0.26]] as const).entries()) {
++      const material = this.air(TONGUES, { seed: { value: 3.7 * n } });
++      material.userData.bright = 1.2;
++      const high = tall * 0.8875;
++      const mesh = new Mesh(new PlaneGeometry(wide, high), material);
++      mesh.position.set(x, HEARTH.low + 0.04 + high / 2, z);
++      scene.airs.push(material);
++      scene.lively.add(mesh);
++    }
++  }
++
++  private wicks(scene: Scene): void {
++    const [at, corner, seed, index]: [number[], number[], number[], number[]] = [[], [], [], []];
++    for (const [n, [x, z, , tall]] of CANDLES.entries()) {
++      for (const [u, v] of [[-1, -1], [1, -1], [1, 1], [-1, 1]] as const) { at.push(x, FLOOR + tall - 0.002, z); corner.push(u, v); seed.push(n * 0.618); }
++      index.push(...[0, 1, 2, 0, 2, 3].map((k) => 4 * n + k));
++    }
++    const geometry = new BufferGeometry();
++    for (const [name, list, size] of [['position', at, 3], ['corner', corner, 2], ['seed', seed, 1]] as const) geometry.setAttribute(name, new BufferAttribute(new Float32Array(list), size));
++    geometry.setIndex(index);
++    const material = this.air(WICKS, {});
++    scene.airs.push(material);
++    const mesh = new Mesh(geometry, material);
++    mesh.frustumCulled = false;
++    scene.lively.add(mesh);
++  }
++
++  private sparks(scene: Scene, count: number): void {
++    const geometry = new BufferGeometry();
++    geometry.setAttribute('position', new BufferAttribute(new Float32Array(3 * count), 3));
++    geometry.setAttribute('seed', new BufferAttribute(Float32Array.from({ length: count }, (_, n) => n + 1), 1));
++    const points = new Points(geometry, this.air(SPARKS, { size: { value: 9 } }));
++    points.frustumCulled = false;
++    scene.lively.add(points);
 +  }
 +
 +  kindle(blaze: Blaze): void {
 +    this.blaze = blaze;
-+    for (const mesh of this.tongues) {
-+      const side = mesh.userData.side as number;
-+      const [tall, wide] = [blaze.tall * (side ? (side < 0 ? 0.74 : 0.62) : 1), blaze.wide * (side ? 0.56 : 0.72)];
-+      mesh.scale.set(0.21, tall, wide);
-+      mesh.position.set(HEARTH.back + 0.125 + 0.012 * side, HEARTH.low + 0.045 + tall / 2, HEARTH.z + side * (blaze.wide - wide) * 0.5);
-+      mesh.updateMatrixWorld(true);
-+      const { inside, size, grain, power, magnitude } = mesh.material.uniforms;
-+      inside!.value.copy(mesh.matrixWorld).invert();
-+      size!.value.copy(mesh.scale);
-+      // Le grain se dit dans la boîte : plus elle est grande, plus il en tient.
-+      grain!.value = [0.9, 3.2 * tall, 4.6 * wide, 0.62 * blaze.pace * (0.34 / Math.max(0.2, tall)) ** 0.5];
-+      magnitude!.value = blaze.name === 'braises' ? 1.5 : 1.05;
-+      power!.value = blaze.bright;
-+    }
++    if (!this.scenes.has(blaze.name)) this.scenes.set(blaze.name, this.build(blaze.name));
++    for (const [name, { group }] of this.scenes) group.visible = name === blaze.name;
 +  }
 +
-+  burn(time: number, beat: number): void {
-+    for (const { material } of this.tongues) {
-+      material.uniforms.time!.value = time;
-+      material.uniforms.power!.value = (this.blaze?.bright ?? 1) * beat;
++  /** Une image du feu. `lit` est faux en plein jour : il ne reste que le bois et la cendre. */
++  burn(time: number, beat: number, lit: boolean, height: number, camera: Camera): void {
++    const { solid, films, airs, lively } = this.scenes.get(this.blaze.name)!;
++    this.clock.value = time;
++    lively.visible = lit;
++    const { bright, coals, color, light } = this.blaze;
++    solid.uniforms.power!.value = lit ? beat * Math.sqrt(light) : 0;
++    solid.uniforms.coals!.value = lit ? coals : 0;
++    solid.uniforms.ambient!.value = lit ? 0.045 : 0.34;
++    (solid.uniforms.ember!.value as Vector3).set(...color);
++    // L'image se tourne vers qui la regarde, mais pas tout à fait : de biais, le feu garde sa largeur sans pivoter avec l'œil.
++    const turn = 0.75 * Math.atan2(-camera.position.z, camera.position.x + ROOM.x - 0.18);
++    for (const { mesh, speed, start } of films) {
++      mesh.rotation.y = turn;
++      mesh.material.uniforms.frame!.value = start + time * speed;
++      mesh.material.uniforms.power!.value = bright * (0.55 + 0.45 * beat) * (mesh.material.userData.bright as number);
++    }
++    for (const material of airs) material.uniforms.power!.value = beat * ((material.userData.bright as number | undefined) ?? 1);
++    for (const part of lively.children) if (part instanceof Points) (part.material as ShaderMaterial).uniforms.size!.value = height * 0.011;
++  }
++}
+diff --git a/apercu/salon/src/hearths.json b/apercu/salon/src/hearths.json
+new file mode 100644
+index 0000000..5f7be12
+--- /dev/null
++++ b/apercu/salon/src/hearths.json
+@@ -0,0 +1,34 @@
++{
++  "floor": 0.328,
++  "styles": {
++    "buches": {
++      "logs": [
++        { "a": [-0.3, 0.428, 0.118], "b": [0.29, 0.43, 0.112], "r": 0.046, "seed": 3 },
++        { "a": [-0.25, 0.42, 0.238], "b": [0.275, 0.418, 0.226], "r": 0.039, "seed": 8 },
++        { "a": [-0.2, 0.488, 0.196], "b": [0.235, 0.506, 0.148], "r": 0.033, "seed": 14 }
++      ],
++      "bed": { "wide": 0.25, "deep": 0.085, "high": 0.02, "middle": 0.175 },
++      "flame": { "wide": 0.2, "deep": 0.06, "fuel": 1.2, "burn": 0.31, "dense": 14, "lift": 1.6, "top": 0.34 }
++    },
++    "flambee": {
++      "logs": [
++        { "a": [-0.31, 0.43, 0.116], "b": [0.3, 0.432, 0.11], "r": 0.05, "seed": 5 },
++        { "a": [-0.28, 0.42, 0.244], "b": [0.27, 0.423, 0.234], "r": 0.04, "seed": 11 },
++        { "a": [-0.225, 0.464, 0.246], "b": [0.075, 0.598, 0.14], "r": 0.031, "seed": 17 },
++        { "a": [0.262, 0.462, 0.222], "b": [0.118, 0.672, 0.112], "r": 0.033, "seed": 23 },
++        { "a": [-0.24, 0.505, 0.158], "b": [0.1, 0.5, 0.176], "r": 0.029, "seed": 29 }
++      ],
++      "bed": { "wide": 0.28, "deep": 0.09, "high": 0.026, "middle": 0.175 },
++      "flame": { "wide": 0.25, "deep": 0.075, "fuel": 1.5, "burn": 0.23, "dense": 12, "lift": 2.0, "top": 0.6 }
++    },
++    "braises": {
++      "logs": [
++        { "a": [-0.32, 0.424, 0.14], "b": [-0.055, 0.376, 0.165], "r": 0.045, "seed": 7 },
++        { "a": [0.045, 0.37, 0.158], "b": [0.305, 0.412, 0.135], "r": 0.043, "seed": 19 },
++        { "a": [-0.13, 0.388, 0.24], "b": [0.17, 0.382, 0.246], "r": 0.025, "seed": 31 }
++      ],
++      "bed": { "wide": 0.31, "deep": 0.105, "high": 0.038, "middle": 0.175 },
++      "flame": { "wide": 0.17, "deep": 0.06, "fuel": 1.0, "burn": 0.5, "dense": 0, "lift": 1.5, "top": 0.17 }
 +    }
 +  }
 +}
@@ -1850,21 +2290,21 @@ index 0000000..d0b9e2f
 +}
 diff --git a/apercu/salon/src/main.ts b/apercu/salon/src/main.ts
 new file mode 100644
-index 0000000..6db7886
+index 0000000..ce6357f
 --- /dev/null
 +++ b/apercu/salon/src/main.ts
-@@ -0,0 +1,147 @@
-+// L'aperçu du salon : la partie du jeu dans un décor, le soir ou le jour, et de quoi comparer feux, sièges et tables.
+@@ -0,0 +1,146 @@
++// L'aperçu du salon : la partie du jeu dans un décor, le soir ou le jour, et de quoi comparer feux et dispositions du coin de la porte.
 +import { MathUtils, WebGLRenderer } from 'three';
 +import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 +import { TableCamera } from '../../../src/scene/camera';
 +import type { View } from '../../../src/scene/settings';
 +import player from '../baked/player.json';
 +import { bytesOf } from './bytes';
-+import { Salon } from './decor';
-+import { BLAZES, type Blaze, MOODS, type Mood } from './moods';
++import { Salon, openRooms } from './decor';
++import { BLAZES, type Blaze, CORNERS, type Corner, MOODS, type Mood } from './moods';
 +import { startPanel, viewAt } from './panel';
-+import { SEATS, type SeatName, TABLES, type TableName, createSeat, createTableModel, ready } from './props';
++import { SEATS, TABLES, createSeat, createTableModel, ready } from './props';
 +import { Table } from './table';
 +
 +// Une page cachée ne reçoit plus d'images : à son retour, la partie reprend où elle était.
@@ -1887,6 +2327,7 @@ index 0000000..6db7886
 +  const { scene: model } = await new GLTFLoader().parseAsync(bytesOf(player.glb), '');
 +  const table = new Table(model);
 +  const { scene, stage } = table;
++  await openRooms();
 +  const salon = new Salon(renderer, scene);
 +  const aspect = () => frame.clientWidth / Math.max(1, frame.clientHeight);
 +  const camera = new TableCamera(viewAt(0, aspect()), canvas);
@@ -1961,18 +2402,8 @@ index 0000000..6db7886
 +
 +  const enter = (mood: Mood) => { dim(() => { salon.enter(mood); stale = true; }); };
 +  const kindle = (blaze: Blaze) => { salon.kindle(blaze); stale = true; };
-+  const chosen = { seat: SEATS[0]!.name, top: TABLES[0]!.name };
-+  /** Change les deux sièges ou la table, et leur ombre au sol. */
-+  const furnish = async (next: { seat?: SeatName; top?: TableName }) => {
-+    const { seat, top } = Object.assign(chosen, next);
-+    await Promise.all([ready(seat), ready(top)]);
-+    table.sit(() => createSeat(seat));
-+    table.lay(createTableModel(top));
-+    salon.furnish(seat, top);
-+    stale = true;
-+  };
-+  const swap = (next: { seat?: SeatName; top?: TableName }) => { void Promise.all(Object.values(next).map(ready)).then(() => { dim(() => { void furnish(next); }); }); };
-+  const panel = startPanel({ enter, kindle, sit: (seat) => { swap({ seat }); }, lay: (top) => { swap({ top }); }, look: (rank) => { lookAt(viewAt(rank, aspect())); } });
++  const arrange = (corner: Corner) => { dim(() => { salon.arrange(corner); stale = true; }); };
++  const panel = startPanel({ enter, kindle, arrange, look: (rank) => { lookAt(viewAt(rank, aspect())); } });
 +  for (const kind of ['pointerdown', 'wheel'] as const) canvas.addEventListener(kind, () => { travel = undefined; }, { passive: true });
 +  let turned = false;
 +  canvas.addEventListener('pointerdown', () => { turned = true; });
@@ -1981,14 +2412,22 @@ index 0000000..6db7886
 +  fit();
 +  camera.place(viewAt(0, aspect()));
 +  salon.enter(MOODS[0]!);
-+  await furnish({});
++  const [seat, top] = [SEATS[0]!.name, TABLES[0]!.name];
++  await Promise.all([ready(seat), ready(top)]);
++  table.sit(() => createSeat(seat));
++  table.lay(createTableModel(top));
++  // Chaque feu se prépare d'avance : le premier appui le montre aussitôt.
++  for (const blaze of BLAZES) salon.hearth.kindle(blaze);
++  salon.hearth.kindle(salon.blaze);
++  await Promise.all(salon.hearth.loading);
 +  draw(1);
 +  // Ce que les planches d'images règlent, une chose à la fois.
 +  Object.assign(window, { apercu: {
-+    renderer, scene, camera, salon, table, MOODS, viewAt, furnish,
++    renderer, scene, camera, salon, table, MOODS, viewAt,
++    arrange: (name: string) => { salon.arrange(CORNERS.find((corner) => corner.name === name)!); },
 +    kindle: (name: string) => { kindle(BLAZES.find((blaze) => blaze.name === name)!); }, enter: (name: string) => { salon.enter(MOODS.find((mood) => mood.name === name)!); },
 +    /** Une image de cette taille, depuis cette vue ; assez de temps passé pour que les murs aient fini de s'effacer. */
-+    shoot: (width: number, height: number, view: View) => { ratio = 1; fit(width, height); camera.place(view); draw(1); },
++    shoot: (width: number, height: number, view: View & { eye?: [number, number, number]; to?: [number, number, number] }) => { ratio = 1; size.width = 0; fit(width, height); camera.updateProjectionMatrix(); camera.place(view); if (view.eye) { camera.position.set(...view.eye); camera.lookAt(...view.to!); camera.updateMatrixWorld(); } draw(1); },
 +    run: (seconds: number) => { for (let k = 0; k < seconds * 60; k += 1) table.advance(1 / 60, true); life += seconds; },
 +    get ratio() { return ratio; },
 +  } });
@@ -2003,10 +2442,10 @@ index 0000000..6db7886
 +});
 diff --git a/apercu/salon/src/moods.ts b/apercu/salon/src/moods.ts
 new file mode 100644
-index 0000000..97cfc82
+index 0000000..04d5c56
 --- /dev/null
 +++ b/apercu/salon/src/moods.ts
-@@ -0,0 +1,132 @@
+@@ -0,0 +1,152 @@
 +// Les ambiances du salon : une description chacune, que la pièce, la cuisson et la page lisent toutes les trois.
 +import { ROOM } from './bounds';
 +
@@ -2054,18 +2493,33 @@ index 0000000..97cfc82
 +const { x: X, z: Z } = ROOM;
 +/** Où est le fauteuil de lecture. */
 +export const NOOK = { x: X - 0.76, z: 0.78 - Z };
-+/** La grande plante, entre le buffet et la petite commode, à la lumière des deux. */
-+export const PLANT = { x: 1.3, z: Z - 0.42 };
-+/** Une lampe par endroit : les deux appliques de la cheminée, le fauteuil, la petite commode près de la porte, le buffet. */
-+export const LAMPS = {
++/**
++ * Le côté de la porte, de quatre façons. `door` : son mur et son milieu ; `console`, `chest`, `clock` : leur milieu sur le mur est ;
++ * `plant` : la grande plante, au sol ; `art` : le tableau du cavalier sur ce mur ; `lamp` : l'ampoule de ce côté de la pièce ;
++ * `dresser` : de combien le buffet glisse le long du mur sud.
++ */
++export interface Corner { name: string; label: string; door: { wall: 'east' | 'south'; at: number }; console?: number; chest?: number; clock?: number; /** Une banquette et sa patère, sur le mur sud. */ bench?: number; plant: { x: number; z: number; turn: number; size: number }; art: number; lamp: Vec; dresser: number }
++export const CORNERS: Corner[] = [
++  // La porte touche presque l'angle ; une console sous le tableau, et la plante de l'autre côté de l'angle, près du buffet.
++  { name: 'console', label: 'Console', door: { wall: 'east', at: 1.84 }, console: 0.34, plant: { x: 1.5, z: Z - 0.42, turn: 2.5, size: 1.25 }, art: 0.34, lamp: [X - 0.19, 1.22, 0.02], dresser: 0.02 },
++  // La porte au milieu du mur ; la grande plante a l'angle pour elle, éclairée par la lampe de la petite commode.
++  { name: 'plante', label: 'Plante', door: { wall: 'east', at: -0.42 }, chest: 0.98, plant: { x: X - 0.47, z: Z - 0.5, turn: 2.2, size: 1.5 }, art: 0.98, lamp: [X - 0.28, 1.2, 1.1], dresser: -0.05 },
++  // La porte à l'angle, une horloge de parquet à côté, une banquette et sa patère après l'angle ; la plante va vers la fenêtre.
++  { name: 'horloge', label: 'Horloge', door: { wall: 'east', at: 1.86 }, clock: 0.94, chest: 0.1, bench: 1.5, plant: { x: X - 0.38, z: -0.72, turn: 1.1, size: 1.05 }, art: 0.1, lamp: [X - 0.28, 1.2, 0], dresser: -0.1 },
++  // La porte sur l'autre mur de l'angle, à côté du buffet ; tout le mur est devient un tableau sur sa console.
++  { name: 'sud', label: 'Porte à droite', door: { wall: 'south', at: 1.8 }, console: 0.9, plant: { x: X - 0.38, z: -0.16, turn: 0.9, size: 1.12 }, art: 0.9, lamp: [X - 0.19, 1.22, 1.22], dresser: -0.42 },
++];
++/** Une lampe par endroit : les deux appliques de la cheminée, le fauteuil, le meuble du côté de la porte, le buffet. */
++export const lampsOf = (corner: Corner) => ({
 +  mantelNorth: [-X + 0.43, 1.74, -0.57] as Vec, mantelSouth: [-X + 0.43, 1.74, 0.57] as Vec, floor: [X - 0.34, 1.44, 0.36 - Z] as Vec,
-+  chest: [X - 0.34, 1.2, 1.98] as Vec, dresser: [0.36, 1.24, Z - 0.25] as Vec,
-+};
++  chest: corner.lamp, dresser: [0.36 + corner.dresser, 1.24, Z - 0.25] as Vec,
++});
++type Lamp = keyof ReturnType<typeof lampsOf>;
 +export const WINDOW = { x: -0.06, width: 1.36, low: 0.92, height: 1.36 };
 +export const HEARTH = { z: 0, low: 0.32, height: 0.52, width: 0.74, front: 0.31 - X, back: 0.06 - X };
 +/** Les cinq lampes, chacune avec sa part de cette force. */
-+const lamps = (color: number, power: number, share: Partial<Record<keyof typeof LAMPS, number>> = {}): Bulb[] =>
-+  (Object.keys(LAMPS) as (keyof typeof LAMPS)[]).map((name) => bulb(LAMPS[name], color, power * (share[name] ?? 1)));
++const lamps = (corner: Corner, color: number, power: number, share: Partial<Record<Lamp, number>> = {}): Bulb[] =>
++  (Object.entries(lampsOf(corner)) as [Lamp, Vec][]).map(([name, at]) => bulb(at, color, power * (share[name] ?? 1)));
 +const pane = (color: number, power: number): Panel => ({ kind: 'panel', at: [WINDOW.x, WINDOW.low + WINDOW.height / 2, 0.06 - Z], half: [[WINDOW.width / 2, 0, 0], [0, WINDOW.height / 2, 0]], normal: [0, 0, 1], color, power });
 +/** Le feu, par l'ouverture de la cheminée, et ce qu'il éclaire dedans. */
 +const fire = (color: number, power: number): (Bulb | Panel)[] => [
@@ -2085,7 +2539,7 @@ index 0000000..97cfc82
 +const GREEN = {
 +  paper: 0x4a6759, panel: 0x3d574b, panelEdge: 0x476456, trim: 0x354c42, ceiling: 0xa9a593, floor: 0x634a39, shelf: 0x5b3d2a, shelfBack: 0x2f2018,
 +  marble: 0xb7ad9b, soot: 0x33261d, curtain: 0x8a5a42, brass: 0xc09a5a, sofa: 0xa8683c, sofaFoot: 0x2a1a10, window: 0xd8d0bd, leaf: 0x55753f, pot: 0x9a6a4a, soil: 0x33231a,
-+  chest: 0x694936, chestDark: 0x463022, chestLight: 0x775640, door: 0x6b452c, doorTrim: 0x5b3a25, frame: 0x8a6a3a, mat: 0xd9caa8, log: 0x49301f, rug: 0x4f4236, wax: 0xd9c9a6, ebony: 0x2a1c14, ivory: 0xd8c69c, box: 0xb98a4e, dome: 0x24463a,
++  chest: 0x694936, chestDark: 0x463022, chestLight: 0x775640, door: 0x6b452c, doorTrim: 0x5b3a25, frame: 0x8a6a3a, mat: 0xd9caa8, log: 0x49301f, rug: 0x4f4236, wax: 0xd9c9a6, ebony: 0x2a1c14, ivory: 0xd8c69c, box: 0xb98a4e, dome: 0x24463a, dial: 0xe6dcc2, hat: 0x4a4038, scarf: 0x76372e,
 +};
 +const GREEN_RUG = { ground: '#4f4236', field: '#54473a', line: '#65574a' };
 +const GREEN_BOOKS = [0x7d4038, 0x63332f, 0x41574f, 0x3a4c5c, 0x8d7448, 0xb39f78, 0x574a5c, 0x4d583f, 0x9a6345, 0xc4b594, 0x333c44, 0x735640, 0x8c8573];
@@ -2106,13 +2560,14 @@ index 0000000..97cfc82
 +  ambient: 1, background: 0x8f877a,
 +};
 +
-+export const MOODS: Mood[] = [
++/** Les deux moments, avec les lampes de ce coin. */
++export const moodsOf = (corner: Corner): Mood[] => [
 +  {
 +    name: 'lampe', label: 'Le soir',
 +    colors: GREEN,
 +    books: GREEN_BOOKS,
 +    hanging: { at: HANG, color: 0xfff0dc, power: 5, angle: 1.05, penumbra: 0.8, size: 0.13 },
-+    lights: [...lamps(0xffddb0, 3.2, { floor: 1.2, mantelNorth: 0.6, mantelSouth: 0.6 }), pane(0x8fb0ea, 0.5), ...fire(0xff9850, 5)],
++    lights: [...lamps(corner, 0xffddb0, 3.2, { floor: 1.2, mantelNorth: 0.6, mantelSouth: 0.6 }), pane(0x8fb0ea, 0.5), ...fire(0xff9850, 5)],
 +    rims: rims([0xffe2bd, 34], [0xffdcb0, 8], [0xffdcb0, 5], 4),
 +    fill: { color: 0xb4beb8, power: 0.1 },
 +    glow: { shade: 1.25, pane: 0.6, fire: 0.75, halo: 0.2 },
@@ -2129,39 +2584,42 @@ index 0000000..97cfc82
 +  },
 +];
 +
++export const MOODS = moodsOf(CORNERS[0]!);
++
 +/**
 + * Le feu, le soir : la lumière qu'il donne à la pièce est cuite à part, la page la dose donc sans rien recuire. `lamps` baisse
 + * les lampes d'autant : un grand feu se voit mieux quand il éclaire la pièce lui-même.
 + */
-+export interface Blaze { name: string; label: string; /** La lumière que le feu donne. */ light: number; /** Celle que gardent les lampes. */ lamps: number; /** La hauteur et la largeur des flammes, en mètres ; leur clarté. */ tall: number; wide: number; bright: number; /** De combien il vacille, et à quelle vitesse. */ waver: number; pace: number; /** L'éclat des braises. */ coals: number; color: Vec }
++export interface Blaze { name: string; label: string; /** La lumière que le feu donne. */ light: number; /** Celle que gardent les lampes. */ lamps: number; /** De combien il vacille, et à quelle vitesse. */ waver: number; pace: number; color: Vec; /** L'éclat des flammes, celui du lit de braises et du bois qui rougeoie. */ bright: number; coals: number }
 +export const BLAZES: Blaze[] = [
-+  { name: 'braises', label: 'Braises', light: 0.4, lamps: 1, tall: 0.15, wide: 0.5, bright: 0.55, waver: 0.5, pace: 0.55, coals: 1.7, color: [1, 0.3, 0.07] },
-+  { name: 'calme', label: 'Feu calme', light: 1.15, lamps: 0.92, tall: 0.34, wide: 0.58, bright: 1, waver: 0.9, pace: 0.9, coals: 1, color: [1, 0.4, 0.13] },
-+  { name: 'grand', label: 'Grand feu', light: 2.7, lamps: 0.5, tall: 0.56, wide: 0.74, bright: 1.15, waver: 1.35, pace: 1.25, coals: 1.2, color: [1, 0.43, 0.15] },
++  { name: 'ancien', label: 'Ancien', light: 1, lamps: 1, waver: 1, pace: 1, color: [1, 0.4, 0.13], bright: 1, coals: 1 },
++  { name: 'buches', label: 'Bûches', light: 1.15, lamps: 0.95, waver: 0.9, pace: 0.9, color: [1, 0.42, 0.14], bright: 1, coals: 0.8 },
++  { name: 'flambee', label: 'Flambée', light: 2.5, lamps: 0.6, waver: 1.3, pace: 1.2, color: [1, 0.45, 0.16], bright: 1.1, coals: 0.9 },
++  { name: 'braises', label: 'Braises', light: 0.5, lamps: 0.95, waver: 0.45, pace: 0.5, color: [1, 0.3, 0.07], bright: 0.8, coals: 1.5 },
++  { name: 'bougies', label: 'Bougies', light: 0.55, lamps: 0.9, waver: 0.35, pace: 1.1, color: [1, 0.56, 0.24], bright: 1, coals: 0 },
 +];
 diff --git a/apercu/salon/src/panel.ts b/apercu/salon/src/panel.ts
 new file mode 100644
-index 0000000..cd4b6ce
+index 0000000..0af060e
 --- /dev/null
 +++ b/apercu/salon/src/panel.ts
-@@ -0,0 +1,44 @@
-+// Les commandes de l'aperçu : le soir ou le jour, puis ce qui se compare, feu, siège et table, et six vues.
+@@ -0,0 +1,42 @@
++// Les commandes de l'aperçu : le soir ou le jour, puis ce qui se compare, feu et coin de la porte, et six vues.
 +import type { View } from '../../../src/scene/settings';
-+import { BLAZES, type Blaze, MOODS, type Mood } from './moods';
-+import { SEATS, type SeatName, TABLES, type TableName } from './props';
++import { BLAZES, type Blaze, CORNERS, type Corner, MOODS, type Mood } from './moods';
 +
 +const VIEWS: { label: string; tall: View; wide: View }[] = [
 +  { label: 'Loin', tall: { azimuth: 52, elevation: 16, radius: 1.12, x: 0, z: 0 }, wide: { azimuth: 56, elevation: 16, radius: 1, x: 0, z: 0 } },
 +  { label: 'Près', tall: { azimuth: 61, elevation: 36, radius: 0.5, x: -0.05, z: 0 }, wide: { azimuth: 61, elevation: 36, radius: 0.46, x: -0.05, z: 0 } },
-+  { label: 'Feu', tall: { azimuth: 90, elevation: 24, radius: 1, x: -0.5, z: 0 }, wide: { azimuth: 90, elevation: 21, radius: 0.86, x: -0.5, z: 0 } },
-+  { label: 'Porte', tall: { azimuth: 256, elevation: 15, radius: 1.12, x: 0, z: 0 }, wide: { azimuth: 256, elevation: 14, radius: 1.02, x: 0, z: 0 } },
++  { label: 'Feu', tall: { azimuth: 90, elevation: 23, radius: 0.62, x: -0.62, z: 0 }, wide: { azimuth: 90, elevation: 20, radius: 0.56, x: -0.62, z: 0 } },
++  { label: 'Porte', tall: { azimuth: 240, elevation: 17, radius: 1.26, x: 0, z: 0 }, wide: { azimuth: 244, elevation: 14, radius: 1.06, x: 0, z: 0 } },
 +  { label: 'Noirs', tall: { azimuth: 200, elevation: 30, radius: 0.8, x: 0, z: 0 }, wide: { azimuth: 202, elevation: 27, radius: 0.72, x: 0, z: 0 } },
 +  { label: 'Blancs', tall: { azimuth: 20, elevation: 30, radius: 0.8, x: 0, z: 0 }, wide: { azimuth: 22, elevation: 27, radius: 0.72, x: 0, z: 0 } },
 +];
 +/** La vue de ce rang, sur une image de ces proportions. */
 +export const viewAt = (rank: number, aspect: number): View => VIEWS[rank]![aspect < 1 ? 'tall' : 'wide'];
 +
-+interface Acts { enter(mood: Mood): void; kindle(blaze: Blaze): void; sit(name: SeatName): void; lay(name: TableName): void; look(rank: number): void }
++interface Acts { enter(mood: Mood): void; kindle(blaze: Blaze): void; arrange(corner: Corner): void; look(rank: number): void }
 +
 +/** Un bouton par choix ; rend de quoi montrer celui qui est pris. */
 +function group<Item extends { label: string }>(id: string, items: readonly Item[], pick: (item: Item, rank: number) => void, first: number): (rank: number | undefined) => void {
@@ -2180,45 +2638,34 @@ index 0000000..cd4b6ce
 +}
 +
 +/** Branche les commandes ; rend de quoi oublier la vue choisie, quand le doigt tourne autour. */
-+export function startPanel({ enter, kindle, sit, lay, look }: Acts): { wander(): void } {
++export function startPanel({ enter, kindle, arrange, look }: Acts): { wander(): void } {
 +  // Le feu est éteint en plein jour : ses boutons s'effacent avec lui.
 +  group('moods', MOODS, (mood) => { document.body.classList.toggle('day', mood.day === true); enter(mood); }, 0);
 +  group('blazes', BLAZES, kindle, 1);
-+  group('seats', SEATS, ({ name }) => { sit(name); }, 0);
-+  group('tables', TABLES, ({ name }) => { lay(name); }, 0);
++  group('corners', CORNERS, arrange, 0);
 +  const showView = group('views', VIEWS, (_, rank) => { look(rank); }, 0);
 +  return { wander: () => { showView(undefined); } };
 +}
 diff --git a/apercu/salon/src/props.ts b/apercu/salon/src/props.ts
 new file mode 100644
-index 0000000..cb08fa8
+index 0000000..6a49e1b
 --- /dev/null
 +++ b/apercu/salon/src/props.ts
-@@ -0,0 +1,92 @@
-+// Ce qui se compare : deux sièges, et quatre tables. Tous viennent de Poly Haven (CC0), sauf la table du jeu. Chaque siège se
+@@ -0,0 +1,81 @@
++// Le siège et la table que Théo a retenus, tous deux de Poly Haven (CC0). Le siège se
 +// dit vu de sa place, devant la table ; rien n'entre dans un corps, sur toute la partie (`bake/props.py`).
 +import { BufferAttribute, BufferGeometry, Group, Mesh, MeshStandardMaterial, RepeatWrapping, SRGBColorSpace, type Texture, TextureLoader } from 'three';
-+import { createTable } from '../../../src/scene/table';
 +import made from '../baked/props.json';
 +
-+export type SeatName = 'ancien' | 'capitonnee';
-+export type TableName = 'actuelle' | 'pied' | 'chinoise' | 'treteaux';
++export type SeatName = 'ancien';
++export type TableName = 'pied';
 +export interface Choice<Name extends string> { name: Name; label: string }
 +export const SEATS: Choice<SeatName>[] = [
 +  { name: 'ancien', label: 'Fauteuil ancien' },
-+  { name: 'capitonnee', label: 'Chaise cuir' },
 +];
 +export const TABLES: Choice<TableName>[] = [
-+  { name: 'actuelle', label: 'Actuelle' },
 +  { name: 'pied', label: 'Pied central' },
-+  { name: 'chinoise', label: 'Chinoise' },
-+  { name: 'treteaux', label: 'Tréteaux' },
 +];
-+/** L'ombre au sol et sur le tapis de chaque siège avec chaque table ; celle du premier couple est dans la pièce. */
-+type Ground = Record<string, Record<string, { light: string; open?: string }>>;
-+const files = import.meta.glob<{ default: Ground }>('../baked/ground-*.json', { eager: true });
-+export const groundOf = (seat: SeatName, table: TableName): Ground | undefined => files[`../baked/ground-${seat}-${table}.json`]?.default;
-+
 +interface Part { count: number; position: string; normal: string; uv: string; index: string; map: string; bump: string; rough: string; tone: number; metal: number }
 +const bytes = (text: string) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0)).buffer;
 +type Made = { geometry: BufferGeometry; material: MeshStandardMaterial }[];
@@ -2254,7 +2701,6 @@ index 0000000..cb08fa8
 +
 +/** Attend les images de cet objet : sans elles, tout son tissu brillerait comme du métal. */
 +export function ready(name: SeatName | TableName): Promise<unknown> {
-+  if (name === 'actuelle') return Promise.resolve();
 +  const wait: Promise<unknown>[] = [];
 +  if (!known.has(name)) {
 +    known.set(name, partsOf(name, wait));
@@ -2283,20 +2729,20 @@ index 0000000..cb08fa8
 +
 +/** Le meuble seul : ni l'échiquier, ni la pendule. */
 +export function createTableModel(name: TableName): Group {
-+  const model = name === 'actuelle' ? createTable() : build(name);
++  const model = build(name);
 +  model.name = 'table-model';
 +  return model;
 +}
 diff --git a/apercu/salon/src/room.ts b/apercu/salon/src/room.ts
 new file mode 100644
-index 0000000..3b566e9
+index 0000000..b7a4470
 --- /dev/null
 +++ b/apercu/salon/src/room.ts
-@@ -0,0 +1,287 @@
+@@ -0,0 +1,387 @@
 +// Le salon : ses murs, ses meubles, et tout ce qui y est posé. Rien ici ne dit une couleur ni une lumière : `moods.ts` les donne.
 +import { BufferAttribute, BufferGeometry, CylinderGeometry, LatheGeometry, PlaneGeometry, SphereGeometry, SplineCurve, Vector2 } from 'three';
 +import furniture from '../../scene/baked/furniture.json';
-+import { LAMPS, NOOK, PLANT, WINDOW } from './moods';
++import { CORNERS, NOOK, WINDOW, lampsOf } from './moods';
 +import { ROOM } from './bounds';
 +import { Kit, type Kind, type Spot, dice } from './kit';
 +
@@ -2431,7 +2877,104 @@ index 0000000..3b566e9
 +  kit.add(new CylinderGeometry(0.075, 0.13, 0.18, 32, 1, true), 'shade', { x, y, z }, { kind: 'glow' });
 +}
 +
-+export function buildRoom(): Kit {
++/** La porte : deux montants, trois traverses, quatre panneaux en retrait, leurs baguettes. De celle du modèle, la poignée seule. */
++function door(kit: Kit, doorAt: number): void {
++  model(kit, 'Door_2', { Metal: 'brass' }, { x: doorAt + 0.41, z: 0.03, scale: [0.471, 0.486, 0.5] });
++  const [leaf, high] = [0.82, 2.06];
++  for (const dx of [-1, 0, 1]) kit.box(0.11, high, 0.022, 'door', { x: doorAt + dx * (leaf / 2 - 0.055), y: high / 2, z: 0.041 });
++  for (const [y, h] of [[0.11, 0.22], [0.98, 0.16], [high - 0.065, 0.13]] as const) kit.box(leaf, h, 0.0215, 'door', { x: doorAt, y, z: 0.041 });
++  for (const dx of [-1, 1]) for (const [low, top] of [[0.22, 0.9], [1.06, high - 0.13]] as const) {
++    const [w, h, x, y] = [(leaf - 0.33) / 2, top - low, doorAt + dx * (leaf / 4 - 0.0275 + 0.0275), (low + top) / 2];
++    for (const way of [-1, 1]) {
++      kit.box(w, 0.016, 0.03, 'doorTrim', { x, y: y + way * (h / 2 - 0.008), z: 0.041 });
++      kit.box(0.016, h, 0.03, 'doorTrim', { x: x + way * (w / 2 - 0.008), y, z: 0.041 });
++    }
++    // Le fond s'arrête au bord des baguettes : un point caché dessous y mettrait du noir.
++    kit.plane(w - 0.033, h - 0.033, 'door', { x, y, z: 0.034 }, { step: 0.05 });
++  }
++  for (const dx of [-0.46, 0.46]) kit.box(0.1, 2.1, 0.05, 'doorTrim', { x: doorAt + dx, y: 1.05, z: 0.025 });
++  kit.box(1.06, 0.12, 0.06, 'doorTrim', { x: doorAt, y: 2.12, z: 0.03 });
++}
++
++/** Une console : un plateau mince, deux tiroirs, quatre pieds fuselés. Posée contre le mur, son milieu en `x`. */
++function consoleTable(kit: Kit, x: number): void {
++  const [wide, high, deep, z] = [1.02, 0.78, 0.31, 0.175];
++  kit.box(wide, 0.026, deep, 'chest', { x, y: high - 0.013, z });
++  kit.box(wide - 0.05, 0.13, deep - 0.04, 'chest', { x, y: high - 0.091, z });
++  for (const way of [-1, 1]) {
++    kit.box(0.44, 0.094, 0.012, 'chestLight', { x: x + way * 0.236, y: high - 0.091, z: z + deep / 2 - 0.016 });
++    kit.add(new SphereGeometry(0.012, 14, 10), 'brass', { x: x + way * 0.236, y: high - 0.091, z: z + deep / 2 - 0.002 });
++    for (const near of [-1, 1]) kit.add(new CylinderGeometry(0.024, 0.013, high - 0.156, 12), 'chestDark', { x: x + way * (wide / 2 - 0.05), y: (high - 0.156) / 2, z: z + near * (deep / 2 - 0.045) });
++  }
++}
++
++/** Une horloge de parquet : un socle, une gaine où pend le balancier, une tête et son cadran. */
++function longClock(kit: Kit, x: number): void {
++  const z = 0.14;
++  kit.box(0.44, 0.09, 0.27, 'chestDark', { x, y: 0.045, z });
++  kit.box(0.4, 0.34, 0.245, 'chest', { x, y: 0.26, z });
++  kit.box(0.28, 0.22, 0.012, 'chestLight', { x, y: 0.26, z: z + 0.126 });
++  kit.box(0.43, 0.035, 0.265, 'chestDark', { x, y: 0.447, z });
++  // La gaine est ouverte devant : un fond sombre, quatre montants.
++  kit.box(0.3, 1.0, 0.02, 'shelfBack', { x, y: 0.965, z: z - 0.08 });
++  for (const way of [-1, 1]) kit.box(0.045, 1.0, 0.19, 'chest', { x: x + way * 0.1275, y: 0.965, z: z - 0.005 });
++  for (const [y, h] of [[0.5, 0.07], [1.43, 0.07]] as const) kit.box(0.21, h, 0.19, 'chest', { x, y, z: z - 0.005 });
++  kit.box(0.008, 0.56, 0.004, 'brass', { x: x + 0.02, y: 1.09, z: z + 0.01, roll: 0.07 }, { step: 1 });
++  kit.add(new CylinderGeometry(0.052, 0.052, 0.012, 28), 'brass', { x: x, y: 0.8, z: z + 0.014, tilt: Math.PI / 2 });
++  kit.box(0.43, 0.035, 0.26, 'chestDark', { x, y: 1.482, z });
++  kit.box(0.4, 0.42, 0.235, 'chest', { x, y: 1.71, z });
++  kit.box(0.46, 0.04, 0.275, 'chestDark', { x, y: 1.94, z });
++  for (const way of [-1, 1]) kit.box(0.24, 0.035, 0.235, 'chest', { x: x + way * 0.105, y: 1.992, z, roll: -way * 0.3 });
++  kit.add(new SphereGeometry(0.028, 18, 12), 'brass', { x, y: 2.055, z });
++  const face = z + 0.1185;
++  kit.add(new CylinderGeometry(0.158, 0.158, 0.008, 44), 'brass', { x, y: 1.71, z: face, tilt: Math.PI / 2 });
++  kit.add(new CylinderGeometry(0.143, 0.143, 0.012, 44), 'dial', { x, y: 1.71, z: face, tilt: Math.PI / 2 });
++  for (let hour = 0; hour < 12; hour += 1) {
++    const turn = (hour * Math.PI) / 6;
++    const long = hour % 3 ? 0.014 : 0.026;
++    kit.box(0.006, long, 0.003, 'ebony', { x: x + 0.122 * Math.sin(turn), y: 1.71 + 0.122 * Math.cos(turn), z: face + 0.0075, roll: -turn }, { step: 1 });
++  }
++  // Dix heures dix, l'heure des vitrines.
++  for (const [turn, long, thick] of [[-1.0, 0.07, 0.009], [1.05, 0.1, 0.006]] as const) kit.box(thick, long, 0.003, 'ebony', { x: x + (long / 2 - 0.012) * Math.sin(turn), y: 1.71 + (long / 2 - 0.012) * Math.cos(turn), z: face + 0.0095, roll: -turn }, { step: 1 });
++}
++
++/** L'entrée : une banquette rembourrée, et au-dessus une patère, un chapeau et une écharpe. */
++function bench(kit: Kit, x: number): void {
++  for (const way of [-1, 1]) for (const z of [0.07, 0.33]) kit.add(new CylinderGeometry(0.019, 0.012, 0.36, 12), 'chestDark', { x: x + way * 0.37, y: 0.18, z });
++  kit.box(0.84, 0.05, 0.34, 'chest', { x, y: 0.375, z: 0.2 });
++  // Le coussin : des bords ronds, un dessus à peine bombé.
++  const seat = new SphereGeometry(1, 30, 18);
++  const at = seat.getAttribute('position');
++  for (let i = 0; i < at.count; i += 1) { const soft = (v: number, k: number) => Math.sign(v) * Math.abs(v) ** k; at.setXYZ(i, 0.415 * soft(at.getX(i), 0.3), 0.045 * soft(at.getY(i), 0.6), 0.165 * soft(at.getZ(i), 0.35)); }
++  seat.computeVertexNormals();
++  kit.add(seat, 'sofa', { x, y: 0.438, z: 0.2 });
++  kit.box(0.72, 0.085, 0.018, 'chest', { x, y: 1.66, z: 0.01 });
++  kit.box(0.76, 0.018, 0.03, 'chestDark', { x, y: 1.71, z: 0.016 });
++  for (const way of [-0.27, -0.09, 0.09, 0.27]) {
++    kit.add(new CylinderGeometry(0.006, 0.009, 0.06, 10), 'brass', { x: x + way, y: 1.655, z: 0.045, tilt: Math.PI / 2 - 0.25 });
++    kit.add(new SphereGeometry(0.0135, 12, 9), 'brass', { x: x + way, y: 1.663, z: 0.076 });
++  }
++  // Un chapeau de feutre, accroché par le fond.
++  const felt = [[0, 0.105], [0.05, 0.108], [0.078, 0.095], [0.088, 0.06], [0.092, 0.012], [0.1, 0.004], [0.155, 0.002], [0.157, -0.003], [0.1, -0.003]].reverse().map(([a, b]) => new Vector2(a, b));
++  kit.add(new LatheGeometry(felt, 36), 'hat', { x: x - 0.27, y: 1.6, z: 0.075, tilt: 1.22 });
++  kit.add(new CylinderGeometry(0.0935, 0.0945, 0.022, 36, 1, true), 'ebony', { x: x - 0.27, y: 1.608, z: 0.096, tilt: 1.22 });
++  // Une écharpe pliée en deux sur sa patère.
++  for (const [dx, tall, wide] of [[0.222, 0.62, 0.105], [0.312, 0.5, 0.105]] as const) {
++    const cloth = new PlaneGeometry(wide, tall, 10, 20);
++    const spots = cloth.getAttribute('position');
++    for (let i = 0; i < spots.count; i += 1) {
++      const [u, v] = [spots.getX(i) / wide, spots.getY(i) / tall + 0.5];
++      const pinch = 0.45 + 0.55 * Math.min(1, (1 - v) * 3.2);
++      spots.setXYZ(i, spots.getX(i) * pinch - (dx - 0.27) * 0.8 * v ** 5, spots.getY(i), 0.008 * Math.sin(9 * u + 2 * v + 20 * dx) + 0.02 * v ** 3);
++    }
++    cloth.computeVertexNormals();
++    kit.add(cloth, 'scarf', { x: x + dx, y: 1.665 - tall / 2, z: 0.045 });
++    kit.add(cloth, 'scarf', { x: x + dx, y: 1.665 - tall / 2, z: 0.041, turn: Math.PI, scale: [-1, 1, -1] });
++  }
++}
++
++export function buildRoom(corner = CORNERS[0]!): Kit {
++  const LAMPS = lampsOf(corner);
 +  const kit = new Kit();
 +  // Le sol dépasse des murs et s'y perd dans le noir : la pièce vue de loin n'a pas de bord.
 +  const [wide, deep] = [2 * (X + ROOM.apron), 2 * (Z + ROOM.apron)];
@@ -2480,12 +3023,11 @@ index 0000000..3b566e9
 +    // Ses deux bouts sont dans les piliers, vus par la tranche, et y perçaient en pointillé : la cuisson écarte un triangle sans surface.
 +    for (let i = 0; i < at.count; i += 3) if ([0, 1, 2].every((k) => Math.abs(Math.abs(at.getX(i + k)) - 1.133) < 0.002)) for (const k of [1, 2]) at.setXYZ(i + k, at.getX(i), at.getY(i), at.getZ(i));
 +  });
-+  // Le foyer : noir de suie, trois bûches.
++  // Le foyer : noir de suie. Le feu choisi y apporte ses bûches (`hearth.ts`).
 +  const inside = 0.206 - 0.15;
 +  kit.box(0.8, 0.52, 0.006, 'soot', { y: 0.58, z: inside + 0.004 });
 +  for (const x of [-0.397, 0.397]) kit.box(0.006, 0.52, 0.248, 'soot', { x, y: 0.58, z: inside + 0.124 });
 +  kit.box(0.8, 0.006, 0.248, 'soot', { y: 0.325, z: inside + 0.124 });
-+  for (const [x, y, z, roll, long] of [[-0.02, 0.36, 0.1, 0.06, 0.5], [0.03, 0.36, 0.19, -0.05, 0.46], [0, 0.415, 0.145, 0.34, 0.42]] as const) kit.add(new CylinderGeometry(0.028, 0.032, long, 12), 'log', { x, y, z: inside + z, roll: Math.PI / 2 + roll });
 +  picture(kit, 0, 1.78, 0.72, 0.56, 0, 0.3);
 +  // Une applique de chaque côté du tableau.
 +  for (const { at: [, y, z] } of [{ at: LAMPS.mantelNorth }, { at: LAMPS.mantelSouth }]) sconce(kit, -z, y, 0.3);
@@ -2542,42 +3084,46 @@ index 0000000..3b566e9
 +  kit.add(new CylinderGeometry(0.0085, 0.0085, 1.4, 12), 'brass', { x: lampX, y: 0.72, z: lampZ });
 +  kit.add(new CylinderGeometry(0.12, 0.19, 0.25, 36, 1, true), 'shade', { x: lampX, y: LAMPS.floor[1], z: lampZ }, { kind: 'glow' });
 +
-+  // Au sud, derrière les blancs : une commode, des cadres, une grande plante.
-+  wall(kit, 'south', 2 * X);
++  // Au sud, derrière les blancs : un buffet et son cadre ; la porte à côté, dans l'une des dispositions.
++  const [facing, slide] = [corner.door.wall, corner.dresser];
++  const hole: [number, number][] = [[corner.door.at - 0.5, corner.door.at + 0.5]];
++  wall(kit, 'south', 2 * X, facing === 'south' ? hole.map(([a, b]) => [-b, -a]) : []);
 +  kit.on('south', { z: Z, turn: Math.PI });
-+  model(kit, 'Drawer_1', { Wood: 'chest', Wood_Dark: 'chestDark', Wood_Light: 'chestLight' }, { x: 0.12, z: 0.25, scale: [0.5, 0.57, 0.38] });
++  model(kit, 'Drawer_1', { Wood: 'chest', Wood_Dark: 'chestDark', Wood_Light: 'chestLight' }, { x: 0.12 - slide, z: 0.25, scale: [0.5, 0.57, 0.38] });
 +  const top = 0.762;
 +  const [dresserX, dresserY, dresserZ] = LAMPS.dresser;
 +  tableLamp(kit, -dresserX, top, Z - dresserZ, dresserY);
-+  model(kit, 'Houseplant_5', { Black: 'pot', Brown: 'soil', Plant_Green: 'leaf' }, { x: 0.56, y: top, z: 0.25, scale: 0.62 });
-+  for (const [y, turn, w, ink] of [[0.016, 0.1, 0.22, 'book0'], [0.05, -0.12, 0.2, 'book4'], [0.081, 0.05, 0.18, 'book2']] as const) kit.box(w, 0.032, 0.15, ink, { x: 0.16, y: top + y, z: 0.25, turn });
-+  picture(kit, 0.12, 1.66, 0.66, 0.5, 2);
-+  model(kit, 'Houseplant_1', { Black: 'pot', Brown: 'soil', Plant_Green: 'leaf' }, { x: -PLANT.x, z: Z - PLANT.z, turn: 2.4, scale: 1.4 });
++  model(kit, 'Houseplant_5', { Black: 'pot', Brown: 'soil', Plant_Green: 'leaf' }, { x: 0.56 - slide, y: top, z: 0.25, scale: 0.62 });
++  for (const [y, turn, w, ink] of [[0.016, 0.1, 0.22, 'book0'], [0.05, -0.12, 0.2, 'book4'], [0.081, 0.05, 0.18, 'book2']] as const) kit.box(w, 0.032, 0.15, ink, { x: 0.16 - slide, y: top + y, z: 0.25, turn });
++  picture(kit, 0.12 - slide, 1.66, 0.66, 0.5, 2);
++  if (facing === 'south') door(kit, -corner.door.at);
++  if (corner.bench !== undefined) bench(kit, -corner.bench);
 +
-+  // À l'est : un tableau, la porte par où l'on entre, et de l'autre côté une petite commode et sa lampe.
-+  const doorAt = 1.02;
-+  wall(kit, 'east', 2 * Z, [[doorAt - 0.5, doorAt + 0.5]]);
++  // À l'est : la porte par où l'on entre, le cavalier au-dessus d'un meuble et de sa lampe, la grande plante.
++  wall(kit, 'east', 2 * Z, facing === 'east' ? hole : []);
 +  kit.on('east', { x: X, turn: -Math.PI / 2 });
-+  // La porte : deux montants, trois traverses, quatre panneaux en retrait, leurs baguettes. De celle du modèle, la poignée seule.
-+  model(kit, 'Door_2', { Metal: 'brass' }, { x: doorAt + 0.41, z: 0.03, scale: [0.471, 0.486, 0.5] });
-+  const [leaf, high] = [0.82, 2.06];
-+  for (const dx of [-1, 0, 1]) kit.box(0.11, high, 0.022, 'door', { x: doorAt + dx * (leaf / 2 - 0.055), y: high / 2, z: 0.041 });
-+  for (const [y, h] of [[0.11, 0.22], [0.98, 0.16], [high - 0.065, 0.13]] as const) kit.box(leaf, h, 0.0215, 'door', { x: doorAt, y, z: 0.041 });
-+  for (const dx of [-1, 1]) for (const [low, top] of [[0.22, 0.9], [1.06, high - 0.13]] as const) {
-+    const [w, h, x, y] = [(leaf - 0.33) / 2, top - low, doorAt + dx * (leaf / 4 - 0.0275 + 0.0275), (low + top) / 2];
-+    for (const way of [-1, 1]) {
-+      kit.box(w, 0.016, 0.03, 'doorTrim', { x, y: y + way * (h / 2 - 0.008), z: 0.041 });
-+      kit.box(0.016, h, 0.03, 'doorTrim', { x: x + way * (w / 2 - 0.008), y, z: 0.041 });
-+    }
-+    // Le fond s'arrête au bord des baguettes : un point caché dessous y mettrait du noir.
-+    kit.plane(w - 0.033, h - 0.033, 'door', { x, y, z: 0.034 }, { step: 0.05 });
++  if (facing === 'east') door(kit, corner.door.at);
++  const [lampAt, lampY, lampAlong] = LAMPS.chest;
++  if (corner.console !== undefined) {
++    const at = corner.console;
++    consoleTable(kit, at);
++    tableLamp(kit, lampAlong, 0.78, X - lampAt, lampY);
++    // De l'autre côté de la lampe : deux livres et un vase, puis rien.
++    const way = lampAlong < at ? 1 : -1;
++    for (const [y, turn, w, ink] of [[0.015, 0.06, 0.23, 'book6'], [0.045, -0.1, 0.2, 'book1']] as const) kit.box(w, 0.03, 0.16, ink, { x: at + way * 0.25, y: 0.78 + y, z: 0.175, turn });
++    kit.add(new LatheGeometry([[0, 0], [0.03, 0], [0.052, 0.045], [0.05, 0.09], [0.02, 0.135], [0.026, 0.165], [0.02, 0.163]].map(([a, b]) => new Vector2(a, b)), 24), 'mat', { x: at + way * 0.25, y: 0.84, z: 0.175 });
 +  }
-+  for (const dx of [-0.46, 0.46]) kit.box(0.1, 2.1, 0.05, 'doorTrim', { x: doorAt + dx, y: 1.05, z: 0.025 });
-+  kit.box(1.06, 0.12, 0.06, 'doorTrim', { x: doorAt, y: 2.12, z: 0.03 });
-+  const [, chestY, chestZ] = LAMPS.chest;
-+  model(kit, 'NightStand_1', { Wood: 'chest', Metal: 'brass' }, { x: chestZ, z: 0.3, scale: [0.62, 0.86, 0.5] });
-+  tableLamp(kit, chestZ, 0.715, X - LAMPS.chest[0], chestY);
-+  picture(kit, -0.22, 1.66, 0.62, 0.8, 3);
++  if (corner.chest !== undefined) {
++    model(kit, 'NightStand_1', { Wood: 'chest', Metal: 'brass' }, { x: corner.chest, z: 0.25, scale: [0.68, 0.86, 0.46] });
++    tableLamp(kit, lampAlong, 0.715, X - lampAt, lampY);
++    const way = lampAlong < corner.chest ? 1 : -1;
++    for (const [y, turn, w, ink] of [[0.014, 0.1, 0.19, 'book3'], [0.041, -0.12, 0.17, 'book0']] as const) kit.box(w, 0.027, 0.14, ink, { x: corner.chest + way * 0.16, y: 0.705 + y, z: 0.26, turn });
++  }
++  if (corner.clock !== undefined) longClock(kit, corner.clock);
++  // Au-dessus d'un meuble, le tableau monte d'un rien : l'abat-jour ne le touche pas.
++  picture(kit, corner.art, 1.74, 0.56, 0.72, 3);
++  const { plant } = corner;
++  model(kit, 'Houseplant_1', { Black: 'pot', Brown: 'soil', Plant_Green: 'leaf' }, { x: plant.z, z: X - plant.x, turn: plant.turn, scale: plant.size });
 +  return kit;
 +}
 diff --git a/apercu/salon/src/table.ts b/apercu/salon/src/table.ts
