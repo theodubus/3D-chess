@@ -7,6 +7,8 @@ Le balayage lancé à la main le 31 décembre (exécution 53000971835) démarre,
 
 Le réglage se fait dans `stryker.config.json` et `stryker.vitest.config.ts` ; aucun essai de la suite ordinaire ne change. Avant mardi 5 janvier, 3 h 23 : sinon le créneau planifié échoue de la même façon, et ouvre une issue.
 
+Essayé sur un échantillon (J-2027-01-01-B), et qui tiendrait : `"ignoreStatic": true` dans `stryker.config.json`, et dans `stryker.vitest.config.ts` `exclude: [...configDefaults.exclude, …]` avec `src/scene/seated-live.test.ts`, `src/scene/seated-games.test.ts` et `src/scene/seated-more-games.test.ts`. Le lancer alors à la main sur la branche : `gh api -X POST repos/theodubus/3D-chess/actions/workflows/socle-mutation.yml/dispatches -f ref=<branche>`. Les plafonds d'avant le 30 décembre comptaient les mutants statiques : ils peuvent baisser.
+
 ## Fait quand
 
 - [ ] un balayage entier va au bout dans la CI, sous ses 350 minutes
