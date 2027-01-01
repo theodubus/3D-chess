@@ -11,9 +11,11 @@ Mesuré le 1er janvier (J-2027-01-01-C, J-2027-01-01-D), et qui corrige J-2027-0
 
 Le 1er janvier, `src/scene/seated-play.test.ts` et `src/ui/page.test.ts` ne jugent plus que ce qu'aucun autre essai ne traverse (ADR-0036, J-2027-01-01-F) : le temps d'essais prévu passe de 139 à 40 heures. Sur les 123 premiers de 240 mutants tirés au hasard, d'autres calculs tournant à côté : au plus 4 secondes par mutant, contre 5,9 sur une machine libre avant.
 
-Reste : lire le balayage lancé dans la CI sur la branche, écrire l'essai qui manque à chaque module au-dessus de son plafond, et recopier les plafonds mesurés dans les garde-fous.
+Le 1er janvier, l'exécution 53158197135 va au bout en 4 h 09. Dix modules y passent leur plafond, et `src/scene/settings.ts` n'a plus de résultat : la liste est en J-2027-01-01-O.
+
+Reste : écrire l'essai qui manque à chacun, et recopier les plafonds mesurés dans les garde-fous.
 
 ## Fait quand
 
-- [ ] un balayage entier va au bout dans la CI, sous ses 350 minutes
+- [x] un balayage entier va au bout dans la CI, sous ses 350 minutes
 - [ ] ce qu'il ne mesure plus est dit dans une décision
