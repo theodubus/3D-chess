@@ -1,7 +1,7 @@
 <!-- socle: couche=backlog zone=publique -->
 # B-0052 — Le verdict de mutation dit « aucun résultat » d'un module sans aucun mutant, et reste rouge pour toujours
 
-> statut : ouvert · origine : J-2027-01-01-R · pour : socle · lu : backlog@422dbbc6
+> statut : fait · origine : J-2027-01-01-R · pour : socle · lu : backlog@422dbbc6 · ref : ce commit
 
 Un module TypeScript qui n'a que des types et un import n'a rien à muter :
 
@@ -21,4 +21,4 @@ Vu avec le socle 0.7.0.
 
 ## Satisfait quand
 
-- [ ] l'humain a envoyé l'issue
+- [x] l'humain a envoyé l'issue

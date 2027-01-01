@@ -1,0 +1,10 @@
+# Réponse humaine donnée dans la conversation, consignée par l'agent avec
+# le texte exact de l'humain (`citation`). Relue avec le diff.
+# Elle porte sur le texte exact de D-0030-retirer-du-balayage-de-mutation-le-fichier-src-sce.md, dont l'empreinte suit.
+reponse = "valider"
+texte = ""
+par = "Théo"
+date = "2027-01-01"
+canal = "conversation"
+citation = "Valider D0030"
+empreinte = "sha256:bc5c70a583a72570938043f2a489e9687a4254a92d2653861c2935c6a0027fad"
