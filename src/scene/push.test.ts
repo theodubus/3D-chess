@@ -1,7 +1,7 @@
 import { MathUtils, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
 import { type Carry, EVERY, carryPose, carrySteps, planCarry } from './carry';
-import { type Sidestep, seekPush, waysFrom } from './push';
+import { SUDDEN, type Sidestep, looksPushed, seekPush, waysFrom } from './push';
 import { finish } from './search';
 
 const HOME = new Vector3(0, 0.02, 0);
@@ -30,6 +30,16 @@ function both(taker: ReturnType<typeof coming>, { carry, delay }: Sidestep, step
 }
 
 const DIAGONAL = new Vector3(-0.055, 0.02, 0.055);
+
+describe('looksPushed', () => {
+  it('veut que plus rien ne touche la pièce, et qu’elle ne bondisse pas', () => {
+    expect(looksPushed({ left: 0, leap: 0.99 * SUDDEN })).toBe(true);
+    expect(looksPushed({ left: 0, leap: SUDDEN })).toBe(false);
+    expect(looksPushed({ left: 1e-4, leap: 0 })).toBe(false);
+    // À peine un centimètre d'une image à la suivante : au-delà, on la voit sauter.
+    expect(SUDDEN).toBeCloseTo(0.01, 2);
+  });
+});
 
 describe('waysFrom', () => {
   const degrees = (side: Vector3, push: Vector3) => Math.round(MathUtils.radToDeg(side.angleTo(push)));

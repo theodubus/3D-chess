@@ -1,7 +1,7 @@
 <!-- socle: couche=decisions zone=publique -->
 # ADR-0036 — Un essai large ne juge, au balayage de mutation, que ce qu'aucun autre ne traverse
 
-> statut : proposée · date : 2027-01-01 · lu : decisions@8e6579cf
+> statut : acceptée · date : 2027-01-01 · lu : decisions@8e6579cf
 
 ## Contexte
 

@@ -11,3 +11,7 @@ Deux choses qui ne se touchent pas, menées de front : l'étape 1 du niveau 3, l
 
 Commits : 372c7cb..b508352
 - Ouvre : rien
+
+### Passe 2 — 2027-01-01
+
+Commits : c37f148..c37f148 + arbre de travail 4b1ba25a5598

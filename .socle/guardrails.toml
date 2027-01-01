@@ -167,7 +167,7 @@ spec_paths = ["memory/decisions/**"]
 "src/scene/camera.ts" = { max = 0 }
 "src/scene/carry.ts" = { max = 0 }
 "src/scene/clock.ts" = { max = 9, reason = "mesuré le 2026-12-29 : 9 survivants, le dessin des chiffres et la matière du bois, jugés à l'œil, et trois équivalents" }
-"src/scene/piece-shapes.ts" = { max = 141, reason = "mesuré le 2026-12-29 : 141 survivants, les courbes et proportions des pièces, jugées à l'œil" }
+"src/scene/piece-shapes.ts" = { max = 128, reason = "mesuré le 2027-01-01 : 128 survivants, les courbes et proportions des pièces, jugées à l'œil" }
 "src/scene/pieces.ts" = { max = 1, reason = "mesuré le 2026-12-29 : 1 survivant équivalent, une égalité entre deux longueurs que rien n'atteint" }
 "src/scene/scene.ts" = { max = 2, reason = "mesuré le 2026-12-29 : 2 survivants, la couleur du sol et la finesse des ombres, jugées à l'œil" }
 "src/scene/settings.ts" = { max = 0 }
@@ -181,19 +181,19 @@ spec_paths = ["memory/decisions/**"]
 "src/ui/pgn-panel.ts" = { max = 2, reason = "mesuré le 2026-12-29 : 2 survivants, un champ de fichier sans liste, que seul le type prévoit, et une erreur inattendue laissée à la console" }
 "src/ui/settings-panel.ts" = { max = 0 }
 "src/ui/version.ts" = { max = 0 }
-"src/scene/arm.ts" = { pending = true }
-"src/scene/body.ts" = { pending = true }
-"src/scene/chair.ts" = { pending = true }
-"src/scene/grasp.ts" = { pending = true }
-"src/scene/habits.ts" = { pending = true }
-"src/scene/hold.ts" = { pending = true }
-"src/scene/limb.ts" = { pending = true }
-"src/scene/players.ts" = { pending = true }
-"src/scene/profile.ts" = { pending = true }
-"src/scene/push.ts" = { pending = true }
-"src/scene/search.ts" = { pending = true }
-"src/scene/seat.ts" = { pending = true }
-"src/scene/seated-play.ts" = { pending = true }
-"src/scene/skeleton.ts" = { pending = true }
-"src/scene/trip.ts" = { pending = true }
-"src/scene/trunk.ts" = { pending = true }
+"src/scene/arm.ts" = { max = 68, reason = "mesuré le 2027-01-01 : 68 survivant(s)" }
+"src/scene/body.ts" = { max = 30, reason = "mesuré le 2027-01-01 : 30 survivant(s)" }
+"src/scene/chair.ts" = { max = 14, reason = "mesuré le 2027-01-01 : 14 survivant(s)" }
+"src/scene/grasp.ts" = { max = 5, reason = "mesuré le 2027-01-01 : 5 survivant(s)" }
+"src/scene/habits.ts" = { max = 7, reason = "mesuré le 2027-01-01 : 7 survivant(s)" }
+"src/scene/hold.ts" = { max = 108, reason = "mesuré le 2027-01-01 : 108 survivant(s)" }
+"src/scene/limb.ts" = { max = 0 }
+"src/scene/players.ts" = { max = 0 }
+"src/scene/profile.ts" = { max = 13, reason = "mesuré le 2027-01-01 : 13 survivant(s)" }
+"src/scene/push.ts" = { max = 28, reason = "mesuré le 2027-01-01 : 28 survivant(s)" }
+"src/scene/search.ts" = { max = 2, reason = "mesuré le 2027-01-01 : 2 survivant(s)" }
+"src/scene/seat.ts" = { max = 134, reason = "mesuré le 2027-01-01 : 134 survivant(s)" }
+"src/scene/seated-play.ts" = { max = 54, reason = "mesuré le 2027-01-01 : 54 survivant(s)" }
+"src/scene/skeleton.ts" = { max = 12, reason = "mesuré le 2027-01-01 : 12 survivant(s)" }
+"src/scene/trip.ts" = { max = 15, reason = "mesuré le 2027-01-01 : 15 survivant(s)" }
+"src/scene/trunk.ts" = { max = 23, reason = "mesuré le 2027-01-01 : 23 survivant(s)" }

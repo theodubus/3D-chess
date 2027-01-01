@@ -1,10 +1,10 @@
 import { Chess } from 'chess.js';
-import { MeshStandardMaterial, type Object3D, SkinnedMesh, Vector3 } from 'three';
-import { describe, expect, it } from 'vitest';
+import { Group, MeshStandardMaterial, type Object3D, SkinnedMesh, Vector3 } from 'three';
+import { describe, expect, it, vi } from 'vitest';
 import { boneAt, loadPlayerModel } from '../../test/player-model';
 import { positionOf } from '../game/position';
 import { createPieces } from './pieces';
-import { seatPlayers } from './players';
+import { modelFinder, seatPlayers } from './players';
 import { SeatedPlay } from './seated-play';
 
 const model = await loadPlayerModel();
@@ -22,6 +22,20 @@ function seatOf(players: Object3D, name: string): Object3D {
   if (!seat) throw new Error(`place absente : ${name}`);
   return seat;
 }
+
+describe('modelFinder', () => {
+  it('ne cherche le modèle qu’à la demande, à son adresse, et se passe de lui s’il manque', async () => {
+    const scene = new Group();
+    const loadAsync = vi.fn<(url: string) => Promise<{ scene: Object3D }>>().mockResolvedValue({ scene });
+    const find = modelFinder({ loadAsync }, 'joueur.glb');
+    expect(loadAsync).not.toHaveBeenCalled();
+    expect(await find()).toBe(scene);
+    expect(loadAsync.mock.calls).toEqual([['joueur.glb']]);
+
+    loadAsync.mockRejectedValueOnce(new Error('404'));
+    expect(await find()).toBeUndefined();
+  });
+});
 
 describe('seatPlayers', () => {
   it('assied deux joueurs face à face, chacun sur sa chaise, et leur confie la partie', () => {

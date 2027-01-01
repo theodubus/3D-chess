@@ -3,7 +3,7 @@ import { type BufferGeometry, Group, MathUtils, Mesh, MeshStandardMaterial, Path
 import { type Aside, type Row, emptyAside, freePlace, takeBack } from '../game/aside';
 import type { Gesture } from '../game/gestures';
 import type { Position } from '../game/position';
-import { BOARD, BOARD_SIDE, squareCenter } from './board';
+import { BOARD, BOARD_SIDE, fitsOnBoard, squareCenter } from './board';
 import {
   type Carry,
   type Extent,
@@ -19,7 +19,7 @@ import {
 import { createPieceGeometry } from './piece-shapes';
 import type { Depth } from './grasp';
 import { type Profile, depthIn, profileOf } from './profile';
-import { type Sidestep, type Way, seekPush, waysFrom } from './push';
+import { type Sidestep, type Way, looksPushed, seekPush, waysFrom } from './push';
 import { type Search, finish } from './search';
 import type { Hand } from './settings';
 import { TABLE } from './table';
@@ -33,9 +33,6 @@ const BULGE = 1.25;
 const WIDEST = 0.028;
 // Le côté des cases de la table où se rangent les pièces, pour ne regarder que celles qu'un point peut toucher, en mètres.
 const CELL = 0.06;
-// Un plus grand bond d'une image à la suivante, en mètres, et la pièce prise n'a plus l'air poussée : l'autre lui
-// arrive par-dessus.
-const SUDDEN = 0.009;
 // Une pièce qui en pousse une autre arrive moins vite que sur une case vide : les doigts ont deux pièces à placer.
 const CAREFUL = 0.55;
 
@@ -257,48 +254,28 @@ export class PieceSet extends Group {
    * sauf `but`, chaque chose posée grossie de `margin`. Rend de combien un point y est enfoncé, en
    * mètres ; 0 s'il est dans l'air.
    */
-  solids(margin = 0, but: readonly PieceMesh[] = []): Depth {
+  solids(margin = 0, but?: readonly PieceMesh[]): Depth {
     const { obstacle } = this;
-    // Chaque pièce est rangée dans les cases de la table qu'elle touche peut-être : un point n'a
-    // que sa case à regarder.
-    const near = new Map<number, { top: number; solids: Depth[] }>();
+    const cells = new Cells();
     for (const mesh of [...this.standing.values(), ...Object.values(this.rows).flat(), ...this.inAir]) {
-      if (!mesh || but.includes(mesh)) continue;
-      const { x, y, z } = mesh.position;
-      const solid = this.solid(mesh, mesh.position, margin);
-      const top = y + mesh.scale.x * this.formOf(mesh.piece.type).height + margin;
-      const cells = [-WIDEST, WIDEST].flatMap((dx) => [-WIDEST, WIDEST].map((dz) => cellOf(x + dx, z + dz)));
-      for (const cell of new Set(cells)) {
-        const known = near.get(cell) ?? { top, solids: [] };
-        near.set(cell, { top: Math.max(top, known.top), solids: [...known.solids, solid] });
-      }
+      if (!mesh || but?.includes(mesh)) continue;
+      const top = mesh.position.y + mesh.scale.x * this.formOf(mesh.piece.type).height + margin;
+      cells.add(mesh.position, top, this.solid(mesh, mesh.position, margin));
     }
     const depthAt = (at: Vector3) => {
       const { x, y, z } = at;
-      let depth = 0;
       const within = Math.min(TABLE.width / 2 - Math.abs(x), TABLE.depth / 2 - Math.abs(z));
       if (y <= 0) return y > -TABLE.topThickness ? Math.max(0, Math.min(within, -y)) : 0;
-      if (y <= BOARD.thickness) {
-        const onBoard = BOARD_SIDE / 2 - Math.max(Math.abs(x), Math.abs(z));
-        depth = Math.max(0, Math.min(onBoard, BOARD.thickness - y));
-      }
+      const onBoard = BOARD_SIDE / 2 - Math.max(Math.abs(x), Math.abs(z));
+      let depth = Math.max(0, Math.min(onBoard, BOARD.thickness - y));
       if (obstacle) depth = Math.max(depth, obstacle.depthAt(at, margin));
-      const cell = near.get(cellOf(x, z));
-      if (cell && y < cell.top) for (const solid of cell.solids) depth = Math.max(depth, solid(at));
+      for (const solid of cells.solidsAt(at)) depth = Math.max(depth, solid(at));
       return depth;
     };
     /** Faux d'une boule plus haute que tout ce qu'elle survole. */
     const meetsBall = (center: Vector3, radius: number) => {
-      const { x, z } = center;
-      const low = center.y - radius;
-      if (low <= BOARD.thickness || (obstacle && low < obstacle.topUnder(center, radius + margin) + margin)) return true;
-      for (let right = x - radius; right < x + radius + CELL; right += CELL) {
-        for (let front = z - radius; front < z + radius + CELL; front += CELL) {
-          const cell = near.get(cellOf(Math.min(right, x + radius), Math.min(front, z + radius)));
-          if (cell && low < cell.top) return true;
-        }
-      }
-      return false;
+      const under = obstacle ? obstacle.topUnder(center, radius + margin) + margin : 0;
+      return center.y - radius < Math.max(BOARD.thickness, under, cells.topAround(center, radius));
     };
     return Object.assign(depthAt, { near: meetsBall });
   }
@@ -361,7 +338,7 @@ export class PieceSet extends Group {
     this.ways = this.waysFor(taken, taker);
     this.carry(taken, { from: taken.position.clone(), to: taken.position.clone(), lift: 0, scaleFrom: 1 }, settle);
     const plan = this.sidestep();
-    if (plan.left === 0 && plan.leap < SUDDEN) {
+    if (looksPushed(plan)) {
       this.stepAside(plan);
       return;
     }
@@ -420,10 +397,7 @@ export class PieceSet extends Group {
     const { radius } = this.formOf(piece.type);
     const push = home.clone().sub(taker.position).setY(0).normalize();
     const ahead = new Vector3(0, 0, taker.piece.color === 'w' ? -1 : 1);
-    return waysFrom(home.clone(), push, ahead, (at) => {
-      const within = Math.max(Math.abs(at.x), Math.abs(at.z)) + radius <= BOARD_SIDE / 2;
-      return within && top(at) <= at.y;
-    });
+    return waysFrom(home.clone(), push, ahead, (at) => fitsOnBoard(at, radius) && top(at) <= at.y);
   }
 
   /** La pièce qui prend part aussitôt, et l'autre lui laisse la place à temps. */
@@ -546,9 +520,46 @@ function expectFree(standing: Map<Square, PieceMesh>, square: Square): void {
   if (standing.has(square)) throw new Error(`geste impossible : ${square} est occupée`);
 }
 
-/** La case d'une grille de six centimètres où tombe ce point de la table. */
-function cellOf(x: number, z: number): number {
-  return 100 * Math.floor(x / CELL) + Math.floor(z / CELL);
+/** La colonne, ou la rangée, des cases de la table où tombe cette distance à son milieu. */
+function cellOf(distance: number): number {
+  return Math.floor(distance / CELL);
+}
+
+/** Ce que touche peut-être un point d'une case de la table, et jusqu'où cela monte. */
+interface Cell {
+  top: number;
+  solids: Depth[];
+}
+
+/** Les pièces, rangées par case de la table, en colonnes puis en rangées : un point n'a que sa case à regarder. */
+class Cells {
+  private readonly columns = new Map<number, Map<number, Cell>>();
+
+  /** Range cette pièce, posée là, qui monte jusqu'à `top`, dans toutes les cases qu'elle touche peut-être. */
+  add({ x, z }: Vector3, top: number, solid: Depth): void {
+    for (let column = cellOf(x - WIDEST); column <= cellOf(x + WIDEST); column += 1) {
+      const rows = this.columns.get(column) ?? new Map<number, Cell>();
+      this.columns.set(column, rows);
+      for (let row = cellOf(z - WIDEST); row <= cellOf(z + WIDEST); row += 1) {
+        const known = rows.get(row) ?? { top, solids: [] };
+        rows.set(row, { top: Math.max(top, known.top), solids: [...known.solids, solid] });
+      }
+    }
+  }
+
+  solidsAt({ x, z }: Vector3): readonly Depth[] {
+    return this.columns.get(cellOf(x))?.get(cellOf(z))?.solids ?? [];
+  }
+
+  /** Jusqu'où montent les pièces des cases que couvre une boule de ce rayon ; 0 s'il n'y en a pas. */
+  topAround({ x, z }: Vector3, radius: number): number {
+    let top = 0;
+    for (let column = cellOf(x - radius); column <= cellOf(x + radius); column += 1) {
+      const rows = this.columns.get(column);
+      for (let row = cellOf(z - radius); row <= cellOf(z + radius); row += 1) top = Math.max(top, rows?.get(row)?.top ?? 0);
+    }
+    return top;
+  }
 }
 
 /** Vrai si deux choses se touchent, vues de dessus : trop près pour la place qu'elles prennent. */

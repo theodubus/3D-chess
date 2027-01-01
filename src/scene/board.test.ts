@@ -1,21 +1,19 @@
 import { Chess, SQUARES, type Square } from 'chess.js';
-import { Box3, Mesh, MeshStandardMaterial, type Object3D, Vector3 } from 'three';
+import { Box3, type Group, Mesh, MeshStandardMaterial, type Object3D, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
-import { BOARD, createBoard, squareCenter } from './board';
+import { BOARD, BOARD_SIDE, createBoard, fitsOnBoard, squareCenter } from './board';
 
 // Les sommets sont en simple précision : au micromètre près.
 const PRECISION = 6;
 
-const board = createBoard();
-
-function slab(square: Square): Object3D {
+function slab(board: Group, square: Square): Object3D {
   const mesh = board.getObjectByName(`square-${square}`);
   if (!mesh) throw new Error(`case absente : ${square}`);
   return mesh;
 }
 
-function brightness(square: Square): number {
-  const mesh = slab(square);
+function brightness(board: Group, square: Square): number {
+  const mesh = slab(board, square);
   if (!(mesh instanceof Mesh) || !(mesh.material instanceof MeshStandardMaterial)) {
     throw new Error('matière inattendue');
   }
@@ -42,12 +40,25 @@ describe('squareCenter', () => {
   });
 });
 
+describe('fitsOnBoard', () => {
+  it('dit si une chose ronde tient en entier sur l’échiquier, cadre compris, de chaque côté', () => {
+    const half = BOARD_SIDE / 2;
+    for (const [x, z] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+      const at = (distance: number) => new Vector3(x * distance, 0, z * distance);
+      expect(fitsOnBoard(at(half - 0.021), 0.02)).toBe(true);
+      expect(fitsOnBoard(at(half - 0.019), 0.02)).toBe(false);
+      // Jusqu'au bord, tout juste.
+      expect(fitsOnBoard(at(half), 0)).toBe(true);
+    }
+  });
+});
+
 describe('createBoard', () => {
   it('a une case sombre en a1, et les couleurs de chess.js partout', () => {
-    const chess = new Chess();
-    const shades = new Map(SQUARES.map((square) => [square, brightness(square)]));
-    const light = brightness('h1');
-    const dark = brightness('a1');
+    const [chess, board] = [new Chess(), createBoard()];
+    const shades = new Map(SQUARES.map((square) => [square, brightness(board, square)]));
+    const light = brightness(board, 'h1');
+    const dark = brightness(board, 'a1');
 
     expect(dark).toBeLessThan(light);
     for (const [square, shade] of shades) {
@@ -56,8 +67,9 @@ describe('createBoard', () => {
   });
 
   it('couvre chaque case d’une dalle à sa taille, au niveau où se posent les pièces', () => {
+    const board = createBoard();
     for (const square of SQUARES) {
-      const box = new Box3().setFromObject(slab(square));
+      const box = new Box3().setFromObject(slab(board, square));
       const center = squareCenter(square);
 
       expect(box.max.y).toBeCloseTo(BOARD.thickness, PRECISION);
@@ -70,7 +82,7 @@ describe('createBoard', () => {
   });
 
   it('a un cadre posé à y = 0, qui dépasse les cases d’un bord et porte leurs dalles', () => {
-    const frame = board.getObjectByName('board-frame');
+    const frame = createBoard().getObjectByName('board-frame');
     if (!frame) throw new Error('cadre absent');
     const box = new Box3().setFromObject(frame);
     const half = 4 * BOARD.squareSide + BOARD.border;
@@ -84,6 +96,7 @@ describe('createBoard', () => {
   });
 
   it('reçoit l’ombre des pièces, et porte la sienne sur la table', () => {
+    const board = createBoard();
     const frame = board.getObjectByName('board-frame');
 
     expect(board.name).toBe('board');

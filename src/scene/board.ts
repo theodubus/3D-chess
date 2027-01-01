@@ -28,6 +28,11 @@ export function squareCenter(square: Square): Vector3 {
   );
 }
 
+/** Vrai si une chose ronde de ce rayon, posée là, tient en entier sur l'échiquier, cadre compris. */
+export function fitsOnBoard({ x, z }: Vector3, radius: number): boolean {
+  return Math.max(Math.abs(x), Math.abs(z)) + radius <= BOARD_SIDE / 2;
+}
+
 function isDark(square: Square): boolean {
   return (FILES.indexOf(square.charAt(0)) + Number(square.charAt(1))) % 2 === 1;
 }

@@ -1,7 +1,7 @@
 <!-- socle: couche=decisions zone=publique -->
 # ADR-0035 — Le balayage de mutation juge ce que les essais appellent, pas ce qui ne se lit qu'au chargement
 
-> statut : proposée · date : 2027-01-01 · lu : decisions@81912911
+> statut : acceptée · date : 2027-01-01 · lu : decisions@81912911
 
 ## Contexte
 

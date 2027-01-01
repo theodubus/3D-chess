@@ -13,9 +13,9 @@ Le 1er janvier, `src/scene/seated-play.test.ts` et `src/ui/page.test.ts` ne juge
 
 Le 1er janvier, l'exécution 53158197135 va au bout en 4 h 09. Dix modules y passent leur plafond, et `src/scene/settings.ts` n'a plus de résultat : la liste est en J-2027-01-01-O.
 
-Reste : écrire l'essai qui manque à chacun, et recopier les plafonds mesurés dans les garde-fous.
+Le 1er janvier, chacun a l'essai qui lui manquait, et les plafonds mesurés sont recopiés (J-2027-01-01-R). `src/scene/settings.ts` n'a rien à muter : D-0030 demande d'en retirer le plafond.
 
 ## Fait quand
 
 - [x] un balayage entier va au bout dans la CI, sous ses 350 minutes
-- [ ] ce qu'il ne mesure plus est dit dans une décision
+- [x] ce qu'il ne mesure plus est dit dans une décision

@@ -20,6 +20,17 @@ export interface Sidestep {
   leap: number;
 }
 
+/**
+ * Un plus grand bond d'une image à la suivante, en mètres, et la pièce prise n'a plus l'air poussée : l'autre lui arrive
+ * par-dessus.
+ */
+export const SUDDEN = 0.009;
+
+/** Vrai si une pièce qui s'écarte ainsi a l'air poussée : plus rien ne la touche, et elle ne bondit pas. */
+export function looksPushed({ left, leap }: Pick<Sidestep, 'left' | 'leap'>): boolean {
+  return left === 0 && leap < SUDDEN;
+}
+
 // Les directions à essayer, en degrés depuis le sens du coup : plus écartée, elle n'aurait plus l'air poussée.
 const ANGLES = [0, 15, -15, 30, -30, 45, -45, 55, -55];
 // Jusqu'où regarder si l'échiquier est libre, et de combien en combien, en mètres.

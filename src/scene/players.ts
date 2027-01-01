@@ -11,6 +11,18 @@ const COLORS: Record<Color, Record<string, number>> = {
   b: { M_Main: 0x2f3e46, M_Joints: 0xb08a5a },
 };
 
+/** De quoi chercher le modèle des joueurs à cette adresse, quand on le demande ; rien ne vient s'il manque. */
+export function modelFinder(
+  loader: { loadAsync(url: string): Promise<{ scene: Object3D }> },
+  url: string,
+): () => Promise<Object3D | undefined> {
+  return () =>
+    loader.loadAsync(url).then(
+      ({ scene }) => scene,
+      () => undefined,
+    );
+}
+
 /** Assied deux joueurs face à face, chacun sur sa chaise, et leur confie la partie. */
 export function seatPlayers(model: Object3D, play: SeatedPlay): Group {
   const players = new Group();

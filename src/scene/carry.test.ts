@@ -236,6 +236,9 @@ describe('une pièce qu’une autre pousse', () => {
   it('attend sur sa case avant de partir, et reste au bout ensuite', () => {
     expect(carryPose(pushed, -0.4).position).toEqual(carry.from);
     expect(carryPose(pushed, 1).position).toEqual(carry.to);
+    // Au bout de ce qu'on lui a dit, même si ce n'est pas tout son chemin.
+    const halted = carryPose({ ...pushed, pushed: [0, 0.2, 0.5] }, 1.6).position;
+    expect(halted.distanceTo(carry.from)).toBeCloseTo(0.5 * carry.from.distanceTo(carry.to), 9);
   });
 });
 
@@ -365,6 +368,33 @@ describe('evened', () => {
     }
     expect(steeper.rise).toBeGreaterThan(0);
     expect(steeper.fall).toBeGreaterThan(0);
+  });
+
+  it.each([
+    ['au départ', () => 3, { rise: 0.49, fall: 0.5 }],
+    ['au milieu, tout juste', (last: number) => last / 2, { rise: 0.5, fall: 0.49 }],
+    ['à l’arrivée', (last: number) => last - 3, { rise: 0.5, fall: 0.49 }],
+  ])('ne se presse que d’un cran, du côté où elle a touché : %s', (_, where, ends) => {
+    const arc: Carry = { from, to, lift: 0.008, scaleFrom: 1 };
+    const places = carrySteps(arc) + 1;
+    // Un nombre pair de places : la moitié en est une.
+    expect(places % 2).toBe(0);
+    // La première fois qu'on la regarde, ce pas touche ; ensuite, plus rien.
+    let asked = -1;
+    const once = () => ((asked += 1) === where(places) ? 1 : 0);
+    expect(evened(arc, once)).toMatchObject({
+      rise: expect.closeTo(ends.rise, 9) as number,
+      fall: expect.closeTo(ends.fall, 9) as number,
+    });
+  });
+
+  it('attend sur place tant qu’elle n’a pas bougé, puis part', () => {
+    const late: Carry = { from, to, lift: 0, scaleFrom: 1, lengths: [0, 0, 0.3] };
+    expect(carryPose(late, 0).position).toEqual(from);
+    expect(carryPose(late, 1).position).toEqual(to);
+    // Une pièce qui ne va nulle part reste où elle est.
+    const still = evened({ from, to: from, lift: 0, scaleFrom: 1 }, () => 0);
+    for (const part of [0, 0.5, 1]) expect(carryPose(still, part).position.distanceTo(from)).toBeLessThan(1e-12);
   });
 
   it('s’arrête au plus raide si la place même est prise', () => {

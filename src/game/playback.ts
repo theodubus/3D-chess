@@ -149,14 +149,18 @@ export class Playback {
     if (this.beginGesture()) return;
     this.rest = REST_STEPS;
     if (this.mode === 'stepping' || this.atEnd) this.mode = 'paused';
-    const [next, following] = this.game.plies[this.begun]?.gestures ?? [];
+    const [next, following] = this.coming();
     // Le repos fini, le demi-coup commence au pas d'après.
     if (this.playing && next) this.stage.expect?.(next, following, REST_STEPS + 1);
   }
 
+  /** Les gestes du demi-coup qui vient ; aucun à la fin de la partie. */
+  private coming(): Gesture[] {
+    return this.game.plies.slice(this.begun, this.begun + 1).flatMap(({ gestures }) => gestures);
+  }
+
   private beginPly(): void {
-    const following = this.game.plies.slice(this.begun, this.begun + 1);
-    this.gestures = following.flatMap(({ gestures }) => gestures);
+    this.gestures = this.coming();
     this.begun += 1;
     this.beginGesture();
   }
