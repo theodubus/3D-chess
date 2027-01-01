@@ -69,10 +69,10 @@ index 0000000..7bd8e90
 +}
 diff --git a/apercu/salon/bake/cat.py b/apercu/salon/bake/cat.py
 new file mode 100644
-index 0000000..e322db1
+index 0000000..d0a924d
 --- /dev/null
 +++ b/apercu/salon/bake/cat.py
-@@ -0,0 +1,186 @@
+@@ -0,0 +1,183 @@
 +# Sculpte le chat endormi, roulé en boule : la tête d'un vrai chat scanné, aux yeux clos, sur un corps fait de volumes qui se fondent ;
 +# puis sa robe, le sens et la longueur de son poil, ses moustaches. La tête est celle de « concrete_cat_statue », de Poly Haven (CC0).
 +# <venv>/bin/python apercu/salon/bake/cat.py, depuis la racine ; numpy, pillow, scikit-image, scipy, libigl, xatlas et fast-simplification.
@@ -96,10 +96,10 @@ index 0000000..e322db1
 +    for a,b,ra,rb in zip(pts[:-1],pts[1:],rs[:-1],rs[1:]): e=bone(p,a,b,ra,rb); d=e if d is None else smin(d,e,k)
 +    return d
 +def soft(a,b,v): u=np.clip((v-a)/(b-a),0,1); return u*u*(3-2*u)
-+# Vu de dessus, x à droite, z vers qui regarde : le dos fait le tour par derrière, des épaules (168°) aux hanches (380°).
-+T=np.linspace(162,386,17); S=(T-162)/224
-+BACK=ring(T,np.interp(S,[0,.3,.7,1],[.100,.106,.106,.092]),np.interp(S,[0,.2,.45,.7,1],[.058,.066,.064,.068,.060]))
-+BULK=np.interp(S,[0,.12,.35,.6,.82,1],[.052,.064,.074,.074,.078,.066])
++# Vu de dessus, x à droite, z vers qui regarde : le dos fait le tour par derrière, des épaules (168°) à la croupe (395°).
++T=np.linspace(162,402,18); S=(T-162)/240
++BACK=ring(T,np.interp(S,[0,.3,.7,.88,1],[.100,.104,.102,.094,.084]),np.interp(S,[0,.2,.45,.7,1],[.058,.064,.064,.066,.058]))
++BULK=np.interp(S,[0,.12,.35,.6,.82,1],[.052,.064,.073,.076,.080,.070])
 +# La tête scannée, dans ses axes : x de côté, y vers le haut, z vers le nez ; son origine au milieu du crâne.
 +_g,_p=load('concrete_cat_statue'); _p=_p[0]; _a=rad(-24); _R=np.array([[np.cos(_a),0,-np.sin(_a)],[0,1,0],[np.sin(_a),0,np.cos(_a)]])
 +u_,inv_=np.unique(np.round(_p['at']*1e5).astype(int),axis=0,return_inverse=True); V=np.zeros((len(u_),3)); V[inv_.ravel()]=_p['at']; V=V@_R.T-[.030,.222,.045]; F=inv_.ravel()[_p['ix']].reshape(-1,3).astype(np.int64)
@@ -117,44 +117,38 @@ index 0000000..e322db1
 +    # Des babines et un menton, que le béton n'a qu'à peine.
 +    for w in(-1,1): d=smin(d,ball(q,[w*.0088,-.0305,.0385],[.0112,.0088,.0115]),.007)
 +    return smin(d,ball(q,[0,-.0395,.0325],[.0095,.0065,.010]),.007)
-+TAIL_A=np.linspace(8,121,16)
-+TAIL=ring(TAIL_A,np.interp(TAIL_A,[8,35,70,100,121],[.145,.196,.207,.200,.178]),np.interp(TAIL_A,[8,25,45,100,121],[.050,.030,.019,.018,.021])); THICK=np.interp(TAIL_A,[8,40,100,121],[.022,.0172,.0138,.0098])
-+HIP,KNEE=ring(14,.105,.082),ring(66,.140,.050); TH=unit(KNEE-HIP); TN=unit(np.cross(TH,[0,1,0])); TU=np.cross(TN,TH)
++TAIL_A=np.linspace(22,112,24)
++TAIL=ring(TAIL_A,np.interp(TAIL_A,[22,45,70,95,112],[.146,.170,.169,.165,.160]),np.interp(TAIL_A,[22,38,55,100,112],[.050,.034,.024,.021,.026])); THICK=np.interp(TAIL_A,[22,50,95,112],[.027,.0215,.0180,.0135])
++# La cuisse repliée : elle part de la croupe, sans rupture avec le dos, et son genou arrondi vient contre la joue. Le pied revient dessous, vers le menton.
++RUMP,KNEE=np.array([.100,.070,.030]),np.array([.006,.062,.064]); TH=unit(KNEE-RUMP); TN=unit(np.cross(TH,[0,1,0])); TU=np.cross(TN,TH)
++HOCK,FOOT=np.array([.092,.024,.118]),np.array([.004,.018,.136])
 +def toes(p,at,way,r):
 +    """Quatre doigts ronds au bout d'une patte."""
 +    way=unit(np.asarray(way,float)); across=unit(np.cross([0,1,0],way)); d=None
 +    for k in(-1.5,-.5,.5,1.5):
 +        e=ball(p,np.asarray(at)+across*k*r*.62+way*(.55-.12*k*k)*r,[r*.46,r*.50,r*.72],np.stack([across,[0,1,0],way])); d=e if d is None else smin(d,e,.0016)
 +    return d
-+HIND=[KNEE+[0,-.012,.004],ring(78,.158,.024),ring(96,.160,.0185)]; HINDWAY=ring(112,.160,0)-ring(94,.160,0)
++HIND=[HOCK,.5*HOCK+.5*FOOT+[0,0,.006],FOOT]; HINDWAY=np.array([-.95,-.02,.10])
 +FORE=[ring(166,.120,.042),ring(146,.140,.030),ring(124,.140,.024),ring(108,.128,.024)]; FOREWAY=np.array([.9,-.05,.42])
-+# Le pli : entre le flanc et la cuisse, il part de la hanche, s'ouvre au milieu, et va se perdre sous le menton. Large, puis de combien il descend.
-+FOLD=np.array([[.118,-.018],[.086,-.010],[.054,.002],[.026,.016],[.006,.034],[-.004,.058],[-.008,.084]]); WIDTH=np.array([.003,.007,.0125,.0190,.0215,.0180,.011]); DOWN=np.array([.005,.019,.036,.056,.062,.050,.026])
-+def fold(p):
-+    """La place la plus proche dans le pli : à quelle distance de son fil, en parts de sa largeur, et de combien il descend là."""
-+    best=np.full(len(p),9.); deep=np.zeros(len(p))
-+    for a,b,ra,rb,da,db in zip(FOLD[:-1],FOLD[1:],WIDTH[:-1],WIDTH[1:],DOWN[:-1],DOWN[1:]):
-+        ab=b-a; h=np.clip(((p[:,[0,2]]-a)@ab)/(ab@ab),0,1); d=np.linalg.norm(p[:,[0,2]]-a-h[:,None]*ab,axis=1)/(ra+(rb-ra)*h); on=d<best; best=np.where(on,d,best); deep=np.where(on,da+(db-da)*h,deep)
-+    return best,deep
 +def parts(p):
 +    d={}
 +    b=None
 +    for c,r in zip(BACK,BULK): e=np.linalg.norm((p-c)*[1,1.06,1],axis=-1)-r; b=e if b is None else smin(b,e,.022)
-+    # Au milieu, rien de plat : le ventre est au fond, et le bras replié le ferme sous le menton.
-+    d['body']=smin(smin(b,ball(p,[.004,.040,.006],[.090,.050,.080]),.026),ball(p,[-.014,.070,-.026],[.062,.046,.044]),.034)
-+    d['elbow']=bone(p,ring(178,.092,.074),[-.004,.052,.060],.040,.026)
-+    d['thigh']=smin(ball(p,.50*HIP+.50*KNEE+[-.014,.022,-.012],[.088,.062,.058],[TH,TU,TN]),ball(p,KNEE+[-.004,.006,-.006],[.040,.040,.036],[TH,TU,TN]),.030)
-+    d['hind']=smin(chain(p,HIND,[.028,.0165,.0165]),toes(p,HIND[-1],HINDWAY,.0185),.005)
++    # Le flanc descend du dos vers le milieu, en pente douce : rien de plat, rien de vide.
++    d['body']=smin(smin(b,ball(p,[.006,.040,-.006],[.100,.056,.088]),.040),ball(p,[-.046,.044,.034],[.060,.048,.056]),.034)
++    d['thigh']=smin(smin(ball(p,[.062,.060,.062],[.090,.071,.068],[TH,TU,TN]),ball(p,KNEE+[0,.004,0],[.047,.054,.046]),.028),bone(p,KNEE+[.006,-.018,.012],HOCK,.036,.026),.024)
++    d['hind']=smin(chain(p,HIND,[.022,.0180,.0165]),toes(p,HIND[-1],HINDWAY,.0180),.005)
 +    d['shoulder']=smin(ball(p,ring(176,.096,.082),[.054,.058,.060]),bone(p,ring(178,.100,.085),ring(150,.118,.040),.040,.030),.020)
 +    d['arm']=smin(chain(p,FORE,[.030,.022,.0165,.0165]),toes(p,FORE[-1],FOREWAY,.0180),.005)
 +    d['head']=skull(face(p))*SIZE
 +    d['neck']=bone(p,out([0,-.010,-.022]),ring(170,.108,.066),.041,.054)
-+    d['tail']=chain(p,TAIL,THICK,.006)
++    d['tail']=chain(p,TAIL,THICK,.0015)
 +    return d
++def merge(p):
++    """De combien la cuisse se fond dans le flanc : pas du tout au genou, tout à fait à la croupe."""
++    return .005+.052*soft(.040,.118,(KNEE-p)@TH)
 +def whole(p):
-+    d=parts(p); t=smin(d['body'],d['shoulder'],.022); t=smin(t,d['thigh'],.009); t=smin(t,d['elbow'],.010)
-+    # La peau descend dans le pli en s'arrondissant de chaque côté.
-+    off,deep=fold(p); t=t+deep*np.exp(-1.1*off**2)*soft(.030,.060,p[:,1]); t=smin(t,d['hind'],.006)
++    d=parts(p); t=smin(d['body'],d['shoulder'],.022); t=smin(t,d['thigh'],merge(p)); t=smin(t,d['hind'],.008)
 +    t=smin(t,d['arm'],.008); h=smin(d['head'],d['neck'],.016); t=smin(t,h,.010)
 +    t=smin(t,d['tail'],.004); return np.maximum(t,.0015-p[...,1])
 +step=float(sys.argv[1]) if len(sys.argv)>1 else .0028; lo,hi=np.array([-.240,-.006,-.225]),np.array([.250,.190,.250])
@@ -185,17 +179,20 @@ index 0000000..e322db1
 +EYE=lambda ax: -.0070+.0060*soft(.010,.029,ax)-.0016*np.sin(np.clip((ax-.0095)/.0195,0,1)*np.pi) # la fente de l'œil clos, lue sur la statue
 +def paint(p):
 +    """La couleur du poil clair, et la part des brins sombres : chaque brin est de l'un ou de l'autre, jamais entre les deux."""
-+    w,d=weights(p); ang=np.degrees(np.arctan2(p[:,2]/.97,p[:,0]/1.06))%360; t=np.where(ang<100,ang+360,ang); r=np.hypot(p[:,0]/1.06,p[:,2]/.97); big=fbm(p*17,5)-.5; mid=fbm(p*60,3)-.5
++    w,d=weights(p); ang=np.degrees(np.arctan2(p[:,2]/.97,p[:,0]/1.06))%360; t=np.where(ang<125,ang+360,ang); r=np.hypot(p[:,0]/1.06,p[:,2]/.97); th=np.clip(w['thigh'],0,1); near=soft(.085,.025,(KNEE-p)@TH); big=fbm(p*17,5)-.5; mid=fbm(p*60,3)-.5
 +    c=mix(np.broadcast_to(GREY,p.shape),WARM,soft(-.2,.25,big)*.55); c=mix(c,PALE,soft(.05,-.25,mid)*.35)
 +    cy=np.interp(t,T,BACK[:,1]); cr=np.interp(t,T,np.hypot(BACK[:,0]/1.06,BACK[:,2]/.97)); phi=np.degrees(np.arctan2(p[:,1]-cy,r-cr)); down=np.abs(phi-62)/150
-+    # Le dos : une raie sombre le long de l'échine, et des rayures qui en descendent, rompues, jamais deux pareilles.
-+    way=(t+25*big+8*mid+.16*np.abs(phi-62))/14.; cell=np.floor(way); jit=np.sin(cell*127.1)*43758.5; jit=jit-np.floor(jit); wave=np.abs(way-cell-.5-.16*(jit-.5))*2
-+    wide=(.22+.34*jit)*(1-.55*down); stripe=soft(wide+.24,wide-.14,wave+.70*mid)*(.50+.50*soft(-.16,.06,fbm(p*30,15)-.5))*soft(1.0,.45,down); trunk=np.clip(w['body']+w['shoulder']+w['neck'],0,1)
-+    mid_=soft(.030,.085,r+.012*big); dark=np.maximum(stripe*.80*mid_,soft(.11,.02,down+.14*mid)*.82)*trunk; off,_=fold(p); cleft=np.exp(-.9*off**2); dark=np.maximum(dark*(1-.6*cleft),.55*cleft*trunk)
-+    q=p-HIP; along=q@TH; bands=np.sin((along+.050*big+.012*mid+.6*(q@TU)**2/.06+.10*(q@TU))*2*np.pi/(.033)+1.2); dark=dark+w['thigh']*soft(-.05,.85,bands+1.2*mid)*.78*soft(-.02,.03,p[:,1]-.03)*(.55+.45*soft(-.16,.04,fbm(p*34,21)-.5))
++    # Le dos : une raie sombre le long de l'échine, et des rayures qui en descendent, rompues, jamais deux pareilles. Elles tournent autour du creux,
++    # et passent sur la cuisse sans s'arrêter : vers l'avant, le point d'où elles partent glisse du milieu du corps à la joue.
++    slip=soft(-.02,.07,p[:,2]); fan=np.degrees(np.arctan2((p[:,2]-.040*slip)/.97,(p[:,0]+.028*slip)/1.06))%360; fan=np.where(fan<125,fan+360,fan); fan=fan+.55*slip*np.clip(fan-352,0,120); low=np.abs(phi-62)*(1-th)
++    way=(fan+25*big+8*mid+.16*low)/14.; cell=np.floor(way); jit=np.sin(cell*127.1)*43758.5; jit=jit-np.floor(jit); wave=np.abs(way-cell-.5-.16*(jit-.5))*2
++    down=down*(1-th)+th*(.25+.75*soft(.075,.012,p[:,1])); wide=(.22+.34*jit)*(1-.55*down); stripe=soft(wide+.24,wide-.14,wave+.70*mid)*(.50+.50*soft(-.16,.06,fbm(p*30,15)-.5))*soft(1.0,.45,down); trunk=np.clip(w['body']+w['shoulder']+w['neck']+w['thigh'],0,1)
++    mid_=soft(.030,.085,r+.012*big)*(1-th)+th; dark=np.maximum(stripe*.80*mid_,soft(.11,.02,down+.14*mid)*.82*(1-th))*trunk
++    # Le pli entre le flanc et la cuisse est à l'ombre ; le bord du genou, lui, est pâle : c'est lui qui dessine la cuisse.
++    cleft=np.exp(-((d['body']-d['thigh'])/.009)**2)*near; rim_=th*np.exp(-((d['body']-.011)/.006)**2)*near; dark=np.maximum(dark*(1-.45*rim_)*(1-.6*cleft),.60*cleft*trunk); c=mix(c,CREAM,.20*rim_)
 +    legs=w['hind']+w['arm']; dark=dark+legs*soft(.2,.9,np.sin(t*rad(19))+1.0*mid)*.55
-+    white=w['arm']*soft(150,128,ang)+w['hind']*soft(84,92,ang)
-+    tl=w['tail']; dark=dark*(1-tl)+tl*np.maximum(soft(-.1,.8,np.sin(rad(ang*17+60*big))+1.5*mid+.3)*.75,soft(106,112,ang)*.95)
++    white=w['arm']*soft(150,128,ang)+w['hind']*soft(76,84,ang)
++    tl=w['tail']; dark=dark*(1-tl)+tl*np.maximum(soft(-.1,.8,np.sin(rad(ang*17+60*big))+1.5*mid+.3)*.75,soft(97,103,ang)*.95)
 +    # Le ventre et le dessous, plus clairs.
 +    c=mix(c,CREAM,np.clip(soft(.045,.008,p[:,1])*(1-tl)*(1-w['head'])*.5+.55*w['neck']*soft(.066,.045,p[:,1]),0,1)); dark=dark*(1-.7*soft(.035,.010,p[:,1])*(1-tl))
 +    # La tête, dans ses axes : le M du front, les joues rayées, le museau blanc, le tour des yeux clair.
@@ -220,7 +217,7 @@ index 0000000..e322db1
 +    bare=np.clip(eye+nose+.6*np.clip(lip,0,1)+.75*inn,0,1)*hd
 +    return np.clip(c,0,1),np.clip(dark,0,1),bare
 +# Les deux images de l'atlas, débordées de quelques points autour de chaque morceau.
-+N=1024; on=np.zeros((N,N),bool); where=np.zeros((N,N,3)); tri=uv[ix]*N-.5
++N=int(sys.argv[2]) if len(sys.argv)>2 else 1024; on=np.zeros((N,N),bool); where=np.zeros((N,N,3)); tri=uv[ix]*N-.5
 +for (a,b,c),(i,j,k) in zip(tri,ix):
 +    x0,y0=np.floor(np.minimum(np.minimum(a,b),c)-.5).astype(int).clip(0); x1,y1=np.ceil(np.maximum(np.maximum(a,b),c)+.5).astype(int).clip(0,N-1); X,Y=np.meshgrid(np.arange(x0,x1+1),np.arange(y0,y1+1)); den=(b[1]-c[1])*(a[0]-c[0])+(c[0]-b[0])*(a[1]-c[1])
 +    if abs(den)<1e-9: continue
@@ -236,9 +233,9 @@ index 0000000..e322db1
 +# Le poil : vers où il se couche, sa longueur ; et de combien le flanc se soulève quand il respire.
 +w,_=weights(at); ang=np.arctan2(at[:,2],at[:,0]); along=np.stack([-np.sin(ang),0*ang,np.cos(ang)],-1); head=w['head']; tail=w['tail']; legs=w['hind']+w['arm']; q=face(at); ears=soft(.028,.036,q[:,1])*soft(.016,.026,np.abs(q[:,0]))*head
 +fq=unit(np.stack([1.1*np.sign(q[:,0])*soft(.0,.012,np.abs(q[:,0]))*soft(.03,-.03,q[:,1]),.55+0*ang-1.3*soft(-.014,-.030,q[:,1]),-.9+0*ang],-1))@FACE
-+flow=along*(1-head-tail-legs-w['thigh'])[:,None]+w['thigh'][:,None]*(.75*TH-[0,.5,0])+legs[:,None]*along*[1,1,1]-along*tail[:,None]+fq*head[:,None]-np.array([0,.40,0])*(1-head[:,None]); flow=flow-np.einsum('ij,ij->i',flow,no)[:,None]*no
++off=unit((at-[-.028,0,.040])*[1,0,1]); flow=along*(1-head-tail-legs)[:,None]+w['thigh'][:,None]*(.45*off-[0,.20,0])+legs[:,None]*along*[1,1,1]-along*tail[:,None]+fq*head[:,None]-np.array([0,.40,0])*(1-head[:,None]); flow=flow-np.einsum('ij,ij->i',flow,no)[:,None]*no
 +near=soft(-.010,.048,q[:,2]); long=.0120*(1-head-legs-tail)+.0052*legs+.0088*tail+head*(.0085*(1-near)+.0018*near)*(1-ears)+.0022*ears*head; long=long*(1+.25*w['neck'])
-+t=np.degrees(ang)%360; t=np.where(t<120,t+360,t); breath=np.exp(-((t-290)/62)**2)*soft(.02,.09,at[:,1])*(1-head)*(1-tail)*(1-legs)
++t=np.degrees(ang)%360; t=np.where(t<125,t+360,t); breath=np.exp(-((t-290)/62)**2)*soft(.02,.09,at[:,1])*(1-head)*(1-tail)*(1-legs)
 +# Les moustaches et les sourcils : de fins fuseaux courbes, qui partent des babines et retombent un peu.
 +rng=np.random.default_rng(3); hairs=[]
 +def whisker(root,way,long,thick,drop):
@@ -259,6 +256,42 @@ index 0000000..e322db1
 +b64=lambda a:base64.b64encode(a.tobytes()).decode()
 +json.dump(dict(count=len(at),position=b64(at.astype('<f4')),normal=b64(no.astype('<f4')),uv=b64(uv.astype('<f4')),index=b64(ix.astype('<u2')),flow=b64((np.clip(flow,-1,1)*127).astype('i1')),hair=b64(np.stack([long/.015*255,breath*255],-1).clip(0,255).astype('u1')),wide=WIDE,map=webp(pic[...,:3],84),marks=webp(pic[...,3:],80),muzzle=int(np.argmin(np.linalg.norm(at-out([0,-.03,.05]),axis=1))),whiskers=dict(position=b64(hp.astype('<f4')),index=b64(np.array(hi_).astype('<u2')))),open('apercu/salon/baked/cat.json','w'))
 +print(len(at),'points',len(ix),'triangles ; taille',(at.max(0)-at.min(0)).round(3),'; l\'image fait',round(WIDE,2),'m ; surface',round(float(on.mean()),2),'; Ko',len(open('apercu/salon/baked/cat.json').read())//1000)
+diff --git a/apercu/salon/bake/clay.py b/apercu/salon/bake/clay.py
+new file mode 100644
+index 0000000..7fdca0c
+--- /dev/null
++++ b/apercu/salon/bake/clay.py
+@@ -0,0 +1,30 @@
++# Le chat en argile, sans poil ni robe, pour juger sa forme en quinze secondes au lieu d'une minute : <venv>/bin/python apercu/salon/bake/clay.py
++# sortie.png [pas], depuis la racine. Il lit la forme dans cat.py, jusqu'au maillage ; CAT=autre.py en prend une autre, VIEWS les angles.
++import sys,time,re,os
++import numpy as np
++from multiprocessing import Pool
++from scipy.ndimage import map_coordinates,gaussian_filter
++from PIL import Image
++src=open(os.environ.get('CAT','apercu/salon/bake/cat.py')).read(); src=src[:src.index('\nstep=float')]
++g={}; exec(compile(src,'cat','exec'),g)
++out=sys.argv[1]; h=float(sys.argv[2]) if len(sys.argv)>2 else .004
++lo,hi=np.array([-.240,-.006,-.225]),np.array([.250,.190,.250]); ax=[np.arange(a,b,h) for a,b in zip(lo,hi)]
++G=np.stack(np.meshgrid(*ax,indexing='ij'),-1); sh=G.shape[:3]
++def f(p): return g['whole'](p)
++if __name__=='__main__':
++    with Pool(3) as pool: F=np.concatenate(pool.map(f,np.array_split(G.reshape(-1,3),12))).reshape(sh)
++    look=lambda q: map_coordinates(F,((q-lo)/h).reshape(-1,3).T,order=1,mode='nearest').reshape(q.shape[:-1])
++    W,H=520,400; L=np.array([-.45,.8,.4]); L=L/np.linalg.norm(L); tiles=[]
++    views=eval(os.environ.get('VIEWS','[(0,88,.95),(0,50,.95),(-40,40,.95),(45,40,.95),(90,35,.95),(0,20,.95)]'))
++    for az,el,far in views:
++        a,e=np.radians([az,el]); c=np.array([0,.05,0]); eye=c+far*np.array([np.cos(e)*np.sin(a),np.sin(e),np.cos(e)*np.cos(a)]); w=(c-eye)/far; r=np.cross(w,[0,1,0]); r/=np.linalg.norm(r); u=np.cross(r,w); k=np.tan(np.radians(15))
++        X,Y=np.meshgrid((np.arange(W)+.5-W/2)/(H/2)*k,-(np.arange(H)+.5-H/2)/(H/2)*k); D=w+X[...,None]*r+Y[...,None]*u; D/=np.linalg.norm(D,axis=-1,keepdims=True); t=np.full((H,W),far-.33)
++        for _ in range(70): d=look(eye+t[...,None]*D); t=t+np.clip(d,-.01,.05)*.75
++        P=eye+t[...,None]*D; hit=(np.abs(look(P))<.003)&np.all((P>lo+.004)&(P<hi-.004),-1); E=.0025
++        N=np.stack([look(P+E*np.eye(3)[i])-look(P-E*np.eye(3)[i]) for i in range(3)],-1); N/=np.linalg.norm(N,axis=-1,keepdims=True)+1e-9
++        ao=np.ones((H,W))
++        for s in(.006,.014,.03,.05): ao*=np.clip(.35+.65*look(P+s*N)/s,0,1)**.6
++        sun=np.clip(N@L,0,1); q=P+.006*N; s=np.ones((H,W))
++        for j in range(1,16): s=np.minimum(s,np.clip(look(q+L*.008*j)/.004+.5,0,1))
++        col=(.10+.35*ao*(.6+.4*N[...,1])+.75*sun*s*ao**.4)[...,None]*np.array([.62,.55,.48]); floor=np.array([.33,.13,.07]); img=np.where(hit[...,None],col,floor); tiles.append((np.clip(img,0,1)**(1/2.2)*255).astype(np.uint8))
++    n=3; rows=[np.concatenate(tiles[i:i+n],1) for i in range(0,len(tiles),n)]; Image.fromarray(np.concatenate(rows)).save(out)
 diff --git a/apercu/salon/bake/cloth.py b/apercu/salon/bake/cloth.py
 new file mode 100644
 index 0000000..19c21bc
@@ -312,7 +345,7 @@ index 0000000..19c21bc
 +json.dump(dict(cloths=out,bump=webp(bump,80)),open('apercu/salon/baked/cloths.json','w'))
 diff --git a/apercu/salon/bake/cushions.py b/apercu/salon/bake/cushions.py
 new file mode 100644
-index 0000000..2355064
+index 0000000..876baac
 --- /dev/null
 +++ b/apercu/salon/bake/cushions.py
 @@ -0,0 +1,136 @@
@@ -354,7 +387,7 @@ index 0000000..2355064
 +NAME=os.environ.get('BODIES','bodies'); meta=json.load(open(f'apercu/salon/baked/{NAME}.json')); raw=np.fromfile(f'apercu/salon/baked/{NAME}.bin','<i2'); frames=meta['frames']; bodies={}; at=0
 +for side,s in zip(('blanc','noir'),meta['sides']):
 +    n=3*s['count']*frames; bodies[side]=(raw[at:at+n].reshape(frames,s['count'],3),np.array(s['index']).reshape(-1,3),np.array(s['leans'])); at+=n
-+EASE=6; GRID=meta['grid']; REST=meta['rest']; FREE=-1. # penché, en degrés, dès lequel le dos a quitté le coussin : ses reins seuls le touchent encore
++EASE=9; GRID=meta['grid']; REST=meta['rest']; FREE=8. # penché, en degrés, dès lequel le dos a quitté le coussin : il reprend alors toute sa forme
 +LO,HI,CELL=np.array([-.34,.42,.50]),np.array([.34,1.06,.90]),.01; AXES=[np.arange(a,b+1e-6,CELL) for a,b in zip(LO,HI)]; SPOT=np.stack(np.meshgrid(*AXES,indexing='ij'),-1)
 +def depth(V,F,P): return igl.signed_distance(P,V,F,sign_type=igl.SIGNED_DISTANCE_TYPE_FAST_WINDING_NUMBER)[0]
 +def part(job):
@@ -428,12 +461,12 @@ index 0000000..2355064
 +    z=np.load(f); return field(z['rest']),field(z['free'])
 +TRY=np.linspace(1,0,11)
 +def one(task):
-+    pose,side,(which,*how)=task; looks=looks_of(side); flat_,t,weld=lies[which]; x0=stand(flat_.copy(),*how); down=sink_in(x0,t,looks[0],fill=1.); free=sink_in(x0,t,looks[1])
++    pose,side,(which,*how)=task; looks=looks_of(side); flat_,t,weld=lies[which]; x0=stand(flat_.copy(),*how); down=sink_in(x0,t,looks[0],fill=1.); free=sink_in(x0,t,looks[1],fill=1.)
 +    # Tout au long de la partie, de combien la toile peut se regonfler sans toucher le dos ; la page ne lit que cela, selon le penché.
 +    at,F,leans=bodies[side]; full=lambda s: (lambda x: np.concatenate([x,(x[t[:,0]]+x[t[:,1]]+x[t[:,2]])/3]))(down+(free-down)*s); room=np.ones(frames); gap=[]; mid=np.flatnonzero((leans>=REST+.5)&(leans<FREE+6))
 +    for k in mid:
 +        d=depth(at[k]/GRID,F,np.concatenate([full(s) for s in TRY])).reshape(len(TRY),-1).min(1); ok=np.flatnonzero(d>=min(-.002,d[-1]-.0005)); room[k]=TRY[ok[0]]
-+    grid=np.linspace(*SPAN,EASE); cell=(SPAN[1]-SPAN[0])/(EASE-1); ease=np.array([min([1.]+[room[k] for k in mid if leans[k]>g-.6*cell]) for g in grid]); ease[0]=0; ease=np.minimum(ease,np.linspace(0,1,EASE)**.8); ease[-1]=1
++    grid=np.linspace(*SPAN,EASE); cell=(SPAN[1]-SPAN[0])/(EASE-1); ease=np.array([min([1.]+[room[k] for k in mid if leans[k]>g-.6*cell]) for g in grid]); ease[0]=0; ease[-1]=1 # rien d'autre que le dos ne le retient
 +    deep=[]; spots=[]
 +    for k in range(frames):
 +        s=np.interp(leans[k],grid,ease); d=depth(at[k]/GRID,F,full(s)); deep.append(d.min()); spots.append(full(s)[d.argmin()])
@@ -1701,6 +1734,38 @@ index 0000000..3b9ed81
 +  document.body.append(...page.body.children);
 +  await import('./src/main.ts');
 +</script>
+diff --git a/apercu/salon/film.mjs b/apercu/salon/film.mjs
+new file mode 100644
+index 0000000..adf9698
+--- /dev/null
++++ b/apercu/salon/film.mjs
+@@ -0,0 +1,26 @@
++// Le coussin des blancs image par image quand leur dos le quitte : node apercu/salon/film.mjs page.html sortie.png
++import { readFileSync, writeFileSync } from 'node:fs';
++import { createServer } from 'node:http';
++import { launchChromium } from '../../scripts/chromium.ts';
++const html = process.argv[2], out = process.argv[3];
++const server = createServer((_, a) => { a.setHeader('content-type', 'text/html; charset=utf-8'); a.end(readFileSync(html)); }).listen(0);
++const browser = await launchChromium();
++try {
++  const page = await browser.newPage({ viewport: { width: 380, height: 420 } });
++  page.on('pageerror', (e) => console.log('ERREUR', e.message));
++  await page.goto(`http://127.0.0.1:${server.address().port}/?fige`); await page.waitForSelector('body[data-ready]', { timeout: 90000 });
++  const { url, log } = await page.evaluate(async () => {
++    const a = window.apercu, t = a.table, W = 380, H = 420, log = []; const sheet = document.createElement('canvas'); sheet.width = W * 5; sheet.height = H * 2; const ink = sheet.getContext('2d');
++    const seat = t.scene.getObjectByName('white-seat'), pillow = () => seat.children.find((c) => c.visible && c.name.startsWith('pillow-')).children[0];
++    const lean = () => { const b = t.players.w; return Math.max(b.body.least, b.body.leanOf(b.posture)); };
++    let shot = 0, from = -1, rested = false; const view = { azimuth: 60, elevation: 26, radius: 0.5, x: 0, z: 0.62 };
++    for (let i = 0; i < 60 * 40 && shot < 10; i += 1) {
++      t.advance(1 / 60, true); t.stage.pose(); t.plump(1 / 60);
++      const l = lean(), p = pillow().morphTargetInfluences[0];
++      rested ||= l < -20; if (from < 0 && rested && l > -20.5) from = i;
++      if (from >= 0 && i - from < 90) { if ((i - from) % 4 === 0) log.push(`${((i - from) / 60).toFixed(2)} s penché ${l.toFixed(0)}° regonflé ${p.toFixed(2)}`); if ((i - from) % 7 === 0) { a.shoot(W, H, view); ink.drawImage(document.querySelector('canvas'), (shot % 5) * W, Math.floor(shot / 5) * H, W, H); shot += 1; } }
++    }
++    return { url: sheet.toDataURL('image/png'), log };
++  });
++  writeFileSync(out, Buffer.from(url.split(',')[1], 'base64')); console.log(log.join('\n'));
++} finally { await browser.close(); server.close(); }
 diff --git a/apercu/salon/loop.mjs b/apercu/salon/loop.mjs
 new file mode 100644
 index 0000000..8c77f33
@@ -3575,10 +3640,10 @@ index 0000000..6cf19bb
 +}
 diff --git a/apercu/salon/src/props.ts b/apercu/salon/src/props.ts
 new file mode 100644
-index 0000000..403c439
+index 0000000..7ed3ac1
 --- /dev/null
 +++ b/apercu/salon/src/props.ts
-@@ -0,0 +1,150 @@
+@@ -0,0 +1,160 @@
 +// Le siège et la table que Théo a retenus, tous deux de Poly Haven (CC0). Le siège se
 +// dit vu de sa place, devant la table ; rien n'entre dans un corps, sur toute la partie (`bake/props.py`).
 +import { BufferAttribute, BufferGeometry, Group, Mesh, MeshStandardMaterial, RepeatWrapping, SRGBColorSpace, type Texture, TextureLoader } from 'three';
@@ -3708,9 +3773,9 @@ index 0000000..403c439
 +  }
 +  return group;
 +}
-+/** Le temps qu'une plume met à reprendre sa place, en secondes. */
-+const PLUMP = 0.45;
-+/** Le coussin cède aussitôt sous le dos qui revient, et se regonfle sans hâte quand il part. */
++/** Le ressort d'un coussin bien garni : sa hâte à reprendre sa forme, et ce qui l'amortit ; puis de combien il peut la dépasser. */
++const SPRING = { pace: 24, calm: 0.7, over: 1.05 };
++/** Le coussin cède aussitôt sous le dos qui revient, le suit quand il s'en va, et gonfle un rien de trop avant de se poser. */
 +export function plump(pillows: Group, lean: number, seconds: number): void {
 +  const [from, to] = (made.pillows as unknown as { span: [number, number] }).span;
 +  for (const mesh of pillows.children as Mesh[]) {
@@ -3718,8 +3783,18 @@ index 0000000..403c439
 +    const at = Math.max(0, Math.min(1, (lean - from) / (to - from))) * (ease.length - 1);
 +    const low = Math.min(ease.length - 2, Math.floor(at));
 +    const most = ease[low]! + (at - low) * (ease[low + 1]! - ease[low]!);
-+    const now = mesh.morphTargetInfluences![0]!;
-+    mesh.morphTargetInfluences![0] = most <= now ? most : now + (most - now) * (1 - Math.exp(-seconds / PLUMP));
++    // Tant que le dos le touche, il ne va pas plus loin que lui.
++    const top = most < 1 ? most : SPRING.over;
++    let now = mesh.morphTargetInfluences![0]!;
++    let speed = (mesh.userData.speed as number | undefined) ?? 0;
++    for (let left = Math.min(seconds, 1); left > 1e-6; left -= 1 / 240) {
++      const step = Math.min(left, 1 / 240);
++      speed += (SPRING.pace * SPRING.pace * (most - now) - 2 * SPRING.calm * SPRING.pace * speed) * step;
++      now += speed * step;
++      if (now > top) { now = top; speed = Math.min(speed, 0); }
++    }
++    mesh.morphTargetInfluences![0] = now;
++    mesh.userData.speed = speed;
 +  }
 +}
 +
@@ -3731,12 +3806,12 @@ index 0000000..403c439
 +}
 diff --git a/apercu/salon/src/room.ts b/apercu/salon/src/room.ts
 new file mode 100644
-index 0000000..e745685
+index 0000000..3c6d200
 --- /dev/null
 +++ b/apercu/salon/src/room.ts
-@@ -0,0 +1,423 @@
+@@ -0,0 +1,462 @@
 +// Le salon : ses murs, ses meubles, et tout ce qui y est posé. Rien ici ne dit une couleur ni une lumière : `moods.ts` les donne.
-+import { BufferAttribute, BufferGeometry, CylinderGeometry, LatheGeometry, PlaneGeometry, RingGeometry, SphereGeometry, SplineCurve, Vector2 } from 'three';
++import { BufferAttribute, BufferGeometry, CylinderGeometry, LatheGeometry, PlaneGeometry, RingGeometry, SphereGeometry, SplineCurve, Vector2, Vector3 } from 'three';
 +import furniture from '../../scene/baked/furniture.json';
 +import frame from '../baked/frame.json';
 +import skins from '../baked/skins.json';
@@ -3856,6 +3931,42 @@ index 0000000..e745685
 +  for (const [name, size] of [['position', 3], ['normal', 3], ['uv', 2]] as const) geometry.setAttribute(name, new BufferAttribute(new Float32Array(bytes(made[name])), size));
 +  geometry.setIndex(new BufferAttribute(new Uint16Array(bytes(made.index)), 1));
 +  return geometry;
++}
++
++/** Coupe les triangles plus longs que `size` à moins de `radius` de ce point, pour qu'une ombre fine y tienne. Une arête se coupe ou non d'après elle seule : aucune fente. */
++function finer(geometry: BufferGeometry, spot: { x: number; y: number; z: number }, radius: number, size: number): BufferGeometry {
++  const at = [...geometry.getAttribute('position').array], to = [...geometry.getAttribute('normal').array], uv = [...geometry.getAttribute('uv').array];
++  let index = [...geometry.index!.array];
++  for (let pass = 0; pass < 4; pass += 1) {
++    const middles = new Map<string, number>();
++    const middle = (a: number, b: number): number | undefined => {
++      const key = a < b ? `${a},${b}` : `${b},${a}`;
++      if (middles.has(key)) return middles.get(key);
++      const [A, B] = [new Vector3().fromArray(at, 3 * a), new Vector3().fromArray(at, 3 * b)];
++      const half = A.clone().add(B).multiplyScalar(0.5);
++      if (A.distanceTo(B) < size || Math.hypot(half.x - spot.x, half.z - spot.z) > radius + 0.5 * A.distanceTo(B) || Math.abs(half.y - spot.y) > 0.09) return undefined;
++      const normal = new Vector3().fromArray(to, 3 * a).add(B.fromArray(to, 3 * b)).normalize();
++      middles.set(key, at.length / 3);
++      at.push(...half.toArray()); to.push(...normal.toArray()); uv.push((uv[2 * a]! + uv[2 * b]!) / 2, (uv[2 * a + 1]! + uv[2 * b + 1]!) / 2);
++      return at.length / 3 - 1;
++    };
++    const next: number[] = [];
++    for (let i = 0; i < index.length; i += 3) {
++      let [a, b, c] = index.slice(i, i + 3) as [number, number, number];
++      let [ab, bc, ca] = [middle(a, b), middle(b, c), middle(c, a)];
++      // Tourné pour que les arêtes coupées viennent d'abord.
++      for (let k = 0; k < 2 && (ab === undefined || (bc === undefined && ca !== undefined)); k += 1) { [a, b, c] = [b, c, a]; [ab, bc, ca] = [bc, ca, ab]; }
++      if (ab === undefined) next.push(a, b, c);
++      else if (bc === undefined) next.push(a, ab, c, ab, b, c);
++      else if (ca === undefined) next.push(ab, b, bc, a, ab, bc, a, bc, c);
++      else next.push(a, ab, ca, ab, b, bc, ca, bc, c, ab, bc, ca);
++    }
++    index = next;
++  }
++  const fine = new BufferGeometry();
++  for (const [name, values, width] of [['position', at, 3], ['normal', to, 3], ['uv', uv, 2]] as const) fine.setAttribute(name, new BufferAttribute(new Float32Array(values), width));
++  fine.setIndex(index);
++  return fine;
 +}
 +
 +/** Un cadre doré et sa toile, que la page change ; debout, le cadre simple est tourné d'un quart. */
@@ -4101,7 +4212,10 @@ index 0000000..e745685
 +
 +  // Le coin de lecture, au nord-est : un fauteuil, un lampadaire, un guéridon, deux livres et une tasse.
 +  kit.on('nook');
-+  kit.add(skinned(skins.bergere), 'brick', { x: NOOK.x, z: NOOK.z, turn: -0.72, scale: 0.98 }, { kind: 'bergere' });
++  // Sous le chat, l'assise est plus serrée : elle porte l'ombre de son contact.
++  const seat = { x: NOOK.x, z: NOOK.z, turn: -0.72, scale: 0.98 };
++  const [dx, dz, cos, sin] = [CAT.x - seat.x, CAT.z - seat.z, Math.cos(seat.turn), Math.sin(seat.turn)];
++  kit.add(finer(skinned(skins.bergere), { x: (dx * cos - dz * sin) / seat.scale, y: CAT.y / seat.scale, z: (dx * sin + dz * cos) / seat.scale }, 0.27, 0.017), 'brick', seat, { kind: 'bergere' });
 +  const fur = new BufferGeometry();
 +  for (const [name, values, size] of [['position', cat.position, 3], ['normal', cat.normal, 3], ['uv', cat.uv, 2]] as const) fur.setAttribute(name, new BufferAttribute(values, size));
 +  fur.setIndex(new BufferAttribute(cat.index, 1));
