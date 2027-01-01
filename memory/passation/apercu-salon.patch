@@ -1,3 +1,63 @@
+diff --git a/apercu/salon/bake/back.ts b/apercu/salon/bake/back.ts
+new file mode 100644
+index 0000000..c4d880e
+--- /dev/null
++++ b/apercu/salon/bake/back.ts
+@@ -0,0 +1,54 @@
++// Où passe le dos de chaque joueur, vu de sa place : sa surface la plus en arrière, hauteur par hauteur, pendant toute la partie, et son penché.
++import { writeFileSync } from 'node:fs';
++import { type SkinnedMesh, Vector3 } from 'three';
++import { loadPlayerModel } from '../../../test/player-model';
++import { LEAN } from '../../../src/scene/seat';
++import { Table } from '../src/table';
++/** La grille : le côté d'une case, et ses bornes, en mètres. */
++export const GRID = { cell: 0.01, x: 0.3, low: 0.4, high: 1.2 };
++export async function bake(name = 'back', rest = '-10') {
++  LEAN.rest = Number(rest);
++  const table = new Table(await loadPlayerModel());
++  const { cell, x: wide, low, high } = GRID;
++  const [nx, ny] = [Math.round((2 * wide) / cell), Math.round((high - low) / cell)];
++  const p = new Vector3();
++  const sides = ([['white-seat', 1], ['black-seat', -1]] as const).map(([name, turn]) => {
++    const skins: SkinnedMesh[] = [];
++    table.scene.getObjectByName(name)!.getObjectByName('body')!.traverse((part) => { if ((part as SkinnedMesh).isSkinnedMesh) skins.push(part as SkinnedMesh); });
++    return { name, turn, skins, far: new Float32Array(nx * ny).fill(-9), chest: [] as number[] };
++  });
++  let frames = 0;
++  while (!table.finished && frames < 4000) {
++    for (let k = 0; k < 15; k += 1) table.advance(1 / 60, true);
++    table.stage.pose();
++    table.scene.updateMatrixWorld(true);
++    for (const { turn, skins, far, chest } of sides) {
++      let back = -9;
++      for (const skin of skins) {
++        const { index } = skin.geometry;
++        const count = index!.count;
++        const seen = new Float32Array(3 * skin.geometry.getAttribute('position').count);
++        for (let i = 0; i < seen.length / 3; i += 1) { skin.getVertexPosition(i, p).applyMatrix4(skin.matrixWorld); seen.set([turn * p.x, p.y, turn * p.z], 3 * i); }
++        // Chaque triangle, à ses coins, au milieu de ses côtés et en son centre : aucune case du dos ne reste vide.
++        for (let t = 0; t < count; t += 3) {
++          const ids = [index!.getX(t), index!.getX(t + 1), index!.getX(t + 2)];
++          for (const w of [[1, 0, 0], [0, 1, 0], [0, 0, 1], [0.5, 0.5, 0], [0, 0.5, 0.5], [0.5, 0, 0.5], [0.34, 0.33, 0.33]]) {
++            const [x, y, z] = [0, 1, 2].map((k) => w[0]! * seen[3 * ids[0]! + k]! + w[1]! * seen[3 * ids[1]! + k]! + w[2]! * seen[3 * ids[2]! + k]!) as [number, number, number];
++            const [i, j] = [Math.floor((x + wide) / cell), Math.floor((y - low) / cell)];
++            if (i < 0 || j < 0 || i >= nx || j >= ny) continue;
++            far[j * nx + i] = Math.max(far[j * nx + i]!, z);
++            if (Math.abs(x) < 0.06 && y > 0.86 && y < 0.92) back = Math.max(back, z);
++          }
++        }
++      }
++      chest.push(back);
++    }
++    frames += 1;
++  }
++  const at = (list: number[], share: number) => [...list].sort((a, b) => a - b)[Math.floor(share * (list.length - 1))]!.toFixed(3);
++  for (const { name, far, chest } of sides) {
++    console.log(name, frames, 'instants ; dos à 89 cm de haut :', [0, 0.1, 0.25, 0.5, 0.75, 1].map((share) => at(chest, share)).join(' '));
++    console.log('  au plus loin, par hauteur :', Array.from({ length: 16 }, (_, n) => { const j = Math.round((0.46 + n * 0.04 - low) / cell); return `${(0.46 + n * 0.04).toFixed(2)}→${Math.max(...far.slice(j * nx + nx / 2 - 6, j * nx + nx / 2 + 6)).toFixed(3)}`; }).join(' '));
++  }
++  writeFileSync(`apercu/salon/baked/${name}.json`, JSON.stringify({ ...GRID, nx, ny, white: [...sides[0]!.far].map((v) => +v.toFixed(4)), black: [...sides[1]!.far].map((v) => +v.toFixed(4)) }));
++}
 diff --git a/apercu/salon/bake/bark.py b/apercu/salon/bake/bark.py
 new file mode 100644
 index 0000000..4dd6e07
@@ -14,19 +74,21 @@ index 0000000..4dd6e07
 +json.dump({'image':'data:image/webp;base64,'+base64.b64encode(f.getvalue()).decode()},open('apercu/salon/baked/bark.json','w')); print(len(f.getvalue())//1000,'Ko')
 diff --git a/apercu/salon/bake/cat.py b/apercu/salon/bake/cat.py
 new file mode 100644
-index 0000000..4c11378
+index 0000000..854a2fa
 --- /dev/null
 +++ b/apercu/salon/bake/cat.py
-@@ -0,0 +1,143 @@
-+# Sculpte le chat endormi, roulé en boule : des volumes qui se fondent, leur surface, sa couleur et le sens de son poil.
-+# <venv>/bin/python apercu/salon/bake/cat.py, depuis la racine ; numpy, pillow, scikit-image, xatlas et fast-simplification.
+@@ -0,0 +1,174 @@
++# Sculpte le chat endormi, roulé en boule : la tête d'un vrai chat scanné, aux yeux clos, sur un corps fait de volumes qui se fondent ;
++# puis sa robe, le sens et la longueur de son poil, ses moustaches. La tête est celle de « concrete_cat_statue », de Poly Haven (CC0).
++# <venv>/bin/python apercu/salon/bake/cat.py, depuis la racine ; numpy, pillow, scikit-image, scipy, libigl, xatlas et fast-simplification.
 +import json,base64,io,sys
-+import numpy as np, xatlas, fast_simplification
++import numpy as np, xatlas, fast_simplification, igl
 +from skimage.measure import marching_cubes
-+from PIL import Image, ImageFilter
++from PIL import Image
++from props_fit import load
 +rad=np.radians
 +def unit(v): return v/(np.linalg.norm(v,axis=-1,keepdims=True)+1e-9)
-+def ring(t,r,y): t=rad(t); return np.stack([1.07*r*np.cos(t),np.broadcast_to(y,np.shape(t)),.96*r*np.sin(t)],-1)
++def ring(t,r,y): t=rad(t); return np.stack([1.06*r*np.cos(t),np.broadcast_to(y,np.shape(t)),.97*r*np.sin(t)],-1)
 +def smin(a,b,k): h=np.clip(.5+.5*(b-a)/k,0,1); return b+(a-b)*h-k*h*(1-h)
 +def ball(p,c,r,axes=None):
 +    """Un ellipsoïde ; `axes` : ses trois directions."""
@@ -38,66 +100,69 @@ index 0000000..4c11378
 +    d=None
 +    for a,b,ra,rb in zip(pts[:-1],pts[1:],rs[:-1],rs[1:]): e=bone(p,a,b,ra,rb); d=e if d is None else smin(d,e,k)
 +    return d
-+# Vu de dessus, x à droite, z vers qui regarde : le dos fait le tour par derrière, des épaules (165°) aux hanches (385°) ;
-+# la tête est devant, un peu à gauche, posée sur les pattes ; la queue revient devant elle.
-+T=np.linspace(160,392,15); S=(T-160)/232
-+BACK=ring(T,np.interp(S,[0,.3,.7,1],[.104,.106,.108,.094]),np.interp(S,[0,.25,.6,.85,1],[.054,.064,.078,.084,.068]))
-+BULK=np.interp(S,[0,.12,.35,.6,.82,1],[.056,.068,.078,.088,.092,.074])
-+# La tête : vers où elle regarde, son côté, son dessus ; penchée, une joue sur la patte.
-+HEAD=np.array([-.046,.080,.112])
-+f=unit(np.array([.80,-.34,.52])); s0=unit(np.cross([0,1,0],f)); u0=np.cross(f,s0); roll=rad(-14)
-+side=np.cos(roll)*s0+np.sin(roll)*u0; up=np.cross(f,side)
++def soft(a,b,v): u=np.clip((v-a)/(b-a),0,1); return u*u*(3-2*u)
++# Vu de dessus, x à droite, z vers qui regarde : le dos fait le tour par derrière, des épaules (168°) aux hanches (380°).
++T=np.linspace(162,386,17); S=(T-162)/224
++BACK=ring(T,np.interp(S,[0,.3,.7,1],[.100,.106,.106,.092]),np.interp(S,[0,.2,.45,.7,1],[.058,.066,.064,.068,.060]))
++BULK=np.interp(S,[0,.12,.35,.6,.82,1],[.052,.064,.074,.074,.078,.066])
++# La tête scannée, dans ses axes : x de côté, y vers le haut, z vers le nez ; son origine au milieu du crâne.
++_g,_p=load('concrete_cat_statue'); _p=_p[0]; _a=rad(-24); _R=np.array([[np.cos(_a),0,-np.sin(_a)],[0,1,0],[np.sin(_a),0,np.cos(_a)]])
++u_,inv_=np.unique(np.round(_p['at']*1e5).astype(int),axis=0,return_inverse=True); V=np.zeros((len(u_),3)); V[inv_.ravel()]=_p['at']; V=V@_R.T-[.030,.222,.045]; F=inv_.ravel()[_p['ix']].reshape(-1,3).astype(np.int64)
++SIZE=1.02
++HEAD=np.array([-.070,.0715,.104]); yaw,pitch,roll=rad(42),rad(-13),rad(15)
++f=np.array([np.sin(yaw)*np.cos(pitch),np.sin(pitch),np.cos(yaw)*np.cos(pitch)]); s0=unit(np.cross([0,1,0],f)); u0=np.cross(f,s0); side=np.cos(roll)*s0+np.sin(roll)*u0; up=np.cross(f,side)
 +FACE=np.stack([side,up,f]) # lignes : les axes
-+BIG=1.13
-+H1=lambda a,b,c: HEAD+a*side+b*up+c*f
-+H=lambda a,b,c: HEAD+BIG*(a*side+b*up+c*f)
-+TT=np.linspace(28,-0,3); TAIL_A=np.r_[np.linspace(22,112,13)]
-+TAIL=ring(TAIL_A,np.interp(TAIL_A,[22,50,90,112],[.158,.196,.196,.168]),np.interp(TAIL_A,[22,45,70,112],[.050,.026,.021,.024])); THICK=np.interp(TAIL_A,[22,60,100,112],[.024,.020,.0165,.013])
++def face(p): return (p-HEAD)@FACE.T/SIZE
++def out(q): return HEAD+SIZE*(np.asarray(q)@FACE)
++def skull(q):
++    d=np.full(len(q),.2); near=(np.abs(q)<[.075,.085,.085]).all(1)
++    if near.any(): d[near]=igl.signed_distance(q[near].astype(np.float64),V,F)[0]
++    # Le cou de la statue s'arrête sous la mâchoire et la nuque : celui du chat couché part d'ailleurs.
++    cut=-((q-[0,-.048,.022])@unit(np.array([0,.80,.60]))); d=-smin(-d,-cut,.012)
++    # Des babines et un menton, que le béton n'a qu'à peine.
++    for w in(-1,1): d=smin(d,ball(q,[w*.0088,-.0305,.0385],[.0112,.0088,.0115]),.007)
++    return smin(d,ball(q,[0,-.0395,.0325],[.0095,.0065,.010]),.007)
++TAIL_A=np.linspace(8,121,16)
++TAIL=ring(TAIL_A,np.interp(TAIL_A,[8,35,70,100,121],[.145,.196,.207,.200,.178]),np.interp(TAIL_A,[8,25,45,100,121],[.050,.030,.019,.018,.021])); THICK=np.interp(TAIL_A,[8,40,100,121],[.022,.0172,.0138,.0098])
++HIP,KNEE=ring(14,.105,.082),ring(66,.140,.050); TH=unit(KNEE-HIP); TN=unit(np.cross(TH,[0,1,0])); TU=np.cross(TN,TH)
++def toes(p,at,way,r):
++    """Quatre doigts ronds au bout d'une patte."""
++    way=unit(np.asarray(way,float)); across=unit(np.cross([0,1,0],way)); d=None
++    for k in(-1.5,-.5,.5,1.5):
++        e=ball(p,np.asarray(at)+across*k*r*.62+way*(.55-.12*k*k)*r,[r*.46,r*.50,r*.72],np.stack([across,[0,1,0],way])); d=e if d is None else smin(d,e,.0016)
++    return d
++HIND=[KNEE+[0,-.012,.004],ring(78,.158,.024),ring(96,.160,.0185)]; HINDWAY=ring(112,.160,0)-ring(94,.160,0)
++FORE=[ring(166,.120,.042),ring(146,.140,.030),ring(124,.140,.024),ring(108,.128,.024)]; FOREWAY=np.array([.9,-.05,.42])
 +def parts(p):
 +    d={}
-+    flat=p*[1,1.10,1]
 +    b=None
-+    for c,r in zip(BACK,BULK): e=np.linalg.norm(flat-c*[1,1.10,1],axis=-1)-r; b=e if b is None else smin(b,e,.030)
-+    d['body']=smin(b,ball(p,[.005,.036,.0],[.085,.050,.075]),.030)
-+    d['thigh']=ball(p,ring(42,.112,.068),[.078,.066,.060],[ring(134,1,0),[0,1,0],ring(44,1,0)])
-+    d['hind']=chain(p,[ring(62,.140,.030),ring(84,.128,.021),ring(101,.118,.019)],[.026,.0195,.0185])
-+    d['shoulder']=ball(p,ring(168,.116,.056),[.050,.050,.052])
-+    d['arm']=chain(p,[ring(160,.122,.040),ring(140,.128,.026),ring(112,.100,.020),ring(92,.088,.021)],[.030,.022,.0175,.019])
-+    d['arm2']=chain(p,[ring(150,.07,.03),ring(100,.055,.021),ring(74,.078,.021)],[.028,.0185,.019])
-+    g=HEAD+(p-HEAD)/BIG
-+    h=ball(g,HEAD,[.047,.041,.047],FACE)
-+    for w in(-1,1): h=smin(h,ball(g,H1(w*.023,-.012,.016),[.024,.021,.024],FACE),.016)
-+    h=smin(h,ball(g,H1(0,-.0125,.040),[.0205,.0145,.0175],FACE),.014)          # le museau
-+    h=smin(h,ball(g,H1(0,.006,.034),[.0105,.0125,.022],FACE),.014)             # l'arête du nez
-+    h=smin(h,ball(g,H1(0,-.026,.030),[.014,.008,.016],FACE),.010)             # le menton
-+    for w in(-1,1): h=-smin(-h,ball(g,H1(w*.0205,.0035,.0475),[.0115,.008,.010],FACE),.008) # le creux des yeux
-+    for w in(-1,1): h=smin(h,ball(g,H1(w*.0195,.0035,.0325),[.0125,.0095,.0115],FACE),.005)  # les paupières
-+    d['head']=h*BIG
-+    d['neck']=bone(p,HEAD-.022*f-.004*up,ring(164,.112,.064),.040,.054)
-+    for n,w in(('earL',-1),('earR',1)):
-+        base=H1(w*.0275,.029,-.004); tip=H1(w*.0395,.073,-.006); ax=unit(tip-base); fr=unit(f+.30*w*side-(f+.30*w*side)@ax*ax); wd=np.cross(ax,fr)
-+        q=g-base; a=q@ax/np.linalg.norm(tip-base); x=q@wd; z=q@fr
-+        half=.0215*np.clip(1-a,0,1)**.80+.0022; shell=np.abs(z+.0035-7.*x*x*(1-.3*a))-.0026*np.clip(1.2-a,.35,1)
-+        d[n]=np.maximum(np.maximum(np.abs(x)-half,shell),np.maximum(-a-.25,a-1)*.045)*BIG
++    for c,r in zip(BACK,BULK): e=np.linalg.norm((p-c)*[1,1.06,1],axis=-1)-r; b=e if b is None else smin(b,e,.022)
++    d['body']=smin(b,ball(p,[.004,.052,.006],[.092,.062,.082]),.030)
++    d['thigh']=smin(ball(p,.50*HIP+.50*KNEE+[-.014,.022,-.012],[.088,.062,.058],[TH,TU,TN]),ball(p,KNEE+[-.004,.006,-.006],[.040,.040,.036],[TH,TU,TN]),.030)
++    d['hind']=smin(chain(p,HIND,[.028,.0165,.0165]),toes(p,HIND[-1],HINDWAY,.0185),.005)
++    d['shoulder']=smin(ball(p,ring(176,.096,.082),[.054,.058,.060]),bone(p,ring(178,.100,.085),ring(150,.118,.040),.040,.030),.020)
++    d['arm']=smin(chain(p,FORE,[.030,.022,.0165,.0165]),toes(p,FORE[-1],FOREWAY,.0180),.005)
++    d['head']=skull(face(p))*SIZE
++    d['neck']=bone(p,out([0,-.010,-.022]),ring(170,.108,.066),.041,.054)
 +    d['tail']=chain(p,TAIL,THICK,.006)
 +    return d
 +def whole(p):
-+    d=parts(p); t=smin(d['body'],d['shoulder'],.030); t=smin(t,d['thigh'],.011); t=smin(t,d['hind'],.008)
-+    t=smin(t,d['arm'],.010); t=smin(t,d['arm2'],.006); h=smin(d['head'],d['neck'],.022); t=smin(t,h,.009)
-+    for n in('earL','earR'): t=smin(t,d[n],.006)
-+    t=smin(t,d['tail'],.005); return np.maximum(t,.0015-p[...,1])
-+step=float(sys.argv[1]) if len(sys.argv)>1 else .0030; lo,hi=np.array([-.235,-.006,-.225]),np.array([.235,.190,.250])
-+axes=[np.arange(a,b,step) for a,b in zip(lo,hi)]; grid=np.stack(np.meshgrid(*axes,indexing='ij'),-1).astype(np.float32)
-+field=np.concatenate([whole(part) for part in np.array_split(grid,24)]); at,ix,_,_=marching_cubes(field,0,spacing=(step,)*3); at=at+lo
-+# Le dessous, posé sur le velours, ne se voit pas ; il reste pour l'ombre.
-+target=7000; at,ix=fast_simplification.simplify(at.astype(np.float32),ix.astype(np.int32)[:,::-1],target_reduction=1-target/len(ix),agg=4)
++    d=parts(p); t=smin(d['body'],d['shoulder'],.022); t=smin(t,d['thigh'],.009); t=smin(t,d['hind'],.006)
++    t=smin(t,d['arm'],.008); h=smin(d['head'],d['neck'],.016); t=smin(t,h,.010)
++    t=smin(t,d['tail'],.004); return np.maximum(t,.0015-p[...,1])
++step=float(sys.argv[1]) if len(sys.argv)>1 else .0028; lo,hi=np.array([-.240,-.006,-.225]),np.array([.250,.190,.250])
++axes=[np.arange(a,b,step) for a,b in zip(lo,hi)]; grid=np.stack(np.meshgrid(*axes,indexing='ij'),-1).astype(np.float32); shape=grid.shape[:3]
++field=np.concatenate([whole(part) for part in np.array_split(grid.reshape(-1,3),24)]).reshape(shape); at,ix,_,_=marching_cubes(field,0,spacing=(step,)*3); at=at+lo
++target=9500; at,ix=fast_simplification.simplify(at.astype(np.float32),ix.astype(np.int32)[:,::-1],target_reduction=1-target/len(ix),agg=3)
 +def grad(p,e=6e-4): return unit(np.stack([whole(p+e*np.eye(3)[k])-whole(p-e*np.eye(3)[k]) for k in range(3)],-1))
-+at=at.astype(float); no=grad(at); at=at-whole(at)[:,None]*no*.9; no=grad(at)
++at=at.astype(float); no=grad(at); at=at-np.clip(whole(at),-.002,.002)[:,None]*no*.9; no=grad(at)
 +if (np.einsum('ij,ij->i',np.cross(at[ix[:,1]]-at[ix[:,0]],at[ix[:,2]]-at[ix[:,0]]),no[ix[:,0]])<0).mean()>.5: ix=ix[:,::-1]
 +atlas=xatlas.Atlas(); atlas.add_mesh(at.astype(np.float32),ix.astype(np.uint32),no.astype(np.float32)); po=xatlas.PackOptions(); po.resolution=1024; po.padding=6; po.bilinear=True; co=xatlas.ChartOptions(); co.max_cost=8.; co.normal_deviation_weight=1.2
 +atlas.generate(co,po); vmap,ix,uv=atlas[0]; at,no=at[vmap],no[vmap]
 +# Dans l'ordre où les triangles les lisent : la cuisson, qui les range ainsi, les retrouve un pour un.
 +order=np.full(len(at),-1); flat=ix.ravel(); first=np.sort(np.unique(flat,return_index=True)[1]); order[flat[first]]=np.arange(len(first)); back=flat[first]; ix=order[ix]; at,no,uv=at[back],no[back],uv[back]
++# Combien de mètres fait l'image entière : le poil garde la même finesse partout.
++a3=np.linalg.norm(np.cross(at[ix[:,1]]-at[ix[:,0]],at[ix[:,2]]-at[ix[:,0]]),axis=1).sum(); a2=abs(np.cross(np.c_[uv[ix[:,1]]-uv[ix[:,0]],0*ix[:,0]],np.c_[uv[ix[:,2]]-uv[ix[:,0]],0*ix[:,0]])[:,2]).sum(); WIDE=float(np.sqrt(a3/a2))
 +def noise(p,seed):
 +    i=np.floor(p).astype(np.int64); g=p-i; g=g*g*(3-2*g); out=0
 +    for c in np.ndindex(2,2,2):
@@ -105,76 +170,155 @@ index 0000000..4c11378
 +        out=out+v*np.prod(np.where(np.array(c),g,1-g),-1)
 +    return out
 +def fbm(p,seed): return .55*noise(p,seed)+.3*noise(2.1*p,seed+1)+.15*noise(4.4*p,seed+2)
-+def soft(a,b,v): u=np.clip((v-a)/(b-a),0,1); return u*u*(3-2*u)
 +def lin(h): return (np.array([h>>16&255,h>>8&255,h&255])/255.)**2.2
 +def weights(p):
 +    d=parts(p); e={k:np.exp(-np.clip(v,-.01,.1)/.0035) for k,v in d.items()}; t=sum(e.values()); return {k:v/t for k,v in e.items()},d
-+GREY,DARK,PALE,CREAM,PINK,NOSE,LINE=map(lin,(0x98866f,0x332a24,0xbfad93,0xf0e6d4,0xc9938a,0x8d5650,0x17110e))
++GREY,WARM,PALE,CREAM,PINK,NOSE,LINE=map(lin,(0x73685d,0x82694f,0x988a79,0xd9cfc0,0xc79488,0xa86a60,0x1a1310))
 +mix=lambda a,b,t: a+(b-a)*np.asarray(t)[...,None]
++EYE=lambda ax: -.0070+.0060*soft(.010,.029,ax)-.0016*np.sin(np.clip((ax-.0095)/.0195,0,1)*np.pi) # la fente de l'œil clos, lue sur la statue
 +def paint(p):
-+    w,d=weights(p); ang=np.degrees(np.arctan2(p[:,2],p[:,0]))%360; t=np.where(ang<120,ang+360,ang); r=np.hypot(p[:,0],p[:,2]); rough=fbm(p*60,3)-.5; fine=fbm(p*260,9)-.5
-+    cy=np.interp(t,T,BACK[:,1]); cr=np.interp(t,T,np.hypot(BACK[:,0],BACK[:,2])); phi=np.degrees(np.arctan2(p[:,1]-cy,r-cr))
-+    # Le dos : une raie sombre le long de l'échine, des rayures qui en descendent, rompues, plus minces vers le bas.
-+    c=mix(np.broadcast_to(GREY,p.shape),PALE,soft(.15,-.25,rough)*.5); spine=np.abs(phi-52)/180
-+    slow=fbm(p*26,5)-.5; wave=np.sin(rad((t+15*slow+5*rough+.07*np.abs(phi-52))*21.)); thin=.05+.95*spine
-+    stripe=soft(.10+.5*thin,.70+.45*thin,wave+.35*rough)*soft(.70,.3,spine)*(.72+.5*soft(-.2,.2,slow)); stripe=np.maximum(stripe,soft(.055,.02,spine+.05*rough)); trunk=w['body']+w['shoulder']+w['thigh']+w['neck']
-+    c=mix(c,DARK,np.clip(stripe*.88*trunk,0,1))
-+    legs=w['hind']+w['arm']+w['arm2']; band=soft(.25,.75,np.sin(rad(t*24+60*rough)))*.6; c=mix(c,mix(PALE,DARK,band),legs*soft(.030,.045,np.abs(np.zeros(len(p)))+p[:,1])); paw=(w['hind']*soft(82,96,ang)+w['arm']*soft(118,100,ang)+w['arm2']*soft(104,88,ang)); c=mix(c,CREAM,np.clip(paw*1.2,0,1)*.95)
-+    # La tête, dans ses axes.
-+    q=(p-HEAD)@FACE.T/BIG; x,y,z=q.T; ax=abs(x); hd=np.clip(w['head']+.0*w['neck'],0,1)
-+    h=mix(np.broadcast_to(GREY,p.shape),PALE,.35+.8*rough); top=soft(.006,.020,y)
-+    m=soft(.35,.8,np.cos(x/.0068*np.pi)+.9*rough)*top*soft(.046,.036,z)*soft(-.045,-.02,z); h=mix(h,DARK,m*.85)
-+    cheek=soft(.5,.85,np.sin((y+.35*ax)/.0052+1.2+2*rough))*soft(.022,.031,ax)*soft(.006,-.004,y)*soft(.034,.018,z); h=mix(h,DARK,cheek*.75)
-+    h=mix(h,CREAM,np.clip(soft(-.0045,-.012,y+.25*ax-.02*rough)*soft(.006,.022,z),0,1)*.95)
-+    h=mix(h,CREAM,np.exp(-((ax-.0185)/.0085)**2-((y-.0125)/.0038)**2)*soft(.012,.028,z)*.75)
-+    lid=y-(.0008-.0045*(1-((ax-.0195)/.0115)**2)); eye=soft(.0017,.0007,np.abs(lid))*soft(.0122,.0105,np.abs(ax-.0195))*soft(.022,.028,z); h=mix(h,LINE,eye)
-+    h=mix(h,LINE,.7*soft(.0016,.0005,np.abs(y+.0042+.9*(ax-.031)*-.6))*soft(.0300,.0315,ax)*soft(.041,.037,ax)*soft(.012,.02,z))
-+    nose=soft(1.15,.85,np.hypot(x/.0062,(y+.0062)/.0042))*soft(.046,.051,z); h=mix(h,NOSE,nose)
-+    mouth=soft(.0011,.0003,np.abs(y+.0165+.25*ax-10*ax*ax))*soft(.0115,.009,ax)*soft(.04,.046,z)+soft(.0010,.0003,ax)*soft(-.0165,-.0155,y)*soft(-.0095,-.0105,y)*soft(.044,.05,z); h=mix(h,LINE,np.clip(mouth,0,1)*.7)
-+    c=mix(c,h,hd)
-+    for n,v in(('earL',-1),('earR',1)):
-+        base=H1(v*.0275,.029,-.004); tip=H1(v*.0395,.073,-.006); a=unit(tip-base); fr=unit(f+.30*v*side-(f+.30*v*side)@a*a); wd=np.cross(a,fr); g=HEAD+(p-HEAD)/BIG-base; e=g@a/np.linalg.norm(tip-base); xx=g@wd; zz=g@fr+.0035-7.*xx*xx*(1-.3*e)
-+        rim=.0215*np.clip(1-e,0,1)**.80+.0022; inn=soft(0,.0012,zz)*soft(1,.62,np.abs(xx)/rim)*soft(.98,.7,e)
-+        c=mix(c,mix(mix(np.broadcast_to(GREY,p.shape),DARK,soft(.35,1,e)*.8),mix(np.broadcast_to(PINK,p.shape),CREAM,.25),inn),np.clip(w[n]*1.3,0,1))
-+    bands=soft(.1,.55,np.sin(rad(ang*17+30*rough))); tl=mix(mix(np.broadcast_to(GREY,p.shape),PALE,.3),DARK,np.maximum(bands*.85,soft(96,104,ang))); c=mix(c,tl,w['tail'])
-+    under=soft(.030,.004,p[:,1])*(1-w['tail'])*(1-hd); c=mix(c,CREAM,under*.45)
-+    return np.clip(c*(1+.5*fine)[:,None],0,1)
-+# L'image : la couleur de chaque point de l'atlas, débordée de quelques points autour de chaque morceau.
-+N=768; pic=np.zeros((N,N,3)); on=np.zeros((N,N),bool); wherep=np.zeros((N,N,3)); tri=uv[ix]*N-.5
++    """La couleur du poil clair, et la part des brins sombres : chaque brin est de l'un ou de l'autre, jamais entre les deux."""
++    w,d=weights(p); ang=np.degrees(np.arctan2(p[:,2]/.97,p[:,0]/1.06))%360; t=np.where(ang<100,ang+360,ang); r=np.hypot(p[:,0]/1.06,p[:,2]/.97); big=fbm(p*17,5)-.5; mid=fbm(p*60,3)-.5
++    c=mix(np.broadcast_to(GREY,p.shape),WARM,soft(-.2,.25,big)*.55); c=mix(c,PALE,soft(.05,-.25,mid)*.35)
++    cy=np.interp(t,T,BACK[:,1]); cr=np.interp(t,T,np.hypot(BACK[:,0]/1.06,BACK[:,2]/.97)); phi=np.degrees(np.arctan2(p[:,1]-cy,r-cr)); down=np.abs(phi-62)/150
++    # Le dos : une raie sombre le long de l'échine, et des rayures qui en descendent, rompues, jamais deux pareilles.
++    way=(t+25*big+8*mid+.16*np.abs(phi-62))/14.; cell=np.floor(way); jit=np.sin(cell*127.1)*43758.5; jit=jit-np.floor(jit); wave=np.abs(way-cell-.5-.16*(jit-.5))*2
++    wide=(.22+.34*jit)*(1-.55*down); stripe=soft(wide+.24,wide-.14,wave+.70*mid)*(.50+.50*soft(-.16,.06,fbm(p*30,15)-.5))*soft(1.0,.45,down); trunk=np.clip(w['body']+w['shoulder']+w['neck'],0,1)
++    mid_=soft(.030,.085,r+.012*big); dark=np.maximum(stripe*.80*mid_,soft(.11,.02,down+.14*mid)*.82)*trunk; c=mix(c,PALE,(1-mid_)*.6*trunk)
++    q=p-HIP; along=q@TH; bands=np.sin((along+.050*big+.012*mid+.6*(q@TU)**2/.06+.10*(q@TU))*2*np.pi/(.033)+1.2); dark=dark+w['thigh']*soft(-.05,.85,bands+1.2*mid)*.78*soft(-.02,.03,p[:,1]-.03)*(.55+.45*soft(-.16,.04,fbm(p*34,21)-.5))
++    legs=w['hind']+w['arm']; dark=dark+legs*soft(.2,.9,np.sin(t*rad(19))+1.0*mid)*.55
++    white=w['arm']*soft(150,128,ang)+w['hind']*soft(84,92,ang)
++    tl=w['tail']; dark=dark*(1-tl)+tl*np.maximum(soft(-.1,.8,np.sin(rad(ang*17+60*big))+1.5*mid+.3)*.75,soft(106,112,ang)*.95)
++    # Le ventre et le dessous, plus clairs.
++    c=mix(c,CREAM,np.clip(soft(.045,.008,p[:,1])*(1-tl)*(1-w['head'])*.5+.55*w['neck']*soft(.066,.045,p[:,1]),0,1)); dark=dark*(1-.7*soft(.035,.010,p[:,1])*(1-tl))
++    # La tête, dans ses axes : le M du front, les joues rayées, le museau blanc, le tour des yeux clair.
++    x,y,z=face(p).T; ax=np.abs(x); hd=np.clip(w['head'],0,1); h=mix(np.broadcast_to(GREY,p.shape),WARM,.45+.6*big); h=mix(h,PALE,.25-.5*mid)
++    xw=x+.0035*(fbm(p*110,31)-.5)*2; fore=soft(.002,.012,y)*soft(-.050,-.02,z)*soft(.45,1.05,np.cos(xw/(.0058+.065*np.clip(y,0,.04))*np.pi*.93)+.9*mid)*(.60+.40*soft(-.12,.06,fbm(p*85,33)-.5))*(1-.5*soft(.018,.034,y))
++    cheek=soft(.35,.9,np.sin((y+.42*ax+.010*big)/.0058+.9)+.8*mid)*soft(.024,.033,ax)*soft(.012,-.002,y)*soft(-.030,-.024,y)
++    line=np.exp(-((y-EYE(ax)-.16*(ax-.028))/.0022)**2)*soft(.0265,.031,ax)*soft(.050,.042,ax)
++    hk=np.clip(np.maximum(np.maximum(fore*.85,cheek*.8),line*.8),0,1)
++    muzzle=np.clip(soft(-.014,-.021,y+.10*ax-.004*mid)*soft(.008,.022,z)+soft(.0075,.0035,ax+.10*np.clip(y+.006,0,.1))*soft(.012,.004,y)*soft(.03,.04,z),0,1); h=mix(h,CREAM,muzzle*.97); hk=hk*(1-muzzle)
++    rim=np.exp(-((ax-.0195)/.0115)**4-((y-EYE(ax))/.0052)**2)*soft(.015,.028,z); h=mix(h,CREAM,rim*.70); hk=hk*(1-.8*rim)
++    eye=soft(.00125,.00055,np.abs(y-EYE(ax)))*soft(.0300,.0285,ax)*soft(.0088,.0100,ax)*soft(.014,.022,z); h=mix(h,LINE,eye)
++    nose=soft(1.12,.90,np.maximum(np.hypot(x/.0064,(y+.0248)/.0042),ax/.0072+(-(y+.0248))/.0075))*soft(.040,.044,z); h=mix(h,NOSE,nose)
++    lip=soft(.00085,.0003,ax)*soft(-.0290,-.0300,y)*soft(-.0365,-.0350,y)*soft(.036,.042,z)+soft(.0010,.0003,np.abs(y+.0362-.25*ax+14*(ax-.006)**2-.0005))*soft(.0135,.0115,ax)*soft(.030,.036,z); h=mix(h,LINE,np.clip(lip,0,1)*.75)
++    spot=0
++    for k in range(3):
++        for j in range(4): spot=np.maximum(spot,soft(.0008,.0004,np.hypot(ax-(.0075+.0026*j),y+.0262+.0023*k+.0006*j)))
++    h=mix(h,LINE,spot*.45*soft(.03,.036,z)); hk=np.clip(hk*(1-np.clip(eye+nose,0,1)),0,1)
++    # L'oreille : rose et nue dedans, sombre au bord et au dos.
++    fn=grad(p)@FACE.T; ear=soft(.028,.036,y)*soft(.016,.026,ax); rise=np.clip((y-.030)/.030,0,1); inn=soft(1.,.55,np.abs(ax-(.0315+.42*(y-.030)))/(.0088*(1-rise)+.0012))*soft(.027,.034,y)*soft(.1,.4,fn[:,2]); h=mix(h,mix(np.broadcast_to(PINK,p.shape),CREAM,.25),inn*.9); hk=np.where(ear>.5,ear*(1-inn)*(.35+.5*soft(.046,.058,y)),hk)
++    c=mix(c,h,hd); dark=dark*(1-hd)+hk*hd; white=np.clip(white*1.3,0,1)*(1-hd); c=mix(c,CREAM,white*.97); dark=dark*(1-white)
++    # Ce qui est nu ou ras n'a pas de brins : l'œil, le nez, la lèvre, l'intérieur de l'oreille.
++    bare=np.clip(eye+nose+.6*np.clip(lip,0,1)+.75*inn,0,1)*hd
++    return np.clip(c,0,1),np.clip(dark,0,1),bare
++# Les deux images de l'atlas, débordées de quelques points autour de chaque morceau.
++N=1024; on=np.zeros((N,N),bool); where=np.zeros((N,N,3)); tri=uv[ix]*N-.5
 +for (a,b,c),(i,j,k) in zip(tri,ix):
 +    x0,y0=np.floor(np.minimum(np.minimum(a,b),c)-.5).astype(int).clip(0); x1,y1=np.ceil(np.maximum(np.maximum(a,b),c)+.5).astype(int).clip(0,N-1); X,Y=np.meshgrid(np.arange(x0,x1+1),np.arange(y0,y1+1)); den=(b[1]-c[1])*(a[0]-c[0])+(c[0]-b[0])*(a[1]-c[1])
 +    if abs(den)<1e-9: continue
 +    u=((b[1]-c[1])*(X-c[0])+(c[0]-b[0])*(Y-c[1]))/den; v=((c[1]-a[1])*(X-c[0])+(a[0]-c[0])*(Y-c[1]))/den; w=1-u-v; ok=(u>-.02)&(v>-.02)&(w>-.02)
-+    wherep[Y[ok],X[ok]]=u[ok][:,None]*at[i]+v[ok][:,None]*at[j]+w[ok][:,None]*at[k]; on[Y[ok],X[ok]]=True
-+pic[on]=paint(wherep[on])
++    where[Y[ok],X[ok]]=u[ok][:,None]*at[i]+v[ok][:,None]*at[j]+w[ok][:,None]*at[k]; on[Y[ok],X[ok]]=True
++ink,dark,bare=paint(where[on]); pic=np.zeros((N,N,6)); pic[on]=np.c_[ink**(1/2.2),dark,bare,0*bare]
 +for _ in range(8):
 +    grow=np.zeros_like(pic); n=np.zeros((N,N))
 +    for dy,dx in((0,1),(1,0),(0,-1),(-1,0)): m=np.roll(on,(dy,dx),(0,1)); grow+=np.roll(pic,(dy,dx),(0,1))*m[...,None]; n+=m
 +    new=~on&(n>0); pic[new]=grow[new]/n[new][:,None]; on|=new
-+pic[~on]=GREY; buf=io.BytesIO(); Image.fromarray((pic**(1/2.2)*255).astype(np.uint8)).save(buf,'WEBP',quality=82,method=6)
++pic[~on]=[.55,.48,.4,.3,0,0]
++def webp(a,q): buf=io.BytesIO(); Image.fromarray((a*255).clip(0,255).astype(np.uint8)).save(buf,'WEBP',quality=q,method=6); return 'data:image/webp;base64,'+base64.b64encode(buf.getvalue()).decode()
 +# Le poil : vers où il se couche, sa longueur ; et de combien le flanc se soulève quand il respire.
-+w,_=weights(at); ang=np.arctan2(at[:,2],at[:,0]); along=np.stack([-np.sin(ang),0*ang,np.cos(ang)],-1); head=w['head']+w['earL']+w['earR']; tail=w['tail']; legs=w['hind']+w['arm']+w['arm2']
-+flow=along*(1-head-tail)[:,None]-along*tail[:,None]-f*head[:,None]-np.array([0,.45,0]); flow=flow-np.einsum('ij,ij->i',flow,no)[:,None]*no
-+q=(at-HEAD)@FACE.T/BIG; nose=np.clip(soft(.030,.050,q[:,2])*w['head'],0,1)
-+long=.0085*(1-head-legs-tail)+.0052*legs+.0110*tail+.0052*w['head']*(1-.85*nose)+.0026*(w['earL']+w['earR'])
-+t=np.degrees(ang)%360; t=np.where(t<120,t+360,t); breath=np.exp(-((t-300)/62)**2)*soft(.02,.09,at[:,1])*(1-head)*(1-tail)*(1-legs)
++w,_=weights(at); ang=np.arctan2(at[:,2],at[:,0]); along=np.stack([-np.sin(ang),0*ang,np.cos(ang)],-1); head=w['head']; tail=w['tail']; legs=w['hind']+w['arm']; q=face(at); ears=soft(.028,.036,q[:,1])*soft(.016,.026,np.abs(q[:,0]))*head
++fq=unit(np.stack([1.1*np.sign(q[:,0])*soft(.0,.012,np.abs(q[:,0]))*soft(.03,-.03,q[:,1]),.55+0*ang-1.3*soft(-.014,-.030,q[:,1]),-.9+0*ang],-1))@FACE
++flow=along*(1-head-tail-legs-w['thigh'])[:,None]+w['thigh'][:,None]*(.75*TH-[0,.5,0])+legs[:,None]*along*[1,1,1]-along*tail[:,None]+fq*head[:,None]-np.array([0,.40,0])*(1-head[:,None]); flow=flow-np.einsum('ij,ij->i',flow,no)[:,None]*no
++near=soft(-.010,.048,q[:,2]); long=.0120*(1-head-legs-tail)+.0052*legs+.0088*tail+head*(.0085*(1-near)+.0018*near)*(1-ears)+.0022*ears*head; long=long*(1+.25*w['neck'])
++t=np.degrees(ang)%360; t=np.where(t<120,t+360,t); breath=np.exp(-((t-290)/62)**2)*soft(.02,.09,at[:,1])*(1-head)*(1-tail)*(1-legs)
++# Les moustaches et les sourcils : de fins fuseaux courbes, qui partent des babines et retombent un peu.
++rng=np.random.default_rng(3); hairs=[]
++def whisker(root,way,long,thick,drop):
++    root,way=np.asarray(root,float),unit(np.asarray(way,float)); s=np.linspace(0,1,9)[:,None]; line=out(root+way*long*s); line=line-[0,1,0]*(drop*s**2); tan=unit(np.gradient(line,axis=0)); a=unit(np.cross(tan,[.2,1,.1])); b=np.cross(tan,a); r=thick*(1-.85*s)
++    hairs.append((line,a,b,r))
++for w_ in(-1,1):
++    for k in range(3):
++        for j in range(3): whisker([w_*(.0085+.0026*j),-.0265-.0024*k,.0465-.0016*j],[w_*(1+.1*rng.random()),.10-.16*k+.14*rng.random(),.30-.22*j],.036+.014*rng.random()-.004*j,.00040,.010+.008*rng.random())
++    for j in range(2): whisker([w_*(.014+.004*j),.006,.040-.002*j],[w_*(.35+.25*j),.85,.45],.020+.006*rng.random(),.00028,.002)
++hp,hi_=[],[]
++for line,a,b,r in hairs:
++    base=len(hp)
++    for i in range(len(line)):
++        for k in range(3): ph=2*np.pi*k/3; hp.append(line[i]+r[i]*(np.cos(ph)*a[i]+np.sin(ph)*b[i]))
++    for i in range(len(line)-1):
++        for k in range(3): o,o2=base+3*i+k,base+3*i+(k+1)%3; hi_+=[o,o2,o+3,o2,o2+3,o+3]
++hp=np.array(hp)
 +b64=lambda a:base64.b64encode(a.tobytes()).decode()
-+json.dump(dict(count=len(at),position=b64(at.astype('<f4')),normal=b64(no.astype('<f4')),uv=b64(uv.astype('<f4')),index=b64(ix.astype('<u2')),flow=b64((np.clip(flow,-1,1)*127).astype('i1')),hair=b64(np.stack([long/.012*255,breath*255],-1).clip(0,255).astype('u1')),map='data:image/webp;base64,'+base64.b64encode(buf.getvalue()).decode()),open('apercu/salon/baked/cat.json','w'))
-+print(len(at),'points',len(ix),'triangles ; taille',(at.max(0)-at.min(0)).round(3),'; image',len(buf.getvalue())//1000,'Ko ; surface de l\'atlas',round(float(on.mean()),2))
++json.dump(dict(count=len(at),position=b64(at.astype('<f4')),normal=b64(no.astype('<f4')),uv=b64(uv.astype('<f4')),index=b64(ix.astype('<u2')),flow=b64((np.clip(flow,-1,1)*127).astype('i1')),hair=b64(np.stack([long/.015*255,breath*255],-1).clip(0,255).astype('u1')),wide=WIDE,map=webp(pic[...,:3],84),marks=webp(pic[...,3:],80),muzzle=int(np.argmin(np.linalg.norm(at-out([0,-.03,.05]),axis=1))),whiskers=dict(position=b64(hp.astype('<f4')),index=b64(np.array(hi_).astype('<u2')))),open('apercu/salon/baked/cat.json','w'))
++print(len(at),'points',len(ix),'triangles ; taille',(at.max(0)-at.min(0)).round(3),'; l\'image fait',round(WIDE,2),'m ; surface',round(float(on.mean()),2),'; Ko',len(open('apercu/salon/baked/cat.json').read())//1000)
+diff --git a/apercu/salon/bake/cloth.py b/apercu/salon/bake/cloth.py
+new file mode 100644
+index 0000000..19c21bc
+--- /dev/null
++++ b/apercu/salon/bake/cloth.py
+@@ -0,0 +1,45 @@
++# Les tissus des coussins, chacun posé sur les deux modèles de « throw_pillows_01 » (Poly Haven, CC0), plis et coutures compris :
++# <venv>/bin/python apercu/salon/bake/cloth.py, depuis la racine. Le cachemire, le médaillon et les rayures viennent de « sofa_03 », de Poly Haven (CC0).
++import json,base64,io
++import numpy as np
++from PIL import Image,ImageFilter
++from props_fit import load
++N=640; d='apercu/salon/ph/throw_pillows_01/textures/throw_pillows_01'
++def lin(h): return (np.array([h>>16&255,h>>8&255,h&255])/255.)**2.2
++def webp(im,q): f=io.BytesIO(); im.save(f,'WEBP',quality=q,method=6); return 'data:image/webp;base64,'+base64.b64encode(f.getvalue()).decode()
++# Où tombe chaque point de l'image sur le coussin à plat, de -0,5 à 0,5.
++g,parts=load('throw_pillows_01'); nodes=[n for n in g['nodes'] if 'mesh' in n]; where=np.zeros((N,N,3)); on=np.zeros((N,N),bool)
++for p,node in zip(parts,nodes):
++    a,b,c,w=node['rotation']; m=np.array([[1-2*(b*b+c*c),2*(a*b-c*w),2*(a*c+b*w)],[2*(a*b+c*w),1-2*(a*a+c*c),2*(b*c-a*w)],[2*(a*c-b*w),2*(b*c+a*w),1-2*(a*a+b*b)]])
++    at=(p['at']-node['translation'])@m; lo,hi=at.min(0),at.max(0); at=(at-(lo+hi)/2)/(hi-lo); uv=p['uv']*N-.5
++    for t in p['ix'].reshape(-1,3):
++        A,B,C=uv[t]; x0,y0=np.floor(uv[t].min(0)-1).astype(int).clip(0); x1,y1=np.ceil(uv[t].max(0)+1).astype(int).clip(0,N-1)
++        if x1<x0 or y1<y0: continue
++        X,Y=np.meshgrid(np.arange(x0,x1+1),np.arange(y0,y1+1)); den=(B[1]-C[1])*(A[0]-C[0])+(C[0]-B[0])*(A[1]-C[1])
++        if abs(den)<1e-9: continue
++        u=((B[1]-C[1])*(X-C[0])+(C[0]-B[0])*(Y-C[1]))/den; v=((C[1]-A[1])*(X-C[0])+(A[0]-C[0])*(Y-C[1]))/den; ok=(u>-.03)&(v>-.03)&(u+v<1.03)
++        where[Y[ok],X[ok]]=u[ok][:,None]*at[t[0]]+v[ok][:,None]*at[t[1]]+(1-u-v)[ok][:,None]*at[t[2]]; on[Y[ok],X[ok]]=True
++x,y=where[...,0],where[...,2]
++# Chaque face du coussin est déjà dépliée à plat, en carré : un motif s'y pose tout droit, et suit le tissu autour des bords.
++V0,U0=np.mgrid[0:N,0:N]/N; FU,FV=(2*U0)%1-.5,.5-(2*V0)%1
++ao=np.asarray(Image.open(d+'_ao_1k.jpg').convert('L').resize((N,N),Image.LANCZOS))/255.
++wear=np.asarray(Image.fromarray((np.random.default_rng(4).random((N,N))*255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(.7)))/255.-.5
++sofa=np.asarray(Image.open('apercu/salon/ph/sofa_03/textures/sofa_03_diff_4k.jpg').convert('RGB'))/255.
++def patch(x0,y0,x1,y1):
++    """Ce morceau du canapé, tendu d'un bord à l'autre du coussin ; les bornes en parts de la planche « fab »."""
++    q=lambda v,o:(o+.26*v)*4095
++    c=np.clip(np.stack([FU+.5,.5-FV],-1),.004,.996); u=q(x0+(x1-x0)*c[...,0],.39); v=q(y0+(y1-y0)*c[...,1],0); i,j=u.astype(int),v.astype(int); fu,fv=(u-i)[...,None],(v-j)[...,None]
++    return sofa[j,i]*(1-fu)*(1-fv)+sofa[j,i+1]*fu*(1-fv)+sofa[j+1,i]*(1-fu)*fv+sofa[j+1,i+1]*fu*fv
++def cloth(c,gain=1.,rich=1.):
++    c=c**2.2; l=(c@[.3,.6,.1])[...,None]; c=np.clip(l+(c-l)*rich,0,1)*gain; c=c*(ao**1.5*(1+.25*wear))[...,None]; return Image.fromarray((np.clip(c,0,1)**(1/2.2)*255).astype(np.uint8))
++def plain(ink): c=lin(ink)*(ao**1.5*(1+.5*wear))[...,None]; return Image.fromarray((np.clip(c,0,1)**(1/2.2)*255).astype(np.uint8))
++zig=np.asarray(Image.open(d+'_diff_1k.jpg').convert('RGB').resize((N,N),Image.LANCZOS))/255.; zig=zig**2.2; l=(zig@[.3,.6,.1])[...,None]; zig=(l+(zig-l)*.62)*[.66,.60,.62]
++CLOTHS=[('cachemire','Cachemire',cloth(patch(.495,.445,.905,.795),1.5,1.15)),('medaillon','Médaillon',cloth(patch(.065,.070,.435,.455),1.5,1.1)),('rayures','Rayures',cloth(patch(.480,.110,.905,.395),1.6,1.05)),('zigzag','Zigzag',Image.fromarray((np.clip(zig,0,1)**(1/2.2)*255).astype(np.uint8))),('ocre','Velours ocre',plain(0xa06a35)),('bordeaux','Velours bordeaux',plain(0x6d2a2c))]
++out=[]
++for name,label,im in CLOTHS:
++    # La vignette : une face entière, sans ses bords.
++    chip=im.crop((int(.035*N),int(.035*N),int(.465*N),int(.465*N))).resize((112,112),Image.LANCZOS); a=np.asarray(im); tone=(((a[on]/255.)**2.2).mean(0)**(1/2.2)*255).astype(int)
++    out.append(dict(name=name,label=label,image=webp(im,66),chip=webp(chip,78),tone=int(tone[0])<<16|int(tone[1])<<8|int(tone[2]))); print(name,len(out[-1]['image'])//1000,'Ko')
++W=Image.new('RGB',(6*400,400)); [W.paste(c[2].resize((400,400)),(400*k,0)) for k,c in enumerate(CLOTHS)]; W.save('apercu/salon/baked/cloths.png')
++bump=Image.open(d+'_nor_gl_1k.jpg').convert('RGB').resize((768,768),Image.LANCZOS)
++json.dump(dict(cloths=out,bump=webp(bump,80)),open('apercu/salon/baked/cloths.json','w'))
 diff --git a/apercu/salon/bake/envelope.ts b/apercu/salon/bake/envelope.ts
 new file mode 100644
-index 0000000..ec34f73
+index 0000000..56d2a03
 --- /dev/null
 +++ b/apercu/salon/bake/envelope.ts
-@@ -0,0 +1,33 @@
+@@ -0,0 +1,35 @@
 +// Ce que les deux corps occupent pendant toute la partie, vu de leur place : un siège ne doit rien y mettre.
 +import { writeFileSync } from 'node:fs';
 +import { type SkinnedMesh, Vector3 } from 'three';
 +import { loadPlayerModel } from '../../../test/player-model';
++import { LEAN } from '../../../src/scene/seat';
 +import { Table } from '../src/table';
 +/** Le côté d'un cube, en mètres. */
 +const CELL = 0.02;
-+export async function bake() {
++export async function bake(name = 'envelope', rest = '-10') {
++  LEAN.rest = Number(rest);
 +  const table = new Table(await loadPlayerModel());
 +  const taken = new Map<string, number>();
 +  const p = new Vector3();
@@ -197,16 +341,16 @@ index 0000000..ec34f73
 +    }
 +    frames += 1;
 +  }
-+  writeFileSync('apercu/salon/baked/envelope.json', JSON.stringify({ cell: CELL, frames, taken: [...taken].map(([key, n]) => [...key.split(',').map(Number), n]) }));
++  writeFileSync(`apercu/salon/baked/${name}.json`, JSON.stringify({ cell: CELL, frames, taken: [...taken].map(([key, n]) => [...key.split(',').map(Number), n]) }));
 +  console.log(frames, 'instants,', taken.size, 'cubes');
 +}
 diff --git a/apercu/salon/bake/frame.py b/apercu/salon/bake/frame.py
 new file mode 100644
-index 0000000..62f610b
+index 0000000..3d23de7
 --- /dev/null
 +++ b/apercu/salon/bake/frame.py
-@@ -0,0 +1,42 @@
-+# Le cadre doré et les tableaux qu'on y met : python apercu/salon/bake/frame.py <dossier du lot « 30 paintings »>, depuis la racine.
+@@ -0,0 +1,35 @@
++# Le cadre doré sculpté du coin : python apercu/salon/bake/frame.py, depuis la racine ; les toiles sont dans skins.py.
 +# Le cadre est « fancy_picture_frame_02 », de Poly Haven (CC0), allégé ; son image est vue de face, ses creux compris.
 +import json,base64,io,sys
 +import numpy as np, fast_simplification
@@ -240,13 +384,6 @@ index 0000000..62f610b
 +for j in range(3): np.add.at(k,i2[:,j],c)
 +no=k/(np.linalg.norm(k,axis=1,keepdims=True)+1e-12); u2=np.c_[(a2[:,0]-lo[0])/(hi[0]-lo[0]),(a2[:,1]-lo[1])/(hi[1]-lo[1])]
 +out=dict(position=b64(a2.astype('<f4')),normal=b64(no.astype('<f4')),uv=b64(u2.astype('<f4')),index=b64(i2.astype('<u2')),opening=[canvas['at'][:,0].min(),canvas['at'][:,1].min(),canvas['at'][:,0].max(),canvas['at'][:,1].max(),float(canvas['at'][0,2])],image=webp(Image.fromarray((pic*255).astype(np.uint8)),80))
-+def painting(im,box,gain=1.,rich=1.):
-+    im=im.convert('RGB').crop(box); w,h=im.size; ratio=.392/.5
-+    if w/h>ratio: m=(w-h*ratio)/2; im=im.crop((m,0,w-m,h))
-+    else: m=(h-w/ratio)/2; im=im.crop((0,m,w,h-m))
-+    im=im.resize((502,640),Image.LANCZOS); a=np.asarray(im)/255.; l=a@[.3,.6,.1]; a=np.clip((l[...,None]+(a-l[...,None])*rich-.5)*gain+.5,0,1); return webp(Image.fromarray((a*255).astype(np.uint8)),82)
-+P=sys.argv[1]; town=Image.open(d+'_canvas_diff_1k.jpg'); w,h=town.size; u=canvas['uv']
-+out['paintings']=dict(ville=painting(town,(u[:,0].min()*w+6,u[:,1].min()*h+6,u[:,0].max()*w-6,u[:,1].max()*h-6),1.25,1.35),navire=painting(Image.open(f'{P}/painting-32.jpg'),(4,4,404,508)),gorge=painting(Image.open(f'{P}/painting-39.jpg'),(4,4,404,508)))
 +json.dump(out,open('apercu/salon/baked/frame.json','w')); print(len(a2),'points',len(i2),'triangles ; Ko',len(json.dumps(out))//1000)
 diff --git a/apercu/salon/bake/gap.ts b/apercu/salon/bake/gap.ts
 new file mode 100644
@@ -297,10 +434,10 @@ index 0000000..645f4a4
 +}
 diff --git a/apercu/salon/bake/light.ts b/apercu/salon/bake/light.ts
 new file mode 100644
-index 0000000..7819d6b
+index 0000000..699ea4f
 --- /dev/null
 +++ b/apercu/salon/bake/light.ts
-@@ -0,0 +1,427 @@
+@@ -0,0 +1,428 @@
 +// Cuit la lumière du salon : l'éclairage direct de chaque lampe avec ses ombres douces, puis quatre rebonds. Chaque point de
 +// la pièce lance des rayons autour de lui ; ce qu'ils touchent, lu une fois, sert à tous les rebonds et à toutes les ambiances.
 +import { readFileSync, writeFileSync } from 'node:fs';
@@ -317,7 +454,7 @@ index 0000000..7819d6b
 +import { cat } from '../src/cat';
 +import { CORNERS, type Mood, moodsOf } from '../src/moods';
 +import { ROOM, buildRoom } from '../src/room';
-+import { SEATS, type SeatName, TABLES, type TableName, createPillow, createSeat, createTableModel } from '../src/props';
++import { SEATS, type SeatName, TABLES, type TableName, createPillows, createSeat, createTableModel } from '../src/props';
 +
 +/** Ce qu'un octet garde de lumière : sa racine, jusqu'à cette valeur. */
 +export const RANGE = 4;
@@ -334,7 +471,8 @@ index 0000000..7819d6b
 +  const shape: Shape = { mass, at: [], to: [], uv: [], slot: [], tint: [], index: [], first: 0 };
 +  const known = new Map<string, number>();
 +  for (let i = 0; i < mass.slot.length; i += 1) {
-+    const key = [...mass.at.slice(3 * i, 3 * i + 3).map((v) => Math.round(v * 8000)), ...mass.to.slice(3 * i, 3 * i + 3).map((v) => Math.round(v * 40)), ...mass.uv.slice(2 * i, 2 * i + 2).map((v) => Math.round(v * 2000)), mass.slot[i], mass.tint[i]!.toFixed(3)].join();
++    // Deux points du chat, même confondus, restent deux : la page lit sa lumière dans son propre ordre.
++    const key = mass.kind === 'fur' ? `chat ${String(cat.index[i])}` : [...mass.at.slice(3 * i, 3 * i + 3).map((v) => Math.round(v * 8000)), ...mass.to.slice(3 * i, 3 * i + 3).map((v) => Math.round(v * 40)), ...mass.uv.slice(2 * i, 2 * i + 2).map((v) => Math.round(v * 2000)), mass.slot[i], mass.tint[i]!.toFixed(3)].join();
 +    let id = known.get(key);
 +    if (id === undefined) {
 +      id = shape.slot.length;
@@ -378,11 +516,11 @@ index 0000000..7819d6b
 +  take(table);
 +  for (const [turn, ink] of [[0, 0xd8cdb8], [Math.PI, 0x2f3e46]] as const) {
 +    const chair = createSeat(seat);
-+    chair.add(createPillow(turn ? 'coussin-noir' : 'coussin-blanc'));
++    chair.add(createPillows(turn ? 'noir' : 'blanc', 'droit'));
 +    chair.rotation.y = turn;
 +    take(chair);
 +    const body = new Body(await loadPlayerModel(), {});
-+    body.pose({ ...REST, lean: 10, gaze: MIDDLE.clone(), breath: 0.4 });
++    body.pose({ ...REST, lean: -10, gaze: MIDDLE.clone(), breath: 0.4 });
 +    body.rotation.y = turn;
 +    take(body, ink);
 +  }
@@ -757,10 +895,10 @@ index 0000000..378c7c6
 +console.log('paquet', (packed.length / 1e6).toFixed(2), 'Mo', texts.length, 'morceaux');
 diff --git a/apercu/salon/bake/props.py b/apercu/salon/bake/props.py
 new file mode 100644
-index 0000000..0c8d40c
+index 0000000..fda8d19
 --- /dev/null
 +++ b/apercu/salon/bake/props.py
-@@ -0,0 +1,120 @@
+@@ -0,0 +1,165 @@
 +# Allège le fauteuil, la table et les coussins de Poly Haven (CC0) pour la page, les met à la taille de la scène, et vérifie que rien n'entre
 +# dans un joueur, sur toute la partie. « bake/props_get.py » d'abord.
 +import json,base64,io,os
@@ -779,29 +917,52 @@ index 0000000..0c8d40c
 +        return f(at),unit(np.cross(f(at+e*t1)-f(at-e*t1),f(at+e*t2)-f(at-e*t2)))
 +    return fit
 +# Le fauteuil ancien, agrandi d'un même rapport, SIZE, moins ce que la table et les mollets ne laissent pas de profondeur : DEEP.
-+SIZE,DEEP,FRONT,SEAT=1.2,1.02,.388,.462
-+SHORT=.86 # sans coussin, un fauteuil un peu moins profond : le dossier vient derrière le dos
-+def ancien(at,deep=None):
-+    deep=deep or DEEP; x,y,z=at.T; arm=soft(.585,.61,y)*soft(.735,.71,y)*soft(.225,.245,abs(x))*soft(-.262,-.235,z)*soft(.15,.12,z)
++SIZE,DEEP,FRONT,SEAT=1.2,.86,.388,.462
++BARE=(.71,.345) # sans coussin, un fauteuil moins profond et un peu avancé : c'est le dossier que touche le dos
++def ancien(at,deep=DEEP,front=FRONT):
++    x,y,z=at.T; arm=soft(.585,.61,y)*soft(.735,.71,y)*soft(.225,.245,abs(x))*soft(-.262,-.235,z)*soft(.15,.12,z)
 +    # Le velours des accoudoirs : plus long, de l'arrière jusqu'à la volute, plus large et plus épais.
 +    z=z+arm*(np.interp(z,[-.25,-.18,.044,.125],[-.25,-.215,.088,.125])-z)
 +    pad=arm*soft(-.235,-.18,z)*soft(.115,.06,z); x=x+pad*.32*(x-np.sign(x)*.279); y=y+pad*.30*np.maximum(y-.63,0)
 +    # Ses pieds seuls raccourcissent : l'assise garde la hauteur où les joueurs s'assoient.
 +    low=SIZE*.27-(SIZE*.468-SEAT); y=np.where(y<.27,y*low/.27,SIZE*y-(SIZE*.468-SEAT))
-+    return np.c_[-SIZE*x,y,FRONT+deep*(.286-z)]
-+# Les coussins de « throw_pillows_01 » (Poly Haven), debout contre le dossier, pas deux de la même façon : enfoncés dans l'assise,
-+# un peu de travers, et repris dans un velours uni, dont seuls les plis viennent du modèle.
++    return np.c_[-SIZE*x,y,front+deep*(.286-z)]
++# Les coussins sont ceux de « throw_pillows_01 » (Poly Haven), calés contre le dossier et enfoncés dans l'assise. Le dos s'y appuie :
++# là où il passe (`bake/back.ts`), le coussin se creuse, et se regonfle à moitié quand le joueur se penche vers la table.
 +def rot(axis,deg): a=np.radians(deg); c,s=np.cos(a),np.sin(a); i,j=[(1,2),(2,0),(0,1)][axis]; m=np.eye(3); m[i,i]=m[j,j]=c; m[i,j]=-s; m[j,i]=s; return m
-+def stand(p,node,scale,press,lean,roll,yaw,x,back):
-+    q=node['rotation']; a,b,c,w=q; m=np.array([[1-2*(b*b+c*c),2*(a*b-c*w),2*(a*c+b*w)],[2*(a*b+c*w),1-2*(a*a+c*c),2*(b*c-a*w)],[2*(a*c-b*w),2*(b*c+a*w),1-2*(a*a+b*b)]])
-+    at=(p['at']-node['translation'])@m; no=p['no']@m; turn=rot(1,yaw)@rot(0,lean)@rot(2,roll)@np.array([[1,0,0],[0,0,-1],[0,1,0.]])
-+    at=scale*(at-[(at[:,0].min()+at[:,0].max())/2,0,0])*[1,press,1]@turn.T; no=unit(no/[1,press,1])@turn.T; at[:,1]+=SEAT-.024-at[:,1].min(); at[:,0]+=x
-+    # Il touche le dossier, et s'y enfonce d'un centimètre et demi.
-+    at[:,2]+=.015-(at[:,2]-np.interp(at[:,1],back[0],back[1])).max(); return dict(p,at=at,no=no)
-+def velvet(name,ink):
-+    d='apercu/salon/ph/throw_pillows_01/textures/throw_pillows_01'; ao=np.asarray(Image.open(d+'_ao_1k.jpg').convert('RGB').resize((512,512),Image.LANCZOS))[...,0]/255.
-+    wear=np.asarray(Image.fromarray((np.random.default_rng(4).random((512,512))*255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(.7)))/255.-.5
-+    c=(np.array([ink>>16&255,ink>>8&255,ink&255])/255.)**2.2; return Image.fromarray((np.clip(c*(ao**1.5*(1+.5*wear))[...,None],0,1)**(1/2.2)*255).astype(np.uint8))
++def flat(p,node):
++    """Le coussin à plat, son milieu à l'origine : x et z dans son plan, y son épaisseur."""
++    a,b,c,w=node['rotation']; m=np.array([[1-2*(b*b+c*c),2*(a*b-c*w),2*(a*c+b*w)],[2*(a*b+c*w),1-2*(a*a+c*c),2*(b*c-a*w)],[2*(a*c-b*w),2*(b*c+a*w),1-2*(a*a+b*b)]])
++    at=(p['at']-node['translation'])@m; mid=(at.min(0)+at.max(0))/2; return at-mid,p['no']@m
++def gauss(f,s):
++    k=np.arange(-int(3*s),int(3*s)+1); g=np.exp(-k**2/(2*s*s)); g/=g.sum(); pad=len(k)//2
++    for ax in(0,1): f=np.apply_along_axis(lambda v:np.convolve(np.pad(v,pad,mode='edge'),g,'valid'),ax,f)
++    return f
++BACK=json.load(open('apercu/salon/baked/back.json')); CELL=BACK['cell']
++def backs(side): return np.array(BACK[side]).reshape(BACK['ny'],BACK['nx'])
++def read(f,x,y):
++    u=np.clip((x+BACK['x'])/CELL-.5,0,f.shape[1]-1.001); v=np.clip((y-BACK['low'])/CELL-.5,0,f.shape[0]-1.001); i,j=u.astype(int),v.astype(int); u,v=u-i,v-j
++    return f[j,i]*(1-u)*(1-v)+f[j,i+1]*u*(1-v)+f[j+1,i]*(1-u)*v+f[j+1,i+1]*u*v
++def normals(at,ix,weld):
++    t=ix.reshape(-1,3); n=np.cross(at[t[:,1]]-at[t[:,0]],at[t[:,2]]-at[t[:,0]]); k=np.zeros((weld.max()+1,3))
++    for j in range(3): np.add.at(k,weld[t[:,j]],n)
++    return unit(k)[weld]
++def stand(at,wide,tall,thick,lean,roll,yaw,x,sink,back,before=None):
++    """Debout contre le dossier, ou contre le coussin de derrière : sa largeur, sa hauteur, son épaisseur, en parts de l'original."""
++    turn=rot(1,yaw)@rot(0,lean)@rot(2,roll)@np.array([[1,0,0],[0,0,-1],[0,1,0.]]); at=at*[wide,thick,tall]@turn.T
++    at[:,1]+=SEAT-sink-at[:,1].min(); at[:,0]+=x-(at[:,0].min()+at[:,0].max())/2
++    at[:,2]+=.012-(at[:,2]-np.interp(at[:,1],back[0],back[1])).max(); return at
++DENT=.040
++def press(at,ix,weld,body):
++    """Creuse le coussin là où passe le dos, d'autant moins qu'on s'enfonce dans son épaisseur ; rend aussi le coussin libre."""
++    s=samples([dict(at=at,ix=ix)],.006); f=np.full(body.shape,9.); i=np.clip(((s[:,0]+BACK['x'])/CELL).astype(int),0,f.shape[1]-1); j=np.clip(((s[:,1]-BACK['low'])/CELL).astype(int),0,f.shape[0]-1); np.minimum.at(f,(j,i),s[:,2]); far=np.full(body.shape,-9.); np.maximum.at(far,(j,i),s[:,2])
++    on=(f<8)&(body>.45); push=np.where(on,np.maximum(0,body+.004-f),0)
++    big=push.copy()
++    for _ in range(2): big=np.maximum.reduce([big]+[np.roll(big,k,a) for a in(0,1) for k in(-1,1)])
++    round_=np.maximum(gauss(big,1.6),push); wide=gauss(push,4.5)
++    front=read(np.where(f<8,f,at[:,2].min()),at[:,0],at[:,1]); rear=read(np.where(far>0,far,at[:,2].max()),at[:,0],at[:,1]); deep=np.clip((rear-at[:,2])/np.maximum(rear-front,.02),0,1)
++    out=at.copy(); out[:,2]+=read(round_,at[:,0],at[:,1])*np.clip(deep*1.5,0,1); out[:,2]-=.35*np.clip(read(wide,at[:,0],at[:,1])-read(round_,at[:,0],at[:,1]),0,1)*deep
++    return out,at,push.max()
 +def knots(v,a,b): return np.sign(v)*np.interp(abs(v),a,b)
 +def slope(v,a,b): i=np.clip(np.searchsorted(a,abs(v),side='right')-1,0,len(a)-2); return (np.diff(b)/np.diff(a))[i]
 +def pied(at,no):
@@ -825,11 +986,15 @@ index 0000000..0c8d40c
 +    # Peinte en bleu à l'origine : la même usure, en noyer.
 +    a=(np.asarray(im)/255.)**2.2; l=a@[.2126,.7152,.0722]; l=np.clip((l/l.mean())**1.5,0.25,1.9)[...,None]*np.array([0.078,0.037,0.019])
 +    return Image.fromarray((np.clip(l,0,1)**(1/2.2)*255).astype(np.uint8))
-+PILLOWS={'coussin-blanc':(1,.90,.74,9,-5,5,.012),'coussin-noir':(0,.88,.74,10,7,-6,-.015)} # lequel des deux, son échelle, ce qu'il garde d'épaisseur, son inclinaison, son roulis, son tour, son écart
-+INK=0xa06a35
++# Les poses : un coussin droit, sur la pointe, bas aux reins, ou deux. Celui des noirs n'est jamais posé comme celui des blancs.
++# Chacun : lequel des deux modèles, sa largeur, sa hauteur, son épaisseur, son inclinaison, son roulis, son tour, son écart, de combien il s'enfonce.
++POSES={'droit':{'blanc':[(1,.92,.92,.86,10,-4,4,.010,.022)],'noir':[(0,.90,.90,.90,10,6,-5,-.012,.022)]},
++ 'losange':{'blanc':[(1,.78,.78,.92,10,43,3,.006,.040)],'noir':[(0,.78,.78,.94,10,-48,-4,-.008,.040)]},
++ 'reins':{'blanc':[(1,1.02,.70,.98,9,-2,3,.004,.018)],'noir':[(0,1.02,.70,1.0,9,3,-3,-.006,.018)]},
++ 'deux':{'blanc':[(0,.74,.78,.80,11,7,12,-.078,.020),(1,.68,.72,.78,13,-11,-10,.086,.020)],'noir':[(1,.74,.78,.80,11,-7,-11,.078,.020),(0,.68,.72,.78,13,12,10,-.090,.020)]}}
 +PROPS={ # nom : modèle, mise en place, taille des images, teinte
 + 'ancien':('GreenChair_01',warp(ancien),768,None),
-+ 'ancien-court':('GreenChair_01',warp(lambda at: ancien(at,SHORT)),768,None),
++ 'ancien-nu':('GreenChair_01',warp(lambda at: ancien(at,*BARE)),768,None),
 + 'pied':('round_wooden_table_01',pied,1024,None),
 +}
 +out={}; images=[]
@@ -876,11 +1041,29 @@ index 0000000..0c8d40c
 +g,chair=load('GreenChair_01'); low=min(p['at'][:,1].min() for p in chair)
 +for p in chair: p['at']=ancien(p['at']-[0,low,0])
 +s=samples(chair); s=s[(abs(s[:,0])<.18)&(s[:,2]>.7)]; ys=np.arange(.52,1.1,.02); back=(ys,np.array([s[abs(s[:,1]-y)<.02][:,2].min() for y in ys]))
-+g,parts=load('throw_pillows_01'); nodes=[n for n in g['nodes'] if 'mesh' in n]; im=velvet('',INK); folds=[keep(im,80),keep(Image.open('apercu/salon/ph/throw_pillows_01/textures/throw_pillows_01_nor_gl_1k.jpg').convert('RGB').resize((768,768),Image.LANCZOS),80),keep(Image.new('RGB',(4,4),(255,225,0)),80)]
-+for name,(which,*how) in PILLOWS.items():
-+    p=stand(parts[which],nodes[which],*how,back); s=samples([p]); hit=np.array([tuple(k) in keys for k in np.floor(s/c).astype(int)]); print(name,'taille',(s.max(0)-s.min(0)).round(3),'devant',s[:,2].min().round(3),'points dans un corps',hit.sum())
-+    out[name]=[dict(pack(p['at'],p['no'],p['uv'],p['ix']),map=folds[0],bump=folds[1],rough=folds[2],tone=INK,metal=0)]
-+json.dump({'grid':20000,'uv':8192,'images':images,'props':out},open('apercu/salon/baked/props.json','w'))
++g,parts=load('throw_pillows_01'); nodes=[n for n in g['nodes'] if 'mesh' in n]
++# Les deux modèles une fois pour toutes, puis chaque pose par ses seules positions : couché par le dos, et libre.
++bases=[]; lies=[]
++for p,node in zip(parts,nodes):
++    at,no=flat(p,node); q=np.c_[np.round(at*20000),np.round(p['uv']*8192)].astype(np.int32); u,first,inv=np.unique(q,axis=0,return_index=True,return_inverse=True); ix=inv.ravel()[p['ix']].reshape(-1,3); ix=ix[(ix[:,0]!=ix[:,1])&(ix[:,1]!=ix[:,2])&(ix[:,2]!=ix[:,0])].ravel()
++    _,weld=np.unique(u[:,:3],axis=0,return_inverse=True); lies.append((at[first],ix,weld.ravel(),p['uv'][first])); bases.append(dict(count=len(u),uv=b64(u[:,3:].astype('<i2')),index=b64(ix.astype('<u2'))))
++pillows={}
++for pose,sides in POSES.items():
++    pillows[pose]={}
++    for side,list_ in sides.items():
++        body=backs('white' if side=='blanc' else 'black'); made=[]
++        for which,*how in list_:
++            at,ix,weld,_=lies[which]; wide,tall,thick,*rest=how
++            # Aussi épais que possible sans que le dos ne l'écrase de plus de DENT.
++            while True:
++                down,free,dent=press(stand(at.copy(),wide,tall,thick,*rest,back),ix,weld,body)
++                if dent<=DENT or thick<.3: break
++                thick-=.02
++            print(pose,side,'épaisseur',round(thick,2),'creux',dent.round(3)); s=samples([dict(at=down,ix=ix)]); hit=np.array([tuple(k) in keys for k in np.floor(s/c).astype(int)]); half=.5*down+.5*free
++            print('   ',pose,side,'taille',(s.max(0)-s.min(0)).round(2),'devant',s[:,2].min().round(3),'haut',s[:,1].max().round(2),'points à moins de 2 cm du corps',int(hit.sum()))
++            made.append(dict(base=which,position=b64(np.round(down*20000).astype('<i2')),normal=b64(np.round(normals(down,ix,weld)*127).astype('i1')),free=b64(np.round(half*20000).astype('<i2')),freeNormal=b64(np.round(normals(half,ix,weld)*127).astype('i1'))))
++        pillows[pose][side]=made
++json.dump({'grid':20000,'uv':8192,'images':images,'props':out,'pillows':dict(bases=bases,poses=pillows)},open('apercu/salon/baked/props.json','w')); print('Ko',os.path.getsize('apercu/salon/baked/props.json')//1000)
 diff --git a/apercu/salon/bake/props_fit.py b/apercu/salon/bake/props_fit.py
 new file mode 100644
 index 0000000..cc1235f
@@ -989,9 +1172,51 @@ index 0000000..67b342c
 +  build: { ssr: `${here}${name}.ts`, outDir: `${here}../../../apercu/salon/.out/${name}`, emptyOutDir: true, target: 'node22', minify: false, rollupOptions: { output: { entryFileNames: 'bake.mjs' } } }, ssr: { noExternal: true } });
 +const { bake } = await import(`${here}../.out/${name}/bake.mjs`);
 +await bake(...rest);
+diff --git a/apercu/salon/bake/skins.py b/apercu/salon/bake/skins.py
+new file mode 100644
+index 0000000..7601913
+--- /dev/null
++++ b/apercu/salon/bake/skins.py
+@@ -0,0 +1,36 @@
++# Ce que la pièce a de vrai en plus du chat : la bergère où il dort, et les deux cadres avec leurs toiles, chacun un modèle et son image.
++# <venv>/bin/python apercu/salon/bake/skins.py <dossier du lot « 30 paintings »>, depuis la racine, après frame.py, qui fait le cadre sculpté.
++import json,base64,io,sys
++import numpy as np
++from PIL import Image
++from props_fit import load
++b64=lambda a:base64.b64encode(a.tobytes()).decode()
++def webp(im,q): f=io.BytesIO(); im.save(f,'WEBP',quality=q,method=6); return 'data:image/webp;base64,'+base64.b64encode(f.getvalue()).decode()
++def read(path,size): return np.asarray(Image.open(path).convert('RGB').resize((size,size),Image.LANCZOS))/255.
++def relief(n,k): return np.clip(1+k*((n[...,0]-.5)*-.7+(n[...,1]-.5)*1.3),.45,1.6)*np.clip(n[...,2]*2-1,.3,1)**1.2
++def shape(p,image,quality=78):
++    q=np.c_[np.round(p['at']*1e5),np.round(p['no']*100),np.round(p['uv']*1e5)].astype(np.int64); _,first,inv=np.unique(q,axis=0,return_index=True,return_inverse=True); ix=inv.ravel()[p['ix']]
++    return dict(position=b64(p['at'][first].astype('<f4')),normal=b64(p['no'][first].astype('<f4')),uv=b64(p['uv'][first].astype('<f4')),index=b64(ix.astype('<u2')),image=webp(Image.fromarray((np.clip(image,0,1)*255).astype(np.uint8)),quality))
++out={}
++# La bergère « ArmChair_01 » (Poly Haven, CC0) : son tissu clair passe au velours brique ; son bois sculpté ne change pas.
++g,(chair,)=load('ArmChair_01'); d='apercu/salon/ph/ArmChair_01/textures/Armchair_01'; N=1024
++c=read(d+'_diff_1k.jpg',N)**2.2; n=read(d+'_nor_gl_1k.jpg',N); ao=read(d+'_arm_1k.jpg',N)[...,0]; l=c@[.3,.6,.1]; cloth=np.clip((l-.16)/.14,0,1); mean=l[cloth>.9].mean()
++ink=(np.array([0x94,0x4a,0x33])/255.)**2.2; c=c*(1-cloth)[...,None]*1.5+(ink*((l/mean)**1.6)[...,None])*cloth[...,None]; c=c*(ao**1.2*relief(n,1.1))[...,None]
++out['bergere']=shape(chair,c**(1/2.2)); s=chair['at']; print('bergère',s.min(0).round(3),s.max(0).round(3),len(chair['ix'])//3,'triangles')
++# Le cadre simple « fancy_picture_frame_01 », et la vraie toile qu'il porte.
++g,(frame,canvas)=load('fancy_picture_frame_01'); d='apercu/salon/ph/fancy_picture_frame_01/textures/fancy_picture_frame_01'
++c=read(d+'_diff_1k.jpg',512)**2.2; n=read(d+'_nor_gl_1k.jpg',512); l=(c@[.3,.6,.1])[...,None]; c=l*np.array([1.25,.86,.42])*.95*relief(n,1.2)[...,None]
++a=canvas['at']; out['cadre']=dict(shape(frame,np.clip(c,0,1)**(1/2.2)),opening=[a[:,0].min(),a[:,1].min(),a[:,0].max(),a[:,1].max(),a[0,2]])
++P=sys.argv[1]
++def toile(im,box,ratio,wide,gain=1.,rich=1.):
++    im=im.convert('RGB').crop(box); w,h=im.size
++    if w/h>ratio: m=(w-h*ratio)/2; im=im.crop((m,0,w-m,h))
++    else: m=(h-w/ratio)/2; im=im.crop((0,m,w,h-m))
++    im=im.resize((wide,round(wide/ratio)),Image.LANCZOS); a=np.asarray(im)/255.; l=a@[.3,.6,.1]; a=np.clip((l[...,None]+(a-l[...,None])*rich-.5)*gain+.5,0,1); im=Image.fromarray((a*255).astype(np.uint8))
++    w,h=im.size; k=min(w,h); chip=im.crop(((w-k)//2,(h-k)//3,(w-k)//2+k,(h-k)//3+k)).resize((112,112),Image.LANCZOS); return dict(image=webp(im,80),chip=webp(chip,76))
++LARGE,HAUT=1.347,.784; lot=lambda k: Image.open(f'{P}/painting-{k}.jpg'); bas,droite=(5,5,507,402),(5,5,402,507)
++own=Image.open(d+'_canvas_diff_1k.jpg'); w,h=own.size; u=canvas['uv']; town=Image.open('apercu/salon/ph/fancy_picture_frame_02/textures/fancy_picture_frame_02_canvas_diff_1k.jpg'); _,(_,c2)=load('fancy_picture_frame_02'); u2=c2['uv']; box=lambda u,w,h: (u[:,0].min()*w+6,u[:,1].min()*h+6,u[:,0].max()*w-6,u[:,1].max()*h-6)
++out['toiles']=dict(
++ vallee=toile(lot('35'),bas,LARGE,512),cascade=toile(lot('36'),bas,LARGE,512),campagne=toile(own,box(u,w,h),LARGE,680,1.05,1.15),moulin=toile(lot('38'),bas,LARGE,512),tempete=toile(lot('02'),bas,LARGE,512),cavaliers=toile(lot('16'),bas,LARGE,512),chateau=toile(lot('01'),bas,LARGE,512),
++ navire=toile(lot('32'),droite,HAUT,440),gorge=toile(lot('39'),droite,HAUT,440),ville=toile(town,box(u2,*town.size),HAUT,480,1.25,1.35),cathedrale=toile(lot('37'),droite,HAUT,440),dame=toile(lot('20'),droite,HAUT,440),vieillard=toile(lot('21'),droite,HAUT,440),enfant=toile(lot('22'),droite,HAUT,440))
++json.dump(out,open('apercu/salon/baked/skins.json','w')); print({k:len(v['image'])//1000 for k,v in out['toiles'].items()},'Ko ; en tout',len(json.dumps(out))//1000)
 diff --git a/apercu/salon/build.mjs b/apercu/salon/build.mjs
 new file mode 100644
-index 0000000..3d79ee9
+index 0000000..e19185e
 --- /dev/null
 +++ b/apercu/salon/build.mjs
 @@ -0,0 +1,42 @@
@@ -1019,16 +1244,16 @@ index 0000000..3d79ee9
 +chess.js, https://github.com/jhlywa/chess.js :
 +${chess}
 +${player}
-+Meubles (cheminée, fauteuil de lecture, buffet, petite commode, guéridon, plantes, poignée de porte) : « LowPoly House Interior Pack », de Quaternius,
++Meubles (cheminée, buffet, petite commode, guéridon, plantes, poignée de porte) : « LowPoly House Interior Pack », de Quaternius,
 +https://opengameart.org/content/lowpoly-house-interior-pack, sous CC0 1.0, recolorés :
 +https://creativecommons.org/publicdomain/zero/1.0/
-+Fauteuils, table, coussins, cadre doré et sa vue de ville, écorce des bûches : « GreenChair_01 », « round_wooden_table_01 »,
-+« throw_pillows_01 », « fancy_picture_frame_02 » et « bark_brown_01 », de Poly Haven, https://polyhaven.com, sous CC0 1.0, allégés,
-+reteints et remis à cette taille.
-+Les deux autres toiles, un navire de Willem van de Velde le Jeune et une gorge de Caspar David Friedrich, sont dans le domaine public ;
-+leurs images viennent de « 30 Authentic Medieval (or at least Old) Paintings », de eleazzaar, sous CC0 1.0 :
-+https://opengameart.org/content/30-authentic-medieval-or-least-old-paintings
-+Les murs, la porte, l'horloge, la console, la banquette, les livres, les bûches, les flammes, le chat, les bougies, les lampes, le tapis, les autres tableaux et leur lumière sont faits pour cette page.
++Fauteuils, table, bergère, coussins et leurs tissus, cadres dorés, deux de leurs toiles, tête du chat, écorce des bûches : « GreenChair_01 »,
++« round_wooden_table_01 », « ArmChair_01 », « throw_pillows_01 », « sofa_03 », « fancy_picture_frame_01 », « fancy_picture_frame_02 »,
++« concrete_cat_statue » et « bark_brown_01 », de Poly Haven, https://polyhaven.com, sous CC0 1.0, allégés, reteints et remis à cette taille.
++Les douze autres toiles sont dans le domaine public (Patinir, Bierstadt, Bossuet, Bogolioubov, Vasnetsov, van de Velde, Friedrich, Dommersen,
++Raeburn, Répine, Kobilca, et une gravure de 1895) ; leurs images viennent de « 30 Authentic Medieval (or at least Old) Paintings », de
++eleazzaar, sous CC0 1.0 : https://opengameart.org/content/30-authentic-medieval-or-least-old-paintings
++Les murs, la porte, l'horloge, la banquette, les livres, les bûches, les flammes, le corps et le pelage du chat, les bougies, les lampes, le tapis et leur lumière sont faits pour cette page.
 +-->`.replaceAll(/--(?!>$)/g, (dashes, at) => (at === 2 ? dashes : '- -'));
 +const code = chunk.code.replaceAll('</script', '<\\/script').replaceAll('<!--', '<\\!--');
 +const html = readFileSync(`${here}page.html`, 'utf8')
@@ -1073,7 +1298,7 @@ index 0000000..eac2e0b
 +} finally { await browser.close(); await server.close(); }
 diff --git a/apercu/salon/cat.html b/apercu/salon/cat.html
 new file mode 100644
-index 0000000..4c9f51b
+index 0000000..4d66c4e
 --- /dev/null
 +++ b/apercu/salon/cat.html
 @@ -0,0 +1,18 @@
@@ -1086,7 +1311,7 @@ index 0000000..4c9f51b
 +// Une lumière de lampe, d'en haut à gauche, pour juger la forme avant de cuire.
 +const light = new Uint8Array(3 * cat.count), fire = new Uint8Array(cat.count), way = new T.Vector3(-0.5, 0.75, 0.45).normalize();
 +for (let i = 0; i < cat.count; i += 1) { const n = new T.Vector3().fromArray(cat.normal, 3 * i); const v = 0.22 + 0.16 * n.y + 0.85 * Math.max(0, n.dot(way)) ; light.set([1, 0.93, 0.82].map((k) => 255 * Math.sqrt(Math.min(1, Math.max(0.02, v * k) / 4))), 3 * i); }
-+const mesh = createCat({ flame: { value: 0 }, ember: { value: new T.Vector3() }, lamps: { value: 1 }, fade: { value: 1 } }, new T.BufferAttribute(light, 3, true), new T.BufferAttribute(fire, 1, true));
++const mesh = createCat({ flame: { value: 0 }, ember: { value: new T.Vector3() }, lamps: { value: 1 }, fade: { value: 1 } }, new T.Vector3(-0.5, 0.9, 0.3), new T.BufferAttribute(light, 3, true), new T.BufferAttribute(fire, 1, true));
 +await catReady();
 +window.shoot = (views, w, h) => {
 +  r.setSize(w, h, false); const sheet = document.createElement('canvas'), cols = Math.min(3, views.length); sheet.width = w * cols; sheet.height = h * Math.ceil(views.length / cols); const ink = sheet.getContext('2d');
@@ -1116,17 +1341,17 @@ index 0000000..43ad009
 +} finally { await browser.close(); await server.close(); }
 diff --git a/apercu/salon/check.mjs b/apercu/salon/check.mjs
 new file mode 100644
-index 0000000..849ffa3
+index 0000000..eb41eca
 --- /dev/null
 +++ b/apercu/salon/check.mjs
-@@ -0,0 +1,80 @@
+@@ -0,0 +1,101 @@
 +// Ouvre la page construite comme un téléphone et comme un ordinateur, touche chaque bouton, tourne au doigt, et photographie :
-+// node apercu/salon/check.mjs page.html dossier
++// node apercu/salon/check.mjs page.html dossier [telephone|ordinateur] [vues|murs|coussins|vie] ; chaque part peut tourner à côté des autres.
 +import { mkdirSync, readFileSync } from 'node:fs';
 +import { createServer } from 'node:http';
 +import { devices } from 'playwright-core';
 +import { launchChromium } from '../../scripts/chromium.ts';
-+const [file, out, only] = process.argv.slice(2);
++const [file, out, only, part] = process.argv.slice(2);
 +mkdirSync(out, { recursive: true });
 +// Servie seule, sous une politique aussi stricte que celle d'un artefact : tout ce qu'elle irait chercher échouerait.
 +const asked = [];
@@ -1139,7 +1364,9 @@ index 0000000..849ffa3
 +}).listen(0);
 +const url = `http://127.0.0.1:${server.address().port}/`;
 +const browser = await launchChromium();
-+const sizes = { telephone: devices['Pixel 7'], ordinateur: { viewport: { width: 1280, height: 720 } } };
++// Un demi-point par point : le rendu logiciel est lent, et l'image se juge sur les planches de `shots.mjs`.
++const sizes = { telephone: { ...devices['Pixel 7'], deviceScaleFactor: 0.5 }, ordinateur: { viewport: { width: 1280, height: 720 }, deviceScaleFactor: 0.5 } };
++const does = (what) => !part || part === what;
 +let faults = 0;
 +try {
 +  for (const [name, device] of Object.entries(sizes)) {
@@ -1154,7 +1381,7 @@ index 0000000..849ffa3
 +    await page.waitForSelector('body[data-ready="1"]', { timeout: 90000 });
 +    console.log(name, 'prête en', Date.now() - began, 'ms ; titre :', await page.title(), '; image', await page.$eval('#stage', (s) => `${s.clientWidth}×${s.clientHeight} sur ${innerWidth}×${innerHeight}`));
 +    const buttons = await page.$$eval('button', (all) => all.map((b) => { const { width, height } = b.getBoundingClientRect(); return { text: b.textContent, width, height, cut: b.scrollWidth > b.clientWidth + 1 || b.scrollHeight > b.clientHeight + 1 }; }));
-+    for (const { text, width, height, cut } of buttons) if (width < 44 || height < 44 || cut) fault('bouton', text, width, height, cut ? 'coupé' : '');
++    for (const { text, width, height, cut } of buttons) if (!width && name === 'ordinateur') continue; else if (width < 44 || height < 44 || cut) fault('bouton', text, width, height, cut ? 'coupé' : '');
 +    const shot = (what) => page.screenshot({ path: `${out}/${name}-${what}.png` });
 +    const texts = (id) => page.$$eval(`#${id} button`, (all) => all.map((b) => b.textContent));
 +    const button = (id, text) => page.locator(`#${id}`).getByRole('button', { name: text, exact: true });
@@ -1164,20 +1391,39 @@ index 0000000..849ffa3
 +      if (await button(id, text).getAttribute('aria-pressed') !== 'true') fault('sans effet', id, text);
 +      if ((await page.$$(`#${id} button[aria-pressed="true"]`)).length !== 1) fault('plusieurs choix', id);
 +    };
-+    for (const text of await texts('views')) { await press('views', text, 2600); await shot(`vue-${text}`); }
-+    await press('views', 'Feu', 2600);
-+    for (const text of await texts('blazes')) { await press('blazes', text, 900); await shot(`feu-${text}`); }
-+    // D'ici, ni le tableau ni les coussins ne se voient : les choisir emmène là où on les voit.
-+    for (const text of await texts('paintings')) {
-+      await press('views', 'Feu', 1400); await press('paintings', text, 2000); await shot(`tableau-${text}`);
-+      if (await button('views', 'Coin').getAttribute('aria-pressed') !== 'true') fault('choisir le tableau n’emmène pas au coin', text);
++    const tab = (which) => page.locator(`#tabs [data-tab="${which}"]`).click();
++    const phone = name === 'telephone';
++    const height = () => page.$eval('#stage', (stage) => stage.clientHeight);
++    const before_ = await height();
++    if (does('vues')) for (const text of await texts('views')) { await press('views', text, 2000); await shot(`vue-${text}`); }
++    if (does('murs')) {
++    // À l'ordinateur, tout est déjà là : il n'y a pas d'onglet.
++    if (phone) await tab('walls');
++    if (await height() !== before_) fault('la scène change de taille avec l’onglet');
++    for (const place of await texts('places')) {
++      await press('places', place, 1600);
++      const seen = new Set();
++      for (const text of await texts('paintings')) {
++        await button('paintings', text).dispatchEvent('click'); await page.waitForTimeout(60); if (await button('paintings', text).getAttribute('aria-pressed') !== 'true') fault('sans effet', text);
++        seen.add(await page.evaluate((label) => { const wall = { Cheminée: 'west', Buffet: 'south', Lecture: 'north', Coin: 'east' }[label]; return window.apercu.salon.meshes.find(({ kind, side }) => kind === 'canvas' && side === wall).mesh.material.map.uuid; }, place));
++        if (!(await page.$eval('#title', (p) => p.textContent && p.scrollWidth <= p.clientWidth + 1))) fault('titre vide ou coupé', place, text);
++      }
++      if (seen.size !== 7) fault('toiles', place, seen.size);
++      await shot(`mur-${place}`);
 +    }
-+    for (const text of ['Sans', 'Avec']) {
-+      await press('views', 'Chat', 1400); await press('cushions', text, 2000); await shot(`coussins-${text}`);
-+      if (await button('views', 'Loin').getAttribute('aria-pressed') !== 'true') fault('choisir les coussins n’y emmène pas', text);
-+      const seen = await page.evaluate(() => { const seat = window.apercu.scene.getObjectByName('black-seat'); return ['pillow', 'chair', 'bare-chair'].map((name) => seat.getObjectByName(name).visible).join(); });
-+      if (seen !== (text === 'Avec' ? 'true,true,false' : 'false,false,true')) fault('coussins', text, seen);
 +    }
++    if (does('coussins')) {
++    if (phone) await tab('cushions'); else await press('views', 'Profil', 1600);
++    await page.waitForTimeout(phone ? 1500 : 0);
++    for (const text of await texts('cloths')) { await press('cloths', text, 100); }
++    for (const text of await texts('poses')) {
++      await press('poses', text, 900); await shot(`coussins-${text}`);
++      const seen = await page.evaluate(() => window.apercu.scene.getObjectByName('black-seat').children.filter(({ visible, name }) => visible && /pillow|chair/.test(name)).map(({ name }) => name).sort().join());
++      const due = { Droit: 'chair,pillow-droit', Pointe: 'chair,pillow-losange', Reins: 'chair,pillow-reins', Deux: 'chair,pillow-deux', Sans: 'bare-chair' }[text];
++      if (seen !== due) fault('coussins', text, seen);
++    }
++    }
++    if (!does('vie')) { await context.close(); continue; }
 +    // Le chat respire, sans hâte.
 +    const breath = await page.evaluate(async () => { const { cat } = window.apercu.salon; const seen = []; for (let k = 0; k < 45; k += 1) { seen.push(cat.material.uniforms.swell.value); await new Promise((done) => setTimeout(done, 90)); } return [Math.min(...seen), Math.max(...seen)]; });
 +    if (breath[0] > 0.0005 || breath[1] < 0.003) fault('le chat ne respire pas', JSON.stringify(breath));
@@ -1241,16 +1487,16 @@ index 0000000..8c77f33
 +} finally { await browser.close(); server.close(); }
 diff --git a/apercu/salon/page.html b/apercu/salon/page.html
 new file mode 100644
-index 0000000..557655a
+index 0000000..12f4d69
 --- /dev/null
 +++ b/apercu/salon/page.html
-@@ -0,0 +1,54 @@
+@@ -0,0 +1,67 @@
 +<!doctype html>
 +<html lang="fr">
 +<head>
 +<meta charset="utf-8">
 +<title>Le salon</title>
-+<meta name="claude:search" content="Aperçu en 3D d’un petit salon vert où deux mannequins assis à une table jouent une partie d’échecs à la main, le soir. On y compare trois feux de cheminée, trois tableaux et les fauteuils avec ou sans coussin ; un chat dort dans l’angle, et une horloge à balancier donne l’heure. Sept boutons changent la vue, et on tourne autour de la table en glissant.">
++<meta name="claude:search" content="Aperçu en 3D d’un petit salon vert où deux mannequins assis à une table jouent une partie d’échecs à la main, le soir. On y choisit la toile de quatre tableaux, et les coussins où les joueurs s’adossent ; un chat dort dans une bergère, et une horloge à balancier donne l’heure. Huit boutons changent la vue, et on tourne autour de la table en glissant.">
 +<meta name="viewport" content="width=device-width, initial-scale=1">
 +<!--LICENCES-->
 +<style>
@@ -1265,22 +1511,35 @@ index 0000000..557655a
 +#stage::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: radial-gradient(ellipse 80% 75% at 50% 55%, transparent 60%, rgb(8 5 2 / .32)); }
 +#note { position: absolute; inset: 0; margin: auto; height: fit-content; text-align: center; color: var(--soft); padding: 24px; pointer-events: none; }
 +body[data-ready="1"] #note { display: none; }
-+#panel { flex: none; background: var(--panel); padding: 10px 10px calc(10px + env(safe-area-inset-bottom)); display: grid; gap: 7px; }
-+button { font: inherit; color: inherit; min-height: 48px; border-radius: 10px; border: 1px solid var(--line); background: var(--key); padding: 5px 6px; cursor: pointer; line-height: 1.15; }
-+button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-+.row { display: grid; grid-template-columns: 4.7em 1fr; align-items: center; gap: 8px; }
-+.row > span { color: var(--soft); font-size: 13px; }
-+.row > div { display: grid; grid-auto-columns: minmax(0, 1fr); grid-auto-flow: column; gap: 6px; }
++#panel { flex: none; background: var(--panel); padding: 8px 10px calc(10px + env(safe-area-inset-bottom)); display: grid; gap: 8px; }
++button { font: inherit; color: inherit; min-height: 44px; min-width: 0; border-radius: 10px; border: 1px solid var(--line); background: var(--key); padding: 5px 4px; cursor: pointer; line-height: 1.15; font-size: 13.5px; }
++button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 +button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on); font-weight: 600; }
-+.row button { font-size: 13.5px; min-height: 44px; }
-+#views { gap: 4px; grid-auto-flow: row; grid-template-columns: repeat(4, 1fr); }
-+#views button { background: none; color: var(--soft); font-size: 13px; padding: 5px 0; }
-+#views button[aria-pressed="true"] { border-color: var(--accent); color: var(--ink); font-weight: 400; }
++#tabs { display: grid; grid-template-columns: repeat(3, 1fr); border-bottom: 1px solid var(--line); }
++#tabs button { background: none; border: 0; border-radius: 0; color: var(--soft); font-size: 14.5px; border-bottom: 2px solid transparent; }
++#tabs button[aria-pressed="true"] { color: var(--ink); border-bottom-color: var(--accent); font-weight: 600; }
++/* Les trois onglets ont la même hauteur : la scène ne change pas de taille quand on passe de l'un à l'autre. */
++#panel section { grid-area: 2 / 1; display: grid; gap: 6px; align-content: start; visibility: hidden; min-width: 0; }
++#panel[data-open="sights"] #sights, #panel[data-open="walls"] #walls, #panel[data-open="cushions"] #cushions { visibility: visible; }
++h2 { display: none; margin: 0; font-size: 13px; font-weight: 600; color: var(--soft); }
++#views { display: grid; gap: 6px; grid-template-columns: repeat(4, minmax(0, 1fr)); }
++#places, #poses { display: grid; gap: 6px; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
++.chips { display: grid; gap: 6px; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); transition: opacity .2s; }
++.chips.off { opacity: .45; }
++.chips button { aspect-ratio: 1; padding: 0; background: var(--key) center / cover; border: 1px solid var(--line); max-height: 58px; width: 100%; }
++.chips button[aria-pressed="true"] { border: 2px solid var(--accent); box-shadow: inset 0 0 0 2px var(--panel); }
++.chips span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
++#panel p { margin: 0; color: var(--soft); font-size: 13px; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 +@media (min-width: 760px), (max-height: 460px) and (min-width: 560px) {
 +  body { flex-direction: row; }
-+  #panel { width: 272px; align-content: safe center; padding: 16px; gap: 14px; overflow: auto; }
-+  .row { grid-template-columns: 1fr; gap: 5px; }
-+  #views { grid-template-columns: 1fr 1fr 1fr; }
++  #panel { width: 292px; align-content: safe center; padding: 16px; gap: 22px; overflow: auto; }
++  #tabs { display: none; }
++  h2 { display: block; }
++  #panel section { grid-area: auto; visibility: visible; }
++  #places, #chips { grid-auto-flow: row; grid-template-columns: 1fr 1fr; }
++  .chips { grid-auto-flow: row; grid-template-columns: repeat(4, minmax(0, 1fr)); }
++  .chips button { max-height: none; }
++  #panel p { text-align: left; white-space: normal; }
 +}
 +@media (prefers-reduced-motion: reduce) { canvas { transition: none; } }
 +</style>
@@ -1290,11 +1549,11 @@ index 0000000..557655a
 +  <canvas aria-label="Deux joueurs d’échecs à table dans un salon, en 3D : glisser pour tourner autour"></canvas>
 +  <p id="note">Le salon se prépare…</p>
 +</div>
-+<div id="panel">
-+  <div class="row" id="fire"><span>Feu</span><div id="blazes" role="group" aria-label="Feu"></div></div>
-+  <div class="row"><span>Tableau</span><div id="paintings" role="group" aria-label="Tableau"></div></div>
-+  <div class="row"><span>Coussins</span><div id="cushions" role="group" aria-label="Coussins"></div></div>
-+  <div class="row"><span>Vue</span><div id="views" role="group" aria-label="Vue"></div></div>
++<div id="panel" data-open="sights">
++  <div id="tabs" role="group" aria-label="Commandes"><button type="button" data-tab="sights">Vues</button><button type="button" data-tab="walls">Tableaux</button><button type="button" data-tab="cushions">Coussins</button></div>
++  <section id="sights"><h2>Vues</h2><div id="views" role="group" aria-label="Vue"></div></section>
++  <section id="walls"><h2>Tableaux</h2><div id="places" role="group" aria-label="Mur"></div><div id="paintings" class="chips" role="group" aria-label="Toile"></div><p id="title"></p></section>
++  <section id="cushions"><h2>Coussins</h2><div id="poses" role="group" aria-label="Pose des coussins"></div><div id="cloths" class="chips" role="group" aria-label="Tissu"></div><p id="cloth"></p></section>
 +</div>
 +<!--CODE-->
 +</body>
@@ -1436,18 +1695,20 @@ index 0000000..8ddabb2
 +}
 diff --git a/apercu/salon/src/cat.ts b/apercu/salon/src/cat.ts
 new file mode 100644
-index 0000000..e09c504
+index 0000000..aa3eab5
 --- /dev/null
 +++ b/apercu/salon/src/cat.ts
-@@ -0,0 +1,87 @@
+@@ -0,0 +1,128 @@
 +// Le chat endormi : sa peau, puis son poil en couches minces l'une sur l'autre, où chaque brin s'affine jusqu'à sa pointe.
 +// Sa forme et sa couleur viennent de `bake/cat.py`, sa lumière est cuite avec la pièce.
-+import { BufferAttribute, InstancedBufferGeometry, Mesh, ShaderMaterial, SRGBColorSpace, TextureLoader, type Texture } from 'three';
++import { BufferAttribute, BufferGeometry, type Camera, DoubleSide, InstancedBufferGeometry, Mesh, ShaderMaterial, SRGBColorSpace, TextureLoader, type Texture, Vector3 } from 'three';
 +import made from '../baked/cat.json';
 +import { bytesOf } from './bytes';
 +
-+/** Le nombre de couches de poil, la peau comprise. */
-+const LAYERS = 18;
++/** Le nombre de couches de poil, la peau comprise : de près, et de loin, où elles se confondent. */
++const LAYERS = { near: 26, far: 10, beyond: 2.3 };
++/** D'un brin à l'autre, et d'une mèche à l'autre, en mètres ; et la longueur du plus long poil. */
++const [STRAND, LOCK, LONGEST] = [0.00115, 0.0085, 0.015];
 +/** Le temps d'une respiration, en secondes : celle d'un chat qui dort profondément. */
 +const BREATH = 3.4;
 +
@@ -1457,82 +1718,121 @@ index 0000000..e09c504
 +  uv: new Float32Array(bytesOf(made.uv)), index: new Uint16Array(bytesOf(made.index)),
 +};
 +
++const DISSOLVE = 'if (fade < 1.0 && fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715)))) >= fade) discard;';
 +const SHADER = {
 +  vertexShader: `
 +    attribute vec3 light; attribute float fire; attribute vec3 flow; attribute vec2 hair;
-+    uniform float flame, lamps, swell; uniform vec3 ember; varying vec3 vLight; varying vec2 vUv; varying float vHigh, vRim, vLong;
++    uniform float flame, lamps, swell, layers; uniform vec3 ember; varying vec3 vLight, vAt, vAlong; varying vec2 vUv; varying float vHigh, vRim, vLong;
 +    void main() {
-+      float high = float(gl_InstanceID) / float(LAYERS - 1);
++      float high = float(gl_InstanceID) / (layers - 1.0);
 +      vec3 to = normalize(normal), at = position + to * hair.y * swell;
 +      // Chaque brin sort de la peau, puis se couche dans le sens du poil.
-+      at += (to * high * (1.0 - 0.38 * high) + flow * (0.35 * high + 0.75 * high * high)) * hair.x * 0.012;
++      at += (to * high * (1.0 - 0.42 * high) + flow * (0.30 * high + 0.80 * high * high)) * hair.x * LONGEST;
 +      vec4 p = modelMatrix * vec4(at, 1.0);
 +      vLight = 4.8 * (light * light * lamps + fire * fire * flame * ember);
-+      vHigh = high; vUv = uv; vLong = hair.x;
++      vHigh = high; vUv = uv; vLong = hair.x; vAt = p.xyz;
++      vAlong = mat3(modelMatrix) * (to * (1.0 - 0.84 * high) + flow * (0.30 + 1.60 * high));
 +      vRim = pow(1.0 - abs(dot(normalize(mat3(modelMatrix) * to), normalize(cameraPosition - p.xyz))), 2.0);
 +      gl_Position = projectionMatrix * viewMatrix * p;
 +    }`,
 +  fragmentShader: `
-+    uniform sampler2D map; uniform float fade; varying vec3 vLight; varying vec2 vUv; varying float vHigh, vRim, vLong;
-+    float hash(vec2 p) { vec3 q = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973)); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
++    uniform sampler2D map, marks; uniform float fade, lamps; uniform vec3 lamp; varying vec3 vLight, vAt, vAlong; varying vec2 vUv; varying float vHigh, vRim, vLong;
++    vec3 hash(vec2 p) { vec3 q = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973)); q += dot(q, q.yxz + 33.33); return fract((q.xxy + q.yzz) * q.zyx); }
 +    void main() {
-+      if (fade < 1.0 && fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715)))) >= fade) discard;
-+      vec2 cell = vUv * 350.0, id = floor(cell);
-+      float tall = 0.35 + 0.65 * hash(id), tone = hash(id + 91.0);
-+      vec2 off = fract(cell) - 0.5 - 0.35 * (vec2(hash(id + 17.0), hash(id + 53.0)) - 0.5);
-+      if (vHigh > 0.0 && length(off) > 0.62 * (1.0 - vHigh / tall)) discard;
-+      vec3 ink = texture2D(map, vUv).rgb;
++      ${DISSOLVE}
++      // Les brins d'une mèche se rejoignent vers leur pointe.
++      vec2 spread = vUv * WIDE / LOCK, near = vec2(0.0); float least = 9.0; vec3 lock = vec3(0.5);
++      for (int i = -1; i < 2; i += 1) for (int j = -1; j < 2; j += 1) { vec2 at = floor(spread) + vec2(i, j); vec3 h = hash(at + 7.0); vec2 to = at + 0.15 + 0.7 * h.xy - spread; float far = dot(to, to); if (far < least) { least = far; near = to; lock = h; } }
++      vec2 root = vUv - near * (LOCK / WIDE) * 0.55 * vHigh * vHigh;
++      vec2 cell = root * WIDE / STRAND, id = floor(cell);
++      vec3 die = hash(id);
++      // Plus fins qu'un point, les brins se fondent en leur moyenne au lieu de scintiller.
++      vec2 step_ = fwidth(vUv) * WIDE / STRAND; float fine = 1.0 - smoothstep(0.35, 1.1, max(step_.x, step_.y)); die = mix(vec3(0.5), die, 0.25 + 0.75 * fine);
++      float tall = (0.45 + 0.55 * die.x) * (0.72 + 0.38 * lock.z), bare = texture2D(marks, root).g;
++      vec2 off = fract(cell) - 0.5 - 0.34 * (die.yz - 0.5);
++      float wide = 0.68 * sqrt(max(0.0, 1.0 - vHigh / tall));
++      float cover = vHigh == 0.0 ? 1.0 : mix(min(1.0, 2.6 * wide * wide), smoothstep(wide + 0.16, wide - 0.16, length(off)), fine) * step(vHigh, tall) * (1.0 - step(0.5, bare));
++      if (cover < 0.08) discard;
++      vec3 ink = texture2D(map, root).rgb;
++      // Un brin est clair ou sombre ; un clair est gris au pied, doré plus haut, et souvent sombre à la pointe.
++      float mark = texture2D(marks, root).r, dark = mix(mark, smoothstep(-0.16, 0.16, mark - 0.08 - 0.84 * mix(hash(id + 91.0).x, lock.y, 0.35)), 0.3 + 0.7 * fine), up = vHigh / tall, white = smoothstep(0.30, 0.62, ink.b);
++      vec3 pale = ink * mix(mix(vec3(0.62, 0.60, 0.60), vec3(1.14, 1.08, 1.0), smoothstep(0.25, 0.7, up)), vec3(0.95), white);
++      pale *= 1.0 - 0.55 * (1.0 - white) * smoothstep(0.78, 0.95, up) * step(0.55, die.z);
++      vec3 tone = mix(pale, vec3(0.030, 0.021, 0.015) * (1.0 + 0.5 * up), dark * (1.0 - bare));
 +      // Au pied des brins, l'ombre des autres ; à leur pointe, la lumière, et un peu plus à contre-jour.
-+      float deep = mix(1.0, mix(0.42, 1.2, smoothstep(0.0, 0.85, vHigh)), smoothstep(0.02, 0.3, vLong));
-+      gl_FragColor = vec4(ink * vLight * deep * (0.9 + 0.2 * tone) * (1.0 + 0.7 * vRim * vHigh), 1.0);
++      float deep = mix(1.0, mix(0.34, 1.18, smoothstep(0.0, 0.9, vHigh)), smoothstep(0.02, 0.3, vLong) * (1.0 - bare));
++      vec3 color = tone * vLight * deep * (0.78 + 0.18 * die.y + 0.28 * lock.x) * (1.0 + 0.8 * vRim * vHigh) * mix(0.74, 1.0, fine);
++      // Le reflet court en travers des brins, comme sur un vrai pelage.
++      vec3 along = normalize(vAlong), between = normalize(normalize(lamp - vAt) + normalize(cameraPosition - vAt));
++      float across = dot(along, between); color += vLight * 0.034 * vHigh * (1.0 - bare) * pow(max(0.0, 1.0 - across * across), 24.0) * (0.6 + 0.8 * die.y);
++      gl_FragColor = vec4(color, cover);
 +      #include <tonemapping_fragment>
 +      #include <colorspace_fragment>
 +    }`,
 +};
++/** Une moustache est trop fine pour avoir sa lumière cuite : elle prend celle du museau. */
++const WHISKERS = {
++  vertexShader: 'void main() { gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
++  fragmentShader: `uniform vec3 ember, light; uniform float flame, lamps, fade, fire; void main() { ${DISSOLVE} gl_FragColor = vec4(0.62 * 4.8 * (light * light * lamps + fire * fire * flame * ember), 1.0);\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n }`,
++};
 +
 +type Values = Record<string, { value: unknown }>;
-+/** Ce qui éclaire la pièce, partagé avec elle : `flame`, `ember`, `lamps`, et l'effacement de son côté. */
-+export function createCat(shared: Values, light: BufferAttribute, fire: BufferAttribute): Mesh<InstancedBufferGeometry, ShaderMaterial> {
++/** Ce qui éclaire la pièce, partagé avec elle : `flame`, `ember`, `lamps`, et l'effacement de son côté ; `lamp`, où est la lampe la plus proche. */
++export function createCat(shared: Values, lamp: Vector3, light: BufferAttribute, fire: BufferAttribute): Mesh<InstancedBufferGeometry, ShaderMaterial> {
 +  const geometry = new InstancedBufferGeometry();
-+  geometry.instanceCount = LAYERS;
++  geometry.instanceCount = LAYERS.near;
 +  for (const [name, values, size] of [['position', cat.position, 3], ['normal', cat.normal, 3], ['uv', cat.uv, 2]] as const) geometry.setAttribute(name, new BufferAttribute(values, size));
 +  geometry.setAttribute('flow', new BufferAttribute(new Int8Array(bytesOf(made.flow)), 3, true));
 +  geometry.setAttribute('hair', new BufferAttribute(new Uint8Array(bytesOf(made.hair)), 2, true));
 +  geometry.setAttribute('light', light);
 +  geometry.setAttribute('fire', fire);
 +  geometry.setIndex(new BufferAttribute(cat.index, 1));
-+  const map = image(made.map);
-+  const mesh = new Mesh(geometry, new ShaderMaterial({ ...SHADER, defines: { LAYERS }, uniforms: { ...shared, swell: { value: 0 }, map: { value: map } } }));
++  const defines = Object.fromEntries(Object.entries({ STRAND, LOCK, LONGEST, WIDE: made.wide }).map(([name, value]) => [name, value.toFixed(5)]));
++  const material = new ShaderMaterial({ ...SHADER, defines, uniforms: { ...shared, lamp: { value: lamp }, swell: { value: 0 }, layers: { value: LAYERS.near }, map: { value: image(made.map, true) }, marks: { value: image(made.marks) } } });
++  material.alphaToCoverage = true;
++  const mesh = new Mesh(geometry, material);
 +  mesh.name = 'cat';
 +  // Le poil dépasse un peu de la peau : sans cette marge, le chat disparaîtrait au bord de l'image.
 +  geometry.computeBoundingSphere();
 +  geometry.boundingSphere!.radius += 0.02;
++  const fine = new BufferGeometry();
++  fine.setAttribute('position', new BufferAttribute(new Float32Array(bytesOf(made.whiskers.position)), 3));
++  fine.setIndex(new BufferAttribute(new Uint16Array(bytesOf(made.whiskers.index)), 1));
++  const at = made.muzzle;
++  const whiskers = new Mesh(fine, new ShaderMaterial({ ...WHISKERS, side: DoubleSide, uniforms: { ...shared, light: { value: new Vector3(light.getX(at), light.getY(at), light.getZ(at)) }, fire: { value: fire.getX(at) } } }));
++  whiskers.name = 'whiskers';
++  mesh.add(whiskers);
 +  return mesh;
 +}
 +
 +const waits: Promise<unknown>[] = [];
 +/** À attendre avant la première image. */
 +export const catReady = (): Promise<unknown> => Promise.all(waits);
-+function image(text: string): Texture {
++function image(text: string, colored = false): Texture {
 +  let texture!: Texture;
 +  waits.push(new Promise((done, fail) => { texture = new TextureLoader().load(text, done, undefined, fail); }));
 +  texture.flipY = false;
-+  texture.colorSpace = SRGBColorSpace;
++  if (colored) texture.colorSpace = SRGBColorSpace;
 +  return texture;
 +}
 +
 +/** Il inspire un peu plus vite qu'il ne souffle, puis s'arrête un instant. */
-+export function breathe(mesh: Mesh<InstancedBufferGeometry, ShaderMaterial>, time: number): void {
++export function breathe(mesh: Mesh<InstancedBufferGeometry, ShaderMaterial>, time: number, camera?: Camera): void {
 +  const at = (time / BREATH) % 1;
 +  const full = at < 0.4 ? Math.sin((at / 0.4) * Math.PI / 2) ** 2 : at < 0.88 ? Math.cos(((at - 0.4) / 0.48) * Math.PI / 2) ** 2 : 0;
 +  mesh.material.uniforms.swell!.value = 0.0045 * full;
++  const layers = camera && camera.position.distanceTo(mesh.position) > LAYERS.beyond ? LAYERS.far : LAYERS.near;
++  mesh.geometry.instanceCount = layers;
++  mesh.material.uniforms.layers!.value = layers;
++  // De loin, une moustache plus fine qu'un point ne ferait que scintiller.
++  mesh.children[0]!.visible = layers === LAYERS.near;
 +}
 diff --git a/apercu/salon/src/decor.ts b/apercu/salon/src/decor.ts
 new file mode 100644
-index 0000000..b039911
+index 0000000..319834d
 --- /dev/null
 +++ b/apercu/salon/src/decor.ts
-@@ -0,0 +1,568 @@
+@@ -0,0 +1,536 @@
 +// Monte le salon cuit : ses masses, ses images, sa lampe, son feu. Rien ne s'y éclaire en direct, sauf la table et les joueurs.
 +import {
 +  AdditiveBlending, BufferAttribute, BufferGeometry, type Camera, CanvasTexture, Color, CylinderGeometry, DoubleSide, Group, LatheGeometry, type Material, MathUtils, Mesh, MeshBasicMaterial, MeshStandardMaterial,
@@ -1541,10 +1841,11 @@ index 0000000..b039911
 +} from 'three';
 +import packed from '../baked/rooms.json';
 +import frame from '../baked/frame.json';
++import skins from '../baked/skins.json';
 +import { breathe, catReady, createCat } from './cat';
 +import { type Moving, dice } from './kit';
 +import { Hearth } from './hearth';
-+import { BLAZES, type Blaze, CAT, CLOCK, CORNERS, type Corner, HEARTH, MOODS, type Mood, NOOK, PAINTINGS, type Painting, WINDOW, lampsOf } from './moods';
++import { BLAZES, type Blaze, CAT, CLOCK, CORNERS, type Corner, HEARTH, MOODS, type Mood, NOOK, PLACES, type Painting, type Place, WINDOW, lampsOf } from './moods';
 +import { ROOM } from './bounds';
 +
 +/** La pièce cuite, une fois par disposition du coin de la porte ; `bake/pack.mjs` les range ensemble. */
@@ -1589,11 +1890,12 @@ index 0000000..b039911
 +
 +const waits: Promise<unknown>[] = [];
 +/** Une image de la page, à attendre avec les autres avant la première vue. */
-+function photo(text: string): Texture {
++function photo(text: string, flipped = true): Texture {
 +  let texture!: Texture;
 +  waits.push(new Promise((done, fail) => { texture = new TextureLoader().load(text, done, undefined, fail); }));
 +  texture.colorSpace = SRGBColorSpace;
 +  texture.anisotropy = 8;
++  texture.flipY = flipped;
 +  return texture;
 +}
 +/** À attendre avant la première vue. */
@@ -1664,41 +1966,6 @@ index 0000000..b039911
 +  const roll = dice(5);
 +  for (let y = 0; y < 1014; y += 3) { pen.fillStyle = `rgba(0,0,0,${String(roll(0.01, 0.06))})`; pen.fillRect(0, y, 700, 1.3); }
 +  for (let n = 0; n < 9000; n += 1) { pen.fillStyle = `rgba(${n % 2 ? '255,240,215' : '15,8,4'},${String(roll(0.02, 0.06))})`; pen.fillRect(roll(0, 700), roll(0, 1014), 4, 1.4); }
-+});
-+
-+/** Les trois autres tableaux de la pièce, sur une seule planche. */
-+const gallery = () => picture(1024, 1024, (pen) => {
-+  const cell = (n: number, draw: () => void) => { pen.save(); pen.translate((n % 2) * 512, Math.floor(n / 2) * 512); pen.beginPath(); pen.rect(0, 0, 512, 512); pen.clip(); draw(); pen.restore(); };
-+  // Des collines au couchant.
-+  cell(0, () => {
-+    const sky = pen.createLinearGradient(0, 0, 0, 512);
-+    for (const [at, color] of [[0, '#5e7f94'], [0.4, '#d9b98c'], [0.62, '#e9a765']] as const) sky.addColorStop(at, color);
-+    pen.fillStyle = sky; pen.fillRect(0, 0, 512, 512);
-+    pen.fillStyle = '#f6dfae'; pen.beginPath(); pen.arc(350, 255, 34, 0, 7); pen.fill();
-+    for (const [color, y, k, tall] of [['#a5795a', 300, 0.012, 26], ['#6d6a55', 345, 0.017, 24], ['#44523f', 400, 0.011, 30], ['#2c382e', 462, 0.02, 16]] as const) {
-+      pen.fillStyle = color; pen.beginPath(); pen.moveTo(0, 512);
-+      for (let x = 0; x <= 512; x += 8) pen.lineTo(x, y + tall * Math.sin(x * k + y) + 6 * Math.sin(x * 0.05 + y));
-+      pen.lineTo(512, 512); pen.fill();
-+    }
-+  });
-+  // Une fougère d'herbier.
-+  cell(1, () => {
-+    pen.fillStyle = '#e4d8ba'; pen.fillRect(0, 0, 512, 512);
-+    pen.strokeStyle = '#4c5f42'; pen.fillStyle = '#5d7350'; pen.lineWidth = 5;
-+    pen.beginPath(); pen.moveTo(262, 470); pen.quadraticCurveTo(240, 260, 262, 50); pen.stroke();
-+    for (let n = 0; n < 13; n += 1) for (const way of [-1, 1]) {
-+      const [y, long] = [430 - n * 29, 150 * (1 - n / 14)];
-+      pen.save(); pen.translate(250 + 4 * way, y); pen.rotate(way * -0.42); pen.beginPath(); pen.ellipse((way * long) / 2, 0, long / 2, 11, 0, 0, 7); pen.fill(); pen.restore();
-+    }
-+  });
-+  // Un voilier.
-+  cell(2, () => {
-+    pen.fillStyle = '#c9c2ac'; pen.fillRect(0, 0, 512, 300); pen.fillStyle = '#5b7f8a'; pen.fillRect(0, 300, 512, 212);
-+    pen.fillStyle = '#efe7d2'; pen.beginPath(); pen.moveTo(262, 70); pen.lineTo(262, 312); pen.lineTo(390, 312); pen.fill();
-+    pen.fillStyle = '#b4553c'; pen.beginPath(); pen.moveTo(250, 110); pen.lineTo(250, 312); pen.lineTo(165, 312); pen.fill();
-+    pen.fillStyle = '#4a3425'; pen.beginPath(); pen.moveTo(150, 324); pen.lineTo(400, 324); pen.lineTo(360, 362); pen.lineTo(190, 362); pen.fill();
-+    pen.fillStyle = 'rgba(240,235,215,0.3)'; for (let n = 0; n < 14; n += 1) pen.fillRect(40 + ((n * 137) % 400), 380 + ((n * 53) % 120), 70, 4);
-+  });
 +});
 +
 +/** Ce qu'on voit par la fenêtre : le ciel de l'ambiance, la lune ou le couchant, des toits et leurs fenêtres. */
@@ -1837,8 +2104,8 @@ index 0000000..b039911
 +  /** Le balancier et les aiguilles, dans la disposition où il y a une horloge. */
 +  private moving: Partial<Record<Moving, Mesh>> = {};
 +  private meshes: { mesh: Mesh<BufferGeometry, MeshBasicMaterial | MeshStandardMaterial>; kind: string; side: Side }[] = [];
-+  private readonly paintings = Object.fromEntries(PAINTINGS.map(({ name }) => [name, photo(frame.paintings[name])])) as Record<Painting['name'], Texture>;
-+  private readonly maps = { floor: planks(), paper: paper(), art: gallery(), shade: shade(), gilt: photo(frame.image), canvas: this.paintings[PAINTINGS[0]!.name] } as Record<string, Texture>;
++  private readonly paintings = Object.fromEntries(Object.entries(skins.toiles).map(([name, { image }]) => [name, photo(image)]));
++  private readonly maps = { floor: planks(), paper: paper(), shade: shade(), gilt: photo(frame.image), cadre: photo(skins.cadre.image, false), bergere: photo(skins.bergere.image, false), canvas: this.paintings.vallee } as Record<string, Texture>;
 +  private cat: ReturnType<typeof createCat> | undefined;
 +  private own: Record<string, Own> = {};
 +  private readonly rugs = new Map<string, { rug: Texture; pane: Texture }>();
@@ -1853,12 +2120,13 @@ index 0000000..b039911
 +  private readonly rims = MOODS[0]!.rims.map(() => new PointLight());
 +  private readonly enamel = dissolving(new MeshStandardMaterial({ roughness: 0.35, side: DoubleSide }), this.fades.lamp);
 +  mood: Mood = MOODS[0]!;
-+  blaze: Blaze = BLAZES[1]!;
++  blaze: Blaze = BLAZES[0]!;
 +  corner: Corner = CORNERS[0]!;
 +
 +  constructor(private readonly renderer: WebGLRenderer, private readonly scene: Scene) {
 +    this.group.add(this.walls, this.hearth);
 +    this.raise();
++    for (const place of PLACES) this.show(place, { name: place.first });
 +    this.hang();
 +    const air = glare();
 +    const at = lampsOf(this.corner);
@@ -1892,7 +2160,7 @@ index 0000000..b039911
 +      const fade = this.fades[side as Side];
 +      if (kind === 'fur') {
 +        // Le chat ne se reprend pas des points cuits : il garde les siens, et n'en lit que la lumière.
-+        this.cat = createCat({ flame, ember, lamps, fade }, new BufferAttribute(new Uint8Array(3 * count), 3, true), new BufferAttribute(new Uint8Array(count), 1, true));
++        this.cat = createCat({ flame, ember, lamps, fade }, new Vector3(...lampsOf(this.corner).floor), new BufferAttribute(new Uint8Array(3 * count), 3, true), new BufferAttribute(new Uint8Array(count), 1, true));
 +        this.cat.position.set(CAT.x, CAT.y, CAT.z);
 +        this.cat.rotation.y = CAT.turn;
 +        this.meshes.push({ mesh: this.cat as never, kind, side: side as Side });
@@ -1915,9 +2183,9 @@ index 0000000..b039911
 +    }
 +  }
 +
-+  /** Met cette peinture dans le cadre doré. */
-+  show({ name }: Painting): void {
-+    for (const { mesh, kind } of this.meshes) if (kind === 'canvas') mesh.material.map = this.paintings[name];
++  /** Met cette peinture dans le cadre de ce mur. */
++  show({ wall }: Place, { name }: Pick<Painting, 'name'>): void {
++    for (const { mesh, kind, side } of this.meshes) if (kind === 'canvas' && side === wall) mesh.material.map = this.paintings[name]!;
 +  }
 +
 +  /** La suspension : son abat-jour, son ampoule, et l'air éclairé dessous. */
@@ -1968,8 +2236,8 @@ index 0000000..b039911
 +    return {
 +      ...images,
 +      baked: parts.map(({ color, light, fire, open }, n) => ({
-+        // L'image du tapis porte ses couleurs : celles des points n'y ajoutent rien.
-+        color: baked.masses[n]!.kind === 'rug' ? new BufferAttribute(new Uint8Array(3 * baked.masses[n]!.count).fill(255), 3, true) : channel(color, 3),
++        // L'image du tapis, comme celle de la bergère, porte ses couleurs : celles des points n'y ajoutent rien.
++        color: ['rug', 'bergere'].includes(baked.masses[n]!.kind) ? new BufferAttribute(new Uint8Array(3 * baked.masses[n]!.count).fill(255), 3, true) : channel(color, 3),
 +        light: channel(light, 3), fire: channel(fire, 1), ...(open ? { open: channel(open, 4) } : {}),
 +      })),
 +    };
@@ -2096,7 +2364,7 @@ index 0000000..b039911
 +    flame.value = light * beat;
 +    rims.forEach(({ power, fire: burns }, rank) => { this.rims[rank]!.intensity = power * (burns ? light * beat : 0.4 + 0.6 * dimmed); });
 +    this.ring(time, now);
-+    if (this.cat) breathe(this.cat, time);
++    if (this.cat) breathe(this.cat, time, camera);
 +    this.hearth.visible = this.fades.west.value > 0;
 +    this.hearth.burn(time, beat, camera);
 +  }
@@ -2592,7 +2860,7 @@ index 0000000..f1148fa
 \ No newline at end of file
 diff --git a/apercu/salon/src/kit.ts b/apercu/salon/src/kit.ts
 new file mode 100644
-index 0000000..582fcac
+index 0000000..6e4550c
 --- /dev/null
 +++ b/apercu/salon/src/kit.ts
 @@ -0,0 +1,85 @@
@@ -2606,8 +2874,8 @@ index 0000000..582fcac
 +
 +/** Ce qui se cache ensemble, quand la caméra passe derrière. */
 +export type Side = 'base' | 'west' | 'north' | 'east' | 'south' | 'nook';
-+/** Une couleur unie, ou ce que dessine une image ; `glow` éclaire, et ne reçoit rien ; `flame` de même, mais seulement le soir ; `gilt`, le cadre doré, `canvas`, sa toile, et `fur`, le chat. */
-+export type Kind = 'paint' | 'floor' | 'paper' | 'rug' | 'art' | 'glow' | 'flame' | 'pane' | 'gilt' | 'canvas' | 'fur';
++/** Une couleur unie, ou ce que dessine une image ; `glow` éclaire, et ne reçoit rien ; `flame` de même, mais seulement le soir ; `gilt` et `cadre`, le cadre sculpté et le simple, `canvas`, leurs toiles, `bergere`, le fauteuil du chat, et `fur`, le chat. */
++export type Kind = 'paint' | 'floor' | 'paper' | 'rug' | 'art' | 'glow' | 'flame' | 'pane' | 'gilt' | 'cadre' | 'canvas' | 'bergere' | 'fur';
 +/** Ce qui bouge dans la pièce : sa lumière est cuite au repos, la page le tourne autour de son axe. */
 +export type Moving = 'pendulum' | 'hours' | 'minutes';
 +export interface Mass { side: Side; kind: Kind; moving: Moving | undefined; at: number[]; to: number[]; uv: number[]; slot: string[]; tint: number[] }
@@ -2683,11 +2951,11 @@ index 0000000..582fcac
 +}
 diff --git a/apercu/salon/src/main.ts b/apercu/salon/src/main.ts
 new file mode 100644
-index 0000000..87c43e7
+index 0000000..ede3130
 --- /dev/null
 +++ b/apercu/salon/src/main.ts
-@@ -0,0 +1,152 @@
-+// L'aperçu du salon : la partie du jeu dans un décor, le soir, et de quoi comparer feux, tableaux et coussins.
+@@ -0,0 +1,156 @@
++// L'aperçu du salon : la partie du jeu dans un décor, le soir, et de quoi comparer tableaux et coussins.
 +import { MathUtils, WebGLRenderer } from 'three';
 +import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 +import { TableCamera } from '../../../src/scene/camera';
@@ -2695,9 +2963,9 @@ index 0000000..87c43e7
 +import player from '../baked/player.json';
 +import { bytesOf } from './bytes';
 +import { Salon, openRooms, pictures } from './decor';
-+import { BLAZES, type Blaze, MOODS, PAINTINGS, type Painting } from './moods';
-+import { startPanel, viewAt } from './panel';
-+import { SEATS, TABLES, createPillow, createSeat, createTableModel, ready } from './props';
++import { MOODS, PAINTINGS, PLACES, type Painting, type Place } from './moods';
++import { type Look, startPanel, viewAt, wallAt } from './panel';
++import { CLOTHS, type PoseName, SEATS, TABLES, clothsReady, createPillows, createSeat, createTableModel, dress, ready } from './props';
 +import { Table } from './table';
 +
 +// Une page cachée ne reçoit plus d'images : à son retour, la partie reprend où elle était.
@@ -2729,19 +2997,22 @@ index 0000000..87c43e7
 +
 +  let ratio = Math.min(window.devicePixelRatio, SHARPEST);
 +  let life = 0;
-+  const size = { width: 0, height: 0, ratio: 0 };
++  const size = { width: 0, height: 0, ratio: 0, lift: 0 };
++  /** De combien l'image regarde plus haut que la table, en part de sa hauteur : un tableau pend au-dessus d'elle. */
++  let lift = 0;
 +  const fit = (width = frame.clientWidth, height = frame.clientHeight) => {
-+    if (width === 0 || height === 0 || (size.width === width && size.height === height && size.ratio === ratio)) return;
-+    Object.assign(size, { width, height, ratio });
++    if (width === 0 || height === 0 || (size.width === width && size.height === height && size.ratio === ratio && size.lift === lift)) return;
++    Object.assign(size, { width, height, ratio, lift });
 +    renderer.setPixelRatio(ratio);
 +    renderer.setSize(width, height, false);
 +    // La table un peu plus bas que le milieu : la lampe et le mur tiennent au-dessus.
-+    camera.setViewOffset(width, height, 0, -RAISE * height, width, height);
++    camera.setViewOffset(width, height, 0, -(RAISE + lift) * height, width, height);
 +    camera.resize(width / height);
 +  };
 +  const draw = (seconds: number) => {
 +    salon.tick(life, seconds, camera);
 +    stage.pose();
++    table.plump();
 +    renderer.render(scene, camera);
 +  };
 +
@@ -2751,19 +3022,20 @@ index 0000000..87c43e7
 +    setTimeout(() => { change(); canvas.style.opacity = '1'; }, DIM);
 +  };
 +
-+  let travel: { from: View; to: View; share: number } | undefined;
-+  const lookAt = (view: View) => {
-+    const { current } = camera;
++  let travel: { from: Look; to: Look; share: number } | undefined;
++  const lookAt = (view: Look) => {
++    const current = { ...camera.current, lift };
 +    const azimuth = current.azimuth + (MathUtils.euclideanModulo(view.azimuth - current.azimuth + 180, 360) - 180);
 +    roam(Math.hypot(view.x, view.z) > Math.hypot(current.x, current.z) ? view : current);
-+    travel = { from: current, to: { ...view, azimuth }, share: 0 };
++    travel = { from: current, to: { lift: 0, ...view, azimuth }, share: 0 };
 +  };
 +  const move = (seconds: number) => {
 +    if (!travel) return;
 +    travel.share = Math.min(1, travel.share + seconds / TRAVEL);
 +    const { from, to, share } = travel;
 +    const eased = MathUtils.smootherstep(share, 0, 1);
-+    const mix = (key: keyof View) => MathUtils.lerp(from[key], to[key], eased);
++    const mix = (key: keyof Look) => MathUtils.lerp(from[key]!, to[key]!, eased);
++    lift = mix('lift');
 +    camera.place({ azimuth: mix('azimuth'), elevation: mix('elevation'), radius: mix('radius'), x: mix('x'), z: mix('z') });
 +    if (share === 1) { roam(to); travel = undefined; }
 +  };
@@ -2789,17 +3061,18 @@ index 0000000..87c43e7
 +    }
 +    if (travel || table.busy || now - drawn >= BREATHING_FRAME) stale = true;
 +    if (!stale) return;
-+    fit();
 +    move(seconds);
++    fit();
 +    draw((now - drawn) / 1000);
 +    drawn = now;
 +    stale = false;
 +  };
 +
-+  const kindle = (blaze: Blaze) => { salon.kindle(blaze); stale = true; };
-+  const show = (painting: Painting) => { salon.show(painting); stale = true; };
-+  const soften = (on: boolean) => { table.soften(on); stale = true; };
-+  const panel = startPanel({ kindle, show, soften, look: (rank) => { lookAt(viewAt(rank, aspect())); } });
++  const show = (place: Place, painting: Painting) => { salon.show(place, painting); stale = true; };
++  // Les deux dos changent de place : l'image s'éteint le temps qu'ils s'y posent.
++  const soften = (pose: PoseName | undefined) => { dim(() => { table.soften(pose); stale = true; }); };
++  const wear = (cloth: string) => { dress(cloth); stale = true; };
++  const panel = startPanel({ show, soften, dress: wear, look: (view) => { lookAt(view(aspect())); } });
 +  for (const kind of ['pointerdown', 'wheel'] as const) canvas.addEventListener(kind, () => { travel = undefined; }, { passive: true });
 +  let turned = false;
 +  canvas.addEventListener('pointerdown', () => { turned = true; });
@@ -2809,22 +3082,21 @@ index 0000000..87c43e7
 +  camera.place(viewAt(0, aspect()));
 +  salon.enter(MOODS[0]!);
 +  const [seat, top] = [SEATS[0]!.name, TABLES[0]!.name];
-+  await Promise.all([ready(seat), ready(top), ready('coussin-blanc'), ready('coussin-noir'), ready('ancien-court'), pictures()]);
++  await Promise.all([ready(seat), ready(top), ready('ancien-nu'), pictures()]);
 +  table.sit(() => createSeat(seat));
-+  table.cushion((side) => createPillow(`coussin-${side}`), () => createSeat('ancien-court'));
++  dress(CLOTHS[0]!.name);
++  table.cushion(createPillows, () => createSeat('ancien-nu'));
++  await clothsReady();
 +  table.lay(createTableModel(top));
-+  // Chaque feu se prépare d'avance : le premier appui le montre aussitôt.
-+  for (const blaze of BLAZES) salon.hearth.kindle(blaze);
-+  salon.hearth.kindle(salon.blaze);
 +  await Promise.all(salon.hearth.loading);
 +  draw(1);
 +  // Ce que les planches d'images règlent, une chose à la fois.
 +  Object.assign(window, { apercu: {
-+    renderer, scene, camera, salon, table, viewAt,
-+    show: (name: string) => { show(PAINTINGS.find((painting) => painting.name === name)!); }, soften,
-+    kindle: (name: string) => { kindle(BLAZES.find((blaze) => blaze.name === name)!); },
++    renderer, scene, camera, salon, table, viewAt, wallAt,
++    show: (wall: string, name: string) => { const place = PLACES.find((one) => one.name === wall)!; show(place, PAINTINGS[place.lay].find((painting) => painting.name === name)!); },
++    soften: (pose?: PoseName) => { table.soften(pose); }, dress: wear,
 +    /** Une image de cette taille, depuis cette vue ; assez de temps passé pour que les murs aient fini de s'effacer. */
-+    shoot: (width: number, height: number, view: View & { eye?: [number, number, number]; to?: [number, number, number] }) => { ratio = 1; size.width = 0; fit(width, height); camera.updateProjectionMatrix(); roam(view); camera.place(view); if (view.eye) { camera.position.set(...view.eye); camera.lookAt(...view.to!); camera.updateMatrixWorld(); } draw(1); },
++    shoot: (width: number, height: number, view: Look & { eye?: [number, number, number]; to?: [number, number, number] }) => { ratio = 1; size.width = 0; lift = view.lift ?? 0; fit(width, height); camera.updateProjectionMatrix(); roam(view); camera.place(view); if (view.eye) { camera.position.set(...view.eye); camera.lookAt(...view.to!); camera.updateMatrixWorld(); } draw(1); },
 +    /** Laisse passer du temps sans que la partie avance. */
 +    wait: (seconds: number) => { life += seconds; },
 +    run: (seconds: number) => { for (let k = 0; k < seconds * 60; k += 1) table.advance(1 / 60, true); life += seconds; },
@@ -2841,10 +3113,10 @@ index 0000000..87c43e7
 +});
 diff --git a/apercu/salon/src/moods.ts b/apercu/salon/src/moods.ts
 new file mode 100644
-index 0000000..ecb42b0
+index 0000000..f2df24a
 --- /dev/null
 +++ b/apercu/salon/src/moods.ts
-@@ -0,0 +1,126 @@
+@@ -0,0 +1,151 @@
 +// Les ambiances du salon : une description chacune, que la pièce, la cuisson et la page lisent toutes les trois.
 +import { ROOM } from './bounds';
 +
@@ -2888,7 +3160,7 @@ index 0000000..ecb42b0
 +/** Où est le fauteuil de lecture. */
 +export const NOOK = { x: X - 0.76, z: 0.78 - Z };
 +/** Le chat, roulé en boule sur ce fauteuil : son museau vers la pièce. */
-+export const CAT = { x: NOOK.x - 0.03, y: 0.398, z: NOOK.z + 0.035, turn: -1.25 };
++export const CAT = { x: NOOK.x - 0.045, y: 0.474, z: NOOK.z + 0.05, turn: -1.2 };
 +/**
 + * Le côté de la porte. `door` : son mur et son milieu ; `console`, `chest`, `clock` : leur milieu sur le mur est ;
 + * `plant` : la grande plante, au sol ; `art` : le tableau au cadre doré sur ce mur ; `lamp` : l'ampoule de ce côté de la pièce ;
@@ -2931,7 +3203,7 @@ index 0000000..ecb42b0
 +const GREEN = {
 +  paper: 0x4a6759, panel: 0x3d574b, panelEdge: 0x476456, trim: 0x354c42, ceiling: 0xa9a593, floor: 0x634a39, shelf: 0x5b3d2a, shelfBack: 0x2f2018,
 +  marble: 0xb7ad9b, soot: 0x33261d, curtain: 0x8a5a42, brass: 0xc09a5a, sofa: 0xa8683c, sofaFoot: 0x2a1a10, window: 0xd8d0bd, leaf: 0x55753f, pot: 0x9a6a4a, soil: 0x33231a,
-+  chest: 0x694936, chestDark: 0x463022, chestLight: 0x775640, door: 0x6b452c, doorTrim: 0x5b3a25, frame: 0x8a6a3a, mat: 0xd9caa8, log: 0x49301f, rug: 0x4f4236, wax: 0xd9c9a6, ebony: 0x2a1c14, ivory: 0xd8c69c, box: 0xb98a4e, dome: 0x24463a, dial: 0xe6dcc2, hat: 0x4a4038, scarf: 0x76372e, fur: 0x8f7f6c,
++  chest: 0x694936, chestDark: 0x463022, chestLight: 0x775640, door: 0x6b452c, doorTrim: 0x5b3a25, frame: 0x8a6a3a, mat: 0xd9caa8, log: 0x49301f, rug: 0x4f4236, wax: 0xd9c9a6, ebony: 0x2a1c14, ivory: 0xd8c69c, box: 0xb98a4e, dome: 0x24463a, dial: 0xe6dcc2, hat: 0x4a4038, scarf: 0x76372e, fur: 0x8a7b6a, brick: 0x944a33,
 +};
 +const GREEN_RUG = { ground: '#4f4236', field: '#54473a', line: '#65574a' };
 +const GREEN_BOOKS = [0x7d4038, 0x63332f, 0x41574f, 0x3a4c5c, 0x8d7448, 0xb39f78, 0x574a5c, 0x4d583f, 0x9a6345, 0xc4b594, 0x333c44, 0x735640, 0x8c8573];
@@ -2961,53 +3233,98 @@ index 0000000..ecb42b0
 + */
 +export interface Blaze { name: string; label: string; /** La lumière que le feu donne. */ light: number; /** Celle que gardent les lampes. */ lamps: number; /** De combien il vacille, et à quelle vitesse. */ waver: number; pace: number; color: Vec; /** L'éclat des flammes, celui du lit de braises et du bois qui rougeoie. */ bright: number; coals: number }
 +export const BLAZES: Blaze[] = [
-+  { name: 'ancien', label: 'Ancien', light: 1, lamps: 1, waver: 1, pace: 1, color: [1, 0.4, 0.13], bright: 1, coals: 1 },
-+  { name: 'buches', label: 'Bûches', light: 1.15, lamps: 0.95, waver: 0.5, pace: 0.6, color: [1, 0.42, 0.14], bright: 1, coals: 0.8 },
-+  // Les bûches, les chenets et les braises du deuxième, sous des flammes proches de celles du premier.
++  // Les bûches, les chenets et les braises d'un feu de bois, sous de hautes flammes.
 +  { name: 'melange', label: 'Mélange', light: 1.1, lamps: 0.97, waver: 0.7, pace: 0.75, color: [1, 0.41, 0.135], bright: 1, coals: 0.85 },
 +];
 +
-+/** Ce que montre le cadre doré du coin : trois vraies peintures, libres de droits. */
-+export type PaintingName = 'ville' | 'navire' | 'gorge';
-+export interface Painting { name: PaintingName; label: string }
-+export const PAINTINGS: Painting[] = [{ name: 'navire', label: 'Navire' }, { name: 'ville', label: 'Ville' }, { name: 'gorge', label: 'Montagne' }];
++/** Les quatre murs où pend un tableau : deux toiles couchées, deux debout. */
++export type Lay = 'large' | 'haut';
++export interface Place { name: 'cheminee' | 'buffet' | 'lecture' | 'coin'; label: string; wall: 'west' | 'south' | 'north' | 'east'; lay: Lay; first: string }
++export const PLACES: Place[] = [
++  { name: 'cheminee', label: 'Cheminée', wall: 'west', lay: 'large', first: 'vallee' },
++  { name: 'buffet', label: 'Buffet', wall: 'south', lay: 'large', first: 'campagne' },
++  { name: 'lecture', label: 'Lecture', wall: 'north', lay: 'haut', first: 'dame' },
++  { name: 'coin', label: 'Coin', wall: 'east', lay: 'haut', first: 'navire' },
++];
++/** Une vraie peinture, libre de droits : `name` est son nom dans `bake/skins.py`. */
++export interface Painting { name: string; label: string; title: string }
++export const PAINTINGS: Record<Lay, Painting[]> = {
++  large: [
++    { name: 'vallee', label: 'Vallée', title: 'Paysage, Joachim Patinir' },
++    { name: 'cascade', label: 'Cascade', title: 'The Emerald Pool, Albert Bierstadt' },
++    { name: 'campagne', label: 'Campagne', title: 'Une maison au bord de l’eau' },
++    { name: 'moulin', label: 'Moulin', title: 'Une colline au moulin, François-Antoine Bossuet' },
++    { name: 'tempete', label: 'Tempête', title: 'Naufrage, Alexeï Bogolioubov' },
++    { name: 'cavaliers', label: 'Cavaliers', title: 'Les Trois Bogatyrs, Viktor Vasnetsov' },
++    { name: 'chateau', label: 'Château', title: 'Un château fort, gravure de 1895' },
++  ],
++  haut: [
++    { name: 'navire', label: 'Navire', title: 'Le Coup de canon, Willem van de Velde' },
++    { name: 'gorge', label: 'Montagne', title: 'Une gorge du Harz, Caspar David Friedrich' },
++    { name: 'ville', label: 'Ville', title: 'Une ville ancienne' },
++    { name: 'cathedrale', label: 'Cathédrale', title: 'Une cathédrale gothique, Dommersen' },
++    { name: 'dame', label: 'Dame', title: 'Une dame, Henry Raeburn' },
++    { name: 'vieillard', label: 'Vieil homme', title: 'Un vieil homme, Ilia Répine' },
++    { name: 'enfant', label: 'Enfant', title: 'Un enfant en marin, Ivana Kobilca' },
++  ],
++};
 diff --git a/apercu/salon/src/panel.ts b/apercu/salon/src/panel.ts
 new file mode 100644
-index 0000000..a0bcf85
+index 0000000..c2cd571
 --- /dev/null
 +++ b/apercu/salon/src/panel.ts
-@@ -0,0 +1,59 @@
-+// Les commandes de l'aperçu : ce qui se compare, feu, tableau et coussins, et sept vues.
+@@ -0,0 +1,104 @@
++// Les commandes de l'aperçu, en trois onglets : les vues, les tableaux, un mur puis sa toile, et les coussins, leur pose puis leur tissu.
 +import type { View } from '../../../src/scene/settings';
-+import { BLAZES, type Blaze, PAINTINGS, type Painting } from './moods';
++import skins from '../baked/skins.json';
++import { PAINTINGS, PLACES, type Painting, type Place } from './moods';
++import { CLOTHS, type PoseName } from './props';
 +
-+const VIEWS: { label: string; tall: View; wide: View }[] = [
++/** Une vue du jeu, qui peut regarder plus haut que la table : `lift`, en part de la hauteur de l'image. */
++export type Look = View & { lift?: number };
++interface Sight { tall: Look; wide: Look }
++const VIEWS: (Sight & { label: string })[] = [
 +  { label: 'Loin', tall: { azimuth: 66, elevation: 15, radius: 1.05, x: 0, z: 0 }, wide: { azimuth: 64, elevation: 15, radius: 0.95, x: 0, z: 0 } },
 +  { label: 'Près', tall: { azimuth: 61, elevation: 36, radius: 0.5, x: -0.05, z: 0 }, wide: { azimuth: 61, elevation: 36, radius: 0.46, x: -0.05, z: 0 } },
 +  { label: 'Feu', tall: { azimuth: 90, elevation: 23, radius: 0.62, x: -0.62, z: 0 }, wide: { azimuth: 90, elevation: 20, radius: 0.56, x: -0.62, z: 0 } },
++  // Les deux joueurs de profil, leurs dos contre leurs coussins.
++  { label: 'Profil', tall: { azimuth: 78, elevation: 12, radius: 0.98, x: 0, z: 0 }, wide: { azimuth: 80, elevation: 12, radius: 0.62, x: 0, z: 0 } },
 +  // Le tableau, le cadran et le balancier, derrière les deux joueurs.
 +  { label: 'Coin', tall: { azimuth: 248, elevation: 12, radius: 0.66, x: 0.1, z: -0.15 }, wide: { azimuth: 246, elevation: 12, radius: 0.95, x: 0.15, z: -0.1 } },
 +  // Le fauteuil de lecture et son chat, vus d'à côté des noirs.
-+  { label: 'Chat', tall: { azimuth: 334, elevation: 19, radius: 0.35, x: 1.65, z: -1.51 }, wide: { azimuth: 334, elevation: 17, radius: 0.46, x: 1.46, z: -1.5 } },
++  { label: 'Chat', tall: { azimuth: 334, elevation: 19, radius: 0.23, x: 1.62, z: -1.52 }, wide: { azimuth: 334, elevation: 17, radius: 0.32, x: 1.52, z: -1.48 } },
 +  { label: 'Noirs', tall: { azimuth: 200, elevation: 30, radius: 0.8, x: 0, z: 0 }, wide: { azimuth: 202, elevation: 27, radius: 0.72, x: 0, z: 0 } },
 +  { label: 'Blancs', tall: { azimuth: 20, elevation: 30, radius: 0.8, x: 0, z: 0 }, wide: { azimuth: 22, elevation: 27, radius: 0.72, x: 0, z: 0 } },
 +];
++/** D'où l'on voit chaque tableau. */
++const WALLS: Record<Place['name'], Sight> = {
++  cheminee: { tall: { azimuth: 90, elevation: 9, radius: 0.28, x: -1.05, z: 0, lift: 0.5 }, wide: { azimuth: 90, elevation: 9, radius: 0.46, x: -0.9, z: 0, lift: 0.28 } },
++  buffet: { tall: { azimuth: 192, elevation: 10, radius: 0.46, x: -0.42, z: 0.95, lift: 0.3 }, wide: { azimuth: 190, elevation: 10, radius: 0.6, x: -0.2, z: 0.95, lift: 0.3 } },
++  lecture: { tall: { azimuth: 348, elevation: 10, radius: 0.46, x: 1.6, z: -1.3, lift: 0.28 }, wide: { azimuth: 346, elevation: 10, radius: 0.5, x: 1.5, z: -1.2, lift: 0.3 } },
++  coin: { tall: { azimuth: 262, elevation: 9, radius: 0.28, x: 0.95, z: 0.14, lift: 0.41 }, wide: { azimuth: 258, elevation: 9, radius: 0.42, x: 0.8, z: 0.2, lift: 0.28 } },
++};
++const pickFor = (sight: Sight, aspect: number): Look => sight[aspect < 1 ? 'tall' : 'wide'];
 +/** La vue de ce rang, sur une image de ces proportions. */
-+export const viewAt = (rank: number, aspect: number): View => VIEWS[rank]![aspect < 1 ? 'tall' : 'wide'];
++export const viewAt = (rank: number, aspect: number): Look => pickFor(VIEWS[rank]!, aspect);
++export const wallAt = (name: Place['name'], aspect: number): Look => pickFor(WALLS[name], aspect);
 +
-+/** Les coussins des deux fauteuils : là, ou non. */
-+const CUSHIONS = [{ label: 'Avec', on: true }, { label: 'Sans', on: false }];
++const POSES: { label: string; pose: PoseName | undefined }[] = [{ label: 'Droit', pose: 'droit' }, { label: 'Pointe', pose: 'losange' }, { label: 'Reins', pose: 'reins' }, { label: 'Deux', pose: 'deux' }, { label: 'Sans', pose: undefined }];
++/** Les vues d'où les coussins se voient. */
++const SOFT = ['Loin', 'Profil', 'Noirs', 'Blancs'];
 +
-+interface Acts { kindle(blaze: Blaze): void; show(painting: Painting): void; soften(on: boolean): void; look(rank: number): void }
++interface Acts { show(place: Place, painting: Painting): void; soften(pose: PoseName | undefined): void; dress(cloth: string): void; look(view: (aspect: number) => Look): void }
 +
-+/** Un bouton par choix ; rend de quoi montrer celui qui est pris. */
-+function group<Item extends { label: string }>(id: string, items: readonly Item[], pick: (item: Item, rank: number) => void, first: number): (rank: number | undefined) => void {
++/** Un bouton par choix, ou une vignette quand il a une image ; rend de quoi montrer celui qui est pris. */
++function group<Item extends { label: string }>(id: string, items: readonly Item[], pick: (item: Item, rank: number) => void, first: number, chip?: (item: Item) => string): (rank: number | undefined) => void {
 +  const box = document.getElementById(id)!;
 +  const show = (rank: number | undefined) => { buttons.forEach((button, index) => { button.setAttribute('aria-pressed', String(index === rank)); }); };
 +  const buttons = items.map((item, rank) => {
 +    const button = document.createElement('button');
 +    button.type = 'button';
-+    button.textContent = item.label;
++    const name = document.createElement('span');
++    name.textContent = item.label;
++    button.append(name);
++    if (chip) { button.style.backgroundImage = `url(${chip(item)})`; button.title = item.label; }
 +    button.addEventListener('click', () => { show(rank); pick(item, rank); });
 +    return button;
 +  });
@@ -3016,41 +3333,68 @@ index 0000000..a0bcf85
 +  return show;
 +}
 +
-+/** Les vues d'où l'on voit le feu, le tableau, les coussins. */
-+const SEES = { fire: ['Loin', 'Près', 'Feu', 'Blancs'], painting: ['Coin'], cushions: ['Loin', 'Coin'] };
++const toiles = skins.toiles as Record<string, { chip: string }>;
 +
 +/** Branche les commandes ; rend de quoi oublier la vue choisie, quand le doigt tourne autour. */
-+export function startPanel({ kindle, show, soften, look }: Acts): { wander(): void } {
-+  let seen = VIEWS[0]!.label;
-+  const go = (rank: number) => { seen = VIEWS[rank]!.label; look(rank); };
-+  /** Un choix qu'on ne verrait pas d'ici emmène là où on le voit. */
-+  const face = (what: keyof typeof SEES, label: string) => {
-+    if (SEES[what].includes(seen)) return;
-+    const rank = VIEWS.findIndex((view) => view.label === label);
++export function startPanel({ show, soften, dress, look }: Acts): { wander(): void } {
++  let seen: string | undefined = VIEWS[0]!.label;
++  const panel = document.getElementById('panel')!;
++  const tabs = [...document.querySelectorAll<HTMLButtonElement>('#tabs button')];
++  const open = (name: string) => { panel.dataset.open = name; for (const tab of tabs) tab.setAttribute('aria-pressed', String(tab.dataset.tab === name)); };
++  for (const tab of tabs) tab.addEventListener('click', () => { open(tab.dataset.tab!); if (tab.dataset.tab === 'cushions') sit(); });
++  open('sights');
++
++  const showView = group('views', VIEWS, ({ label }, rank) => { seen = label; look((aspect) => viewAt(rank, aspect)); }, 0);
++  /** Les coussins qu'on ne verrait pas d'ici : la vue de profil les montre. */
++  const sit = () => {
++    if (seen !== undefined && SOFT.includes(seen)) return;
++    const rank = VIEWS.findIndex(({ label }) => label === 'Profil');
++    seen = 'Profil';
 +    showView(rank);
-+    go(rank);
++    look((aspect) => viewAt(rank, aspect));
 +  };
-+  group('blazes', BLAZES, (blaze) => { kindle(blaze); face('fire', 'Feu'); }, 1);
-+  group('paintings', PAINTINGS, (painting) => { show(painting); face('painting', 'Coin'); }, 0);
-+  group('cushions', CUSHIONS, ({ on }) => { soften(on); face('cushions', 'Loin'); }, 0);
-+  const showView = group('views', VIEWS, (_, rank) => { go(rank); }, 0);
-+  return { wander: () => { showView(undefined); } };
++
++  // Un mur, puis sa toile : chacun se souvient de la sienne.
++  const hung = new Map(PLACES.map((place) => [place.name, PAINTINGS[place.lay].findIndex(({ name }) => name === place.first)]));
++  const title = document.getElementById('title')!;
++  let at = PLACES[0]!;
++  const offer = () => {
++    const list = PAINTINGS[at.lay];
++    const name = () => { title.textContent = list[hung.get(at.name)!]!.title; };
++    group('paintings', list, (painting, rank) => { hung.set(at.name, rank); show(at, painting); name(); face(); }, hung.get(at.name)!, (painting) => toiles[painting.name]!.chip);
++    name();
++  };
++  const face = () => { if (seen === at.name) return; seen = at.name; showView(undefined); look((aspect) => wallAt(at.name, aspect)); };
++  group('places', PLACES, (place) => { at = place; offer(); face(); }, 0);
++  offer();
++
++  const cloth = document.getElementById('cloth')!;
++  const cloths = document.getElementById('cloths')!;
++  let worn = CLOTHS[0]!.label;
++  let bare = false;
++  const tell = () => { cloth.textContent = bare ? 'Sans coussin : les joueurs s’adossent au fauteuil.' : worn; cloths.classList.toggle('off', bare); };
++  const showPose = group('poses', POSES, ({ pose }) => { bare = pose === undefined; soften(pose); tell(); sit(); }, 0);
++  group('cloths', CLOTHS, ({ name, label }) => { worn = label; dress(name); if (bare) { bare = false; showPose(0); soften('droit'); } tell(); sit(); }, 0, ({ chip }) => chip);
++  tell();
++  return { wander: () => { seen = undefined; showView(undefined); } };
 +}
 diff --git a/apercu/salon/src/props.ts b/apercu/salon/src/props.ts
 new file mode 100644
-index 0000000..cd40701
+index 0000000..3d42651
 --- /dev/null
 +++ b/apercu/salon/src/props.ts
-@@ -0,0 +1,91 @@
+@@ -0,0 +1,137 @@
 +// Le siège et la table que Théo a retenus, tous deux de Poly Haven (CC0). Le siège se
 +// dit vu de sa place, devant la table ; rien n'entre dans un corps, sur toute la partie (`bake/props.py`).
 +import { BufferAttribute, BufferGeometry, Group, Mesh, MeshStandardMaterial, RepeatWrapping, SRGBColorSpace, type Texture, TextureLoader } from 'three';
++import cloths from '../baked/cloths.json';
 +import made from '../baked/props.json';
 +
-+/** Le second est un peu moins profond : il sert sans coussin. */
-+export type SeatName = 'ancien' | 'ancien-court';
-+/** Un coussin par fauteuil : celui des blancs, celui des noirs. */
-+export type PillowName = 'coussin-blanc' | 'coussin-noir';
++/** Le second est moins profond : il sert sans coussin, et le dos touche son dossier. */
++export type SeatName = 'ancien' | 'ancien-nu';
++/** Ce que chaque joueur a dans le dos : un coussin droit, sur la pointe, bas aux reins, ou deux. */
++export type PoseName = 'droit' | 'losange' | 'reins' | 'deux';
++export type PlayerName = 'blanc' | 'noir';
 +export type TableName = 'pied';
 +export interface Choice<Name extends string> { name: Name; label: string }
 +export const SEATS: Choice<SeatName>[] = [
@@ -3093,7 +3437,7 @@ index 0000000..cd40701
 +}
 +
 +/** Attend les images de cet objet : sans elles, tout son tissu brillerait comme du métal. */
-+export function ready(name: SeatName | TableName | PillowName): Promise<unknown> {
++export function ready(name: SeatName | TableName): Promise<unknown> {
 +  const wait: Promise<unknown>[] = [];
 +  if (!known.has(name)) {
 +    known.set(name, partsOf(name, wait));
@@ -3102,7 +3446,7 @@ index 0000000..cd40701
 +  return coming.get(name) ?? Promise.resolve();
 +}
 +
-+function build(name: SeatName | TableName | PillowName): Group {
++function build(name: SeatName | TableName): Group {
 +  const group = new Group();
 +  void ready(name);
 +  for (const { geometry, material } of known.get(name)!) {
@@ -3120,11 +3464,55 @@ index 0000000..cd40701
 +  return seat;
 +}
 +
-+/** Le coussin de ce fauteuil, à sa place dessus. */
-+export function createPillow(name: PillowName): Group {
-+  const pillow = build(name);
-+  pillow.name = 'pillow';
-+  return pillow;
++/** Les tissus des coussins, et la vignette de chacun. */
++export const CLOTHS: { name: string; label: string; chip: string }[] = cloths.cloths;
++const waits: Promise<unknown>[] = [];
++/** À attendre avant la première image. */
++export const clothsReady = (): Promise<unknown> => Promise.all(waits);
++function sheet(text: string, colored: boolean): Texture {
++  let texture!: Texture;
++  waits.push(new Promise((done, fail) => { texture = new TextureLoader().load(text, done, undefined, fail); }));
++  texture.flipY = false;
++  texture.anisotropy = 4;
++  if (colored) texture.colorSpace = SRGBColorSpace;
++  return texture;
++}
++const velvet = new MeshStandardMaterial({ color: cloths.cloths[0]!.tone, roughness: 0.9 });
++let sheets: Record<string, Texture> = {};
++/** Habille tous les coussins de ce tissu. */
++export function dress(name: string): void {
++  if (!velvet.normalMap) {
++    sheets = Object.fromEntries(cloths.cloths.map(({ name: one, image }) => [one, sheet(image, true)]));
++    velvet.normalMap = sheet(cloths.bump, false);
++    velvet.color.set(0xffffff);
++  }
++  velvet.map = sheets[name]!;
++}
++
++interface Lying { base: number; position: string; normal: string; free: string; freeNormal: string }
++/** Les coussins de ce joueur dans cette pose, à leur place sur son fauteuil ; `release` les regonfle de cette part, quand il se penche vers la table. */
++export function createPillows(side: PlayerName, pose: PoseName): Group {
++  const group = new Group();
++  group.name = `pillow-${pose}`;
++  const { bases, poses } = made.pillows as unknown as { bases: { uv: string; index: string }[]; poses: Record<PoseName, Record<PlayerName, Lying[]>> };
++  const at = (text: string) => new BufferAttribute(Float32Array.from(new Int16Array(bytes(text)), (v) => v / made.grid), 3);
++  const to = (text: string) => new BufferAttribute(Float32Array.from(new Int8Array(bytes(text)), (v) => v / 127), 3);
++  for (const { base, position, normal, free, freeNormal } of poses[pose][side]) {
++    const geometry = new BufferGeometry();
++    geometry.setAttribute('position', at(position));
++    geometry.setAttribute('normal', to(normal));
++    geometry.setAttribute('uv', new BufferAttribute(Float32Array.from(new Int16Array(bytes(bases[base]!.uv)), (v) => v / made.uv), 2));
++    geometry.setIndex(new BufferAttribute(new Uint16Array(bytes(bases[base]!.index)), 1));
++    geometry.morphAttributes.position = [at(free)];
++    geometry.morphAttributes.normal = [to(freeNormal)];
++    const mesh = new Mesh(geometry, velvet);
++    mesh.castShadow = mesh.receiveShadow = true;
++    group.add(mesh);
++  }
++  return group;
++}
++export function release(pillows: Group, share: number): void {
++  for (const mesh of pillows.children as Mesh[]) mesh.morphTargetInfluences![0] = share;
 +}
 +
 +/** Le meuble seul : ni l'échiquier, ni la pendule. */
@@ -3135,14 +3523,15 @@ index 0000000..cd40701
 +}
 diff --git a/apercu/salon/src/room.ts b/apercu/salon/src/room.ts
 new file mode 100644
-index 0000000..7cd0cff
+index 0000000..62e9146
 --- /dev/null
 +++ b/apercu/salon/src/room.ts
-@@ -0,0 +1,414 @@
+@@ -0,0 +1,417 @@
 +// Le salon : ses murs, ses meubles, et tout ce qui y est posé. Rien ici ne dit une couleur ni une lumière : `moods.ts` les donne.
 +import { BufferAttribute, BufferGeometry, CylinderGeometry, LatheGeometry, PlaneGeometry, RingGeometry, SphereGeometry, SplineCurve, Vector2 } from 'three';
 +import furniture from '../../scene/baked/furniture.json';
 +import frame from '../baked/frame.json';
++import skins from '../baked/skins.json';
 +import { cat } from './cat';
 +import { CAT, CLOCK, CORNERS, NOOK, WINDOW, lampsOf } from './moods';
 +import { ROOM } from './bounds';
@@ -3251,26 +3640,29 @@ index 0000000..7cd0cff
 +  }
 +}
 +
-+/** Un cadre sur un mur, l'image dedans : `cell` est sa place dans la planche des tableaux. */
-+function picture(kit: Kit, x: number, y: number, wide: number, tall: number, cell: number, z = 0): void {
-+  const rim = 0.035;
-+  for (const dy of [-1, 1]) kit.box(wide + 2 * rim, rim, 0.032, 'frame', { x, y: y + dy * (tall / 2 + rim / 2), z: z + 0.016 });
-+  for (const dx of [-1, 1]) kit.box(rim, tall, 0.032, 'frame', { x: x + dx * (wide / 2 + rim / 2), y, z: z + 0.016 });
-+  const canvas = new PlaneGeometry(wide, tall, 5, 5);
-+  const uv = canvas.getAttribute('uv');
-+  for (let i = 0; i < uv.count; i += 1) uv.setXY(i, (cell % 2 + uv.getX(i)) / 2, (1 - Math.floor(cell / 2) + uv.getY(i)) / 2);
-+  kit.add(canvas, 'white', { x, y, z: z + 0.01 }, { kind: 'art' });
++interface Skin { position: string; normal: string; uv: string; index: string }
++/** Un modèle qui a sa propre image. */
++function skinned(made: Skin): BufferGeometry {
++  const geometry = new BufferGeometry();
++  for (const [name, size] of [['position', 3], ['normal', 3], ['uv', 2]] as const) geometry.setAttribute(name, new BufferAttribute(new Float32Array(bytes(made[name])), size));
++  geometry.setIndex(new BufferAttribute(new Uint16Array(bytes(made.index)), 1));
++  return geometry;
 +}
 +
-+/** Le tableau du coin : un cadre doré sculpté, et la toile, que la page change. */
-+function gilded(kit: Kit, x: number, y: number): void {
-+  const read = (text: string) => new Float32Array(bytes(text));
-+  const geometry = new BufferGeometry();
-+  for (const [name, text, size] of [['position', frame.position, 3], ['normal', frame.normal, 3], ['uv', frame.uv, 2]] as const) geometry.setAttribute(name, new BufferAttribute(read(text), size));
-+  geometry.setIndex(new BufferAttribute(new Uint16Array(bytes(frame.index)), 1));
-+  kit.add(geometry, 'white', { x, y, z: 0.004 }, { kind: 'gilt' });
-+  const [left, low, right, high, deep] = frame.opening as [number, number, number, number, number];
-+  kit.add(new PlaneGeometry(right - left, high - low, 6, 8), 'white', { x: x + (left + right) / 2, y: y + (low + high) / 2, z: 0.004 + deep + 0.002 }, { kind: 'canvas' });
++/** Un cadre doré et sa toile, que la page change ; debout, le cadre simple est tourné d'un quart. */
++function hang(kit: Kit, kind: 'gilt' | 'cadre', x: number, y: number, z: number, scale = 1, upright = false): void {
++  const made = kind === 'gilt' ? frame : skins.cadre;
++  kit.add(skinned(made), 'white', { x, y, z: z + 0.004, scale, roll: upright ? Math.PI / 2 : 0 }, { kind });
++  const [left, low, right, high, deep] = made.opening as [number, number, number, number, number];
++  const [long, short] = [(right - left) * scale, (high - low) * scale];
++  const [wide, tall] = upright ? [short, long] : [long, short];
++  const canvas = new PlaneGeometry(wide, tall, 8, 8);
++  // Un cadre un peu plus étroit que la toile en cache les bords, sans l'étirer.
++  const ratio = tall > wide ? 0.784 : 1.347;
++  const [u, v] = [Math.min(1, wide / tall / ratio), Math.min(1, (ratio * tall) / wide)];
++  const uv = canvas.getAttribute('uv');
++  for (let i = 0; i < uv.count; i += 1) uv.setXY(i, 0.5 + (uv.getX(i) - 0.5) * u, 0.5 + (uv.getY(i) - 0.5) * v);
++  kit.add(canvas, 'white', { x, y, z: z + 0.006 + deep * scale }, { kind: 'canvas' });
 +}
 +
 +/** Une applique : une platine, un bras, un abat-jour ouvert en haut et en bas. */
@@ -3451,7 +3843,7 @@ index 0000000..7cd0cff
 +  kit.box(0.8, 0.52, 0.006, 'soot', { y: 0.58, z: inside + 0.004 });
 +  for (const x of [-0.397, 0.397]) kit.box(0.006, 0.52, 0.248, 'soot', { x, y: 0.58, z: inside + 0.124 });
 +  kit.box(0.8, 0.006, 0.248, 'soot', { y: 0.325, z: inside + 0.124 });
-+  picture(kit, 0, 1.78, 0.72, 0.56, 0, 0.3);
++  hang(kit, 'cadre', 0, 1.79, 0.3, 1.36);
 +  // Une applique de chaque côté du tableau.
 +  for (const { at: [, y, z] } of [{ at: LAMPS.mantelNorth }, { at: LAMPS.mantelSouth }]) sconce(kit, -z, y, 0.3);
 +  // Sur la tablette : deux bougeoirs, une boîte.
@@ -3491,12 +3883,11 @@ index 0000000..7cd0cff
 +  }
 +  kit.add(new CylinderGeometry(0.011, 0.011, width + 0.75, 12), 'brass', { x: at, y: 2.4, z: 0.12, roll: Math.PI / 2 });
 +  for (const way of [-1, 1]) kit.add(new SphereGeometry(0.024, 16, 12), 'brass', { x: at + way * (width / 2 + 0.38), y: 2.4, z: 0.12 });
-+  // Au-dessus du fauteuil de lecture, une planche d'herbier.
-+  picture(kit, 1.62, 1.68, 0.4, 0.52, 1);
++  hang(kit, 'cadre', 1.6, 1.68, 0, 1.06, true);
 +
 +  // Le coin de lecture, au nord-est : un fauteuil, un lampadaire, un guéridon, deux livres et une tasse.
 +  kit.on('nook');
-+  model(kit, 'Couch_Small1', { Couch_Blue: 'sofa', Black: 'sofaFoot' }, { x: NOOK.x, z: NOOK.z, turn: -0.72, scale: 0.32 });
++  kit.add(skinned(skins.bergere), 'brick', { x: NOOK.x, z: NOOK.z, turn: -0.72, scale: 0.98 }, { kind: 'bergere' });
 +  const fur = new BufferGeometry();
 +  for (const [name, values, size] of [['position', cat.position, 3], ['normal', cat.normal, 3], ['uv', cat.uv, 2]] as const) fur.setAttribute(name, new BufferAttribute(values, size));
 +  fur.setIndex(new BufferAttribute(cat.index, 1));
@@ -3522,7 +3913,7 @@ index 0000000..7cd0cff
 +  tableLamp(kit, -dresserX, top, Z - dresserZ, dresserY);
 +  model(kit, 'Houseplant_5', { Black: 'pot', Brown: 'soil', Plant_Green: 'leaf' }, { x: 0.56 - slide, y: top, z: 0.25, scale: 0.62 });
 +  for (const [y, turn, w, ink] of [[0.016, 0.1, 0.22, 'book0'], [0.05, -0.12, 0.2, 'book4'], [0.081, 0.05, 0.18, 'book2']] as const) kit.box(w, 0.032, 0.15, ink, { x: 0.16 - slide, y: top + y, z: 0.25, turn });
-+  picture(kit, 0.12 - slide, 1.66, 0.66, 0.5, 2);
++  hang(kit, 'cadre', 0.12 - slide, 1.68, 0, 1.2);
 +  if (facing === 'south') door(kit, -corner.door.at);
 +  if (corner.bench !== undefined) bench(kit, -corner.bench);
 +
@@ -3548,20 +3939,20 @@ index 0000000..7cd0cff
 +  }
 +  if (corner.clock !== undefined) longClock(kit, corner.clock);
 +  // Au-dessus d'un meuble, le tableau monte d'un rien : l'abat-jour ne le touche pas.
-+  gilded(kit, corner.art, 1.75);
++  hang(kit, 'gilt', corner.art, 1.75, 0);
 +  const { plant } = corner;
 +  model(kit, 'Houseplant_1', { Black: 'pot', Brown: 'soil', Plant_Green: 'leaf' }, { x: plant.z, z: X - plant.x, turn: plant.turn, scale: plant.size });
 +  return kit;
 +}
 diff --git a/apercu/salon/src/table.ts b/apercu/salon/src/table.ts
 new file mode 100644
-index 0000000..d7a3780
+index 0000000..f37dc92
 --- /dev/null
 +++ b/apercu/salon/src/table.ts
-@@ -0,0 +1,118 @@
+@@ -0,0 +1,145 @@
 +// La vraie table du jeu : sa scène, ses pièces, ses deux joueurs, sa pendule, et une partie d'exemple qu'ils rejouent sans fin.
 +// Rien n'y est redessiné ; seules les lumières et le sol d'aujourd'hui sont retirés, le décor apporte les siens.
-+import type { Object3D, Scene } from 'three';
++import { type Group, MathUtils, type Object3D, type Scene } from 'three';
 +import type { Color } from 'chess.js';
 +import { EXAMPLES } from '../../../src/game/examples';
 +import { readPgn } from '../../../src/game/pgn';
@@ -3572,7 +3963,9 @@ index 0000000..d7a3780
 +import { seatPlayers } from '../../../src/scene/players';
 +import { createScene } from '../../../src/scene/scene';
 +import { SeatedPlay } from '../../../src/scene/seated-play';
++import { LEAN, type Seat } from '../../../src/scene/seat';
 +import { SETTINGS } from '../../../src/scene/settings';
++import { type PlayerName, type PoseName, release } from './props';
 +
 +/** Où la partie commence : l'ouverture est jouée, le roque vient. */
 +const FIRST_PLY = 12;
@@ -3580,6 +3973,8 @@ index 0000000..d7a3780
 +const ENDING = 5;
 +// Le même partage du temps que la page du jeu : voir `src/ui/page.ts`.
 +const THINKING = 8;
++const SIDES = [['white-seat', 'blanc'], ['black-seat', 'noir']] as const;
++const POSES: PoseName[] = ['droit', 'losange', 'reins', 'deux'];
 +
 +export class Table {
 +  readonly scene: Scene;
@@ -3612,15 +4007,38 @@ index 0000000..d7a3780
 +    }
 +  }
 +
-+  /** Pose sur chaque fauteuil son coussin, et à côté le même fauteuil un peu moins profond, qui sert sans lui. */
-+  cushion(create: (side: 'blanc' | 'noir') => Object3D, bare: () => Object3D): void {
-+    for (const [name, side] of [['white-seat', 'blanc'], ['black-seat', 'noir']] as const) this.scene.getObjectByName(name)!.add(create(side), Object.assign(bare(), { name: 'bare-chair' }));
-+    this.soften(true);
++  /** Pose sur chaque fauteuil ses coussins, dans toutes leurs poses, et à côté le fauteuil moins profond, qui sert sans eux. */
++  cushion(create: (side: PlayerName, pose: PoseName) => Group, bare: () => Object3D): void {
++    for (const [name, side] of SIDES) this.scene.getObjectByName(name)!.add(...POSES.map((pose) => create(side, pose)), Object.assign(bare(), { name: 'bare-chair' }));
++    this.soften('droit');
 +  }
 +
-+  /** Montre les deux coussins, ou les retire. */
-+  soften(on: boolean): void {
-+    for (const name of ['white-seat', 'black-seat']) for (const [part, seen] of [['pillow', on], ['chair', on], ['bare-chair', !on]] as const) this.scene.getObjectByName(name)!.getObjectByName(part)!.visible = seen;
++  /** Montre les coussins dans cette pose, ou les retire ; sans eux, les joueurs s'adossent un peu plus loin, au dossier. */
++  soften(pose: PoseName | undefined): void {
++    LEAN.rest = pose ? -10 : -16;
++    for (const [name] of SIDES) {
++      const seat = this.scene.getObjectByName(name)!;
++      for (const one of POSES) seat.getObjectByName(`pillow-${one}`)!.visible = one === pose;
++      seat.getObjectByName('chair')!.visible = pose !== undefined;
++      seat.getObjectByName('bare-chair')!.visible = pose === undefined;
++    }
++    // Le penché du dos ne se relit que quand une main bouge : on le leur donne tout de suite.
++    for (const seat of Object.values(this.players)) seat.posture = { ...seat.posture, lean: MathUtils.lerp(LEAN.rest, LEAN.chin, seat.posture.left.chin) };
++  }
++
++  private get players(): Record<Color, Seat> {
++    return (this.stage as unknown as { seats: Record<Color, Seat> }).seats;
++  }
++
++  /** Le coussin se regonfle un peu quand le dos le quitte. */
++  plump(): void {
++    for (const [name] of SIDES) {
++      const seat = this.scene.getObjectByName(name)!;
++      const shown = seat.children.find(({ name: one, visible }) => visible && one.startsWith('pillow-')) as Group | undefined;
++      if (!shown) continue;
++      const back = this.players[name === 'white-seat' ? 'w' : 'b'];
++      release(shown, MathUtils.smoothstep(back.body.leanOf(back.posture), LEAN.rest + 1, 8));
++    }
 +  }
 +
 +  /** Remplace la table, sans toucher à ce qui est posé dessus. */
@@ -3745,3 +4163,26 @@ index 68fb5f6..a893856 100644
  // De combien les pieds reculent sous la chaise, pour ne pas toucher ceux d'en face.
  const FEET = new Vector3(0, 0, 0.07);
  // La hauteur de la cheville quand le pied est à plat.
+diff --git a/src/scene/seat.ts b/src/scene/seat.ts
+index bbfe707..a33513e 100644
+--- a/src/scene/seat.ts
++++ b/src/scene/seat.ts
+@@ -26,7 +26,7 @@ import { type Touched, type Trip, checkTrip, handOf, seekTrip, stepsOf } from '.
+ 
+ const SIDES = ['right', 'left'] as const;
+ 
+-const LAID = { flat: 1, fist: 0, open: 0.3, held: 0.008, behind: 0, chin: 0, lean: 0 };
++const LAID = { flat: 1, fist: 0, open: 0.3, held: 0.008, behind: 0, chin: 0, lean: -30 };
+ /**
+  * Comment se tourne une main posée, de tant vers la gauche. Elle penche un peu vers le petit doigt : le coussinet du pouce,
+  * qui la porte, descend plus bas que l'autre bord de la paume.
+@@ -76,7 +76,8 @@ export const RETREAT: Record<Side, HandPosture> = {
+ };
+ // De combien le dos se penche au repos, puis sur sa main, en degrés, et à partir d'où il passe au-dessus
+ // de l'autre main.
+-const LEAN = { rest: 10, chin: 18, far: 27 };
++/** Exporté pour l'aperçu, qui le change selon ce que le joueur a dans le dos. */
++export const LEAN = { rest: -10, chin: 18, far: 27 };
+ // Plus près d'une main, en mètres, celle qui joue passerait à travers ; en face, elle arrive par devant.
+ const CROWDED = { own: 0.15, rival: 0.23 };
+ // L'air que veut un bras autour de lui quand un autre vient jouer, en mètres.
