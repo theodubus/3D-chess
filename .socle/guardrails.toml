@@ -170,7 +170,6 @@ spec_paths = ["memory/decisions/**"]
 "src/scene/piece-shapes.ts" = { max = 128, reason = "mesuré le 2027-01-01 : 128 survivants, les courbes et proportions des pièces, jugées à l'œil" }
 "src/scene/pieces.ts" = { max = 1, reason = "mesuré le 2026-12-29 : 1 survivant équivalent, une égalité entre deux longueurs que rien n'atteint" }
 "src/scene/scene.ts" = { max = 2, reason = "mesuré le 2026-12-29 : 2 survivants, la couleur du sol et la finesse des ombres, jugées à l'œil" }
-"src/scene/settings.ts" = { max = 0 }
 "src/scene/table.ts" = { max = 1, reason = "mesuré le 2026-12-29 : 1 survivant, la couleur du bois, jugée à l'œil" }
 "src/scene/view.ts" = { max = 0 }
 "src/ui/element.ts" = { max = 0 }
