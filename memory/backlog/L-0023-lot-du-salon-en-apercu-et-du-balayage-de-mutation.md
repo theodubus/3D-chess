@@ -15,7 +15,10 @@ Commits : 372c7cb..b508352
 ### Passe 2 — 2027-01-01
 
 Commits : c37f148..c37f148 + arbre de travail 4b1ba25a5598
+- Ouvre : rien
 
 ### Passe 3 — 2027-01-01
 
 Commits : c37f148..56ef11c
+- Bloquant : une ligne abîmée que plus aucun essai ne voyait, le haut d'une case partagée par deux pièces (`src/scene/pieces.ts`), corrigé en commit:0ef1b25
+- Ouvre : rien
