@@ -1260,7 +1260,8 @@ describe('une main qui mène les pièces', () => {
   });
 
   it('dit loin une boule posée sur une pièce, sur la pendule ou sur l’échiquier, et proche dès qu’elle s’y enfonce', () => {
-    const pieces = createPieces(new Map<Square, Piece>([['e4', { type: 'k', color: 'w' }]]));
+    // Un pion voisin, bien plus bas, partage des cases de la table avec le roi.
+    const pieces = createPieces(new Map<Square, Piece>([['e4', { type: 'k', color: 'w' }], ['d4', { type: 'p', color: 'w' }]]));
     pieces.obstacle = new TableClock();
     const [king] = meshesOf(pieces);
     if (!king) throw new Error('pièce absente');
