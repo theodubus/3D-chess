@@ -14,6 +14,6 @@ Le niveau 3 avance une étape à la fois (C-0005@8bdf81b2) ; JA-0003 en dit la r
 ## Prochaines étapes
 
 1. Le salon : reprendre `memory/passation/apercu-salon.patch` (recette en J-2027-01-01-P), corriger, republier à la même adresse. Son accord donné, écrire la tâche qui le met au propre : le décor en une description que la scène lit, la lumière cuite par un script du projet, `ASSETS.md`. Puis la pendule.
-2. La pull request 32, si elle n'est pas fusionnée : avant mardi, sans quoi le balayage planifié, qui tourne sur `main`, échoue encore.
+2. Lire le balayage entier lancé à la main sur `main` (exécution 53202329919, quatre heures) : attendu, un seul module en échec, `src/scene/settings.ts` ; resserrer le plafond de `src/scene/clock.ts`.
 3. D-0030 répondue : T-0072, puis clore B-0030.
 4. Le personnage à visage, que Théo a téléchargé, se dépose à l'étape du corps, pas avant (T-0060).
