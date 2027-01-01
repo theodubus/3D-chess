@@ -9,7 +9,9 @@ Le réglage se fait dans `stryker.config.json` et `stryker.vitest.config.ts` ; a
 
 Mesuré le 1er janvier (J-2027-01-01-C, J-2027-01-01-D), et qui corrige J-2027-01-01-B. Exclure les trois fichiers de parties entières ne sert à rien : ils se sautent déjà sous Stryker. `"ignoreStatic": true` n'écarte que 373 mutants ; il en reste 4 840. Les essais longs passent en dernier (`stryker.vitest.config.ts`). Avec les deux, 5,9 secondes par mutant sur 168 tirés au hasard : huit heures sur la machine de l'agent, et la CI est une fois et demie plus lente.
 
-Reste à gagner un facteur trois. Ce qui coûte : `src/scene/seated-play.test.ts` (61 % du temps) et `src/ui/page.test.ts` (23 %), qui couvrent presque tout le code ; un mutant qui survit les joue en entier, un mutant qui dépasse son délai attend une fois et demie leur durée. Piste : ne les lancer que pour les mutants de leur propre module, par le trieur d'essais de `stryker.vitest.config.ts`, qui peut lire le fichier abîmé ; le dire alors dans ADR-0035, encore proposée, et mesurer sur un échantillon avant de lancer la CI. Puis : `gh api -X POST repos/theodubus/3D-chess/actions/workflows/socle-mutation.yml/dispatches -f ref=<branche>`.
+Le 1er janvier, `src/scene/seated-play.test.ts` et `src/ui/page.test.ts` ne jugent plus que ce qu'aucun autre essai ne traverse (ADR-0036, J-2027-01-01-F) : le temps d'essais prévu passe de 139 à 40 heures. Sur les 123 premiers de 240 mutants tirés au hasard, d'autres calculs tournant à côté : au plus 4 secondes par mutant, contre 5,9 sur une machine libre avant.
+
+Reste : lire le balayage lancé dans la CI sur la branche, écrire l'essai qui manque à chaque module au-dessus de son plafond, et recopier les plafonds mesurés dans les garde-fous.
 
 ## Fait quand
 

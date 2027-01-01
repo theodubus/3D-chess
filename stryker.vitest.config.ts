@@ -1,9 +1,10 @@
 import { defineConfig, mergeConfig } from 'vitest/config';
 import { BaseSequencer, type TestSpecification } from 'vitest/node';
+import { WIDE } from './scripts/mutation/near.ts';
 import base from './vite.config.ts';
 
 // Les essais qui prennent à eux seuls presque tout le temps du balayage, du plus court au plus long.
-const LONG = ['scene/carry', 'scene/pieces', 'scene/body', 'ui/page', 'scene/seated-play'];
+const LONG = ['src/scene/carry.test.ts', 'src/scene/pieces.test.ts', 'src/scene/body.test.ts', ...WIDE];
 
 /**
  * Lance les essais longs en dernier. Un mutant s'arrête au premier essai qui le remarque, et vitest commence
@@ -11,7 +12,7 @@ const LONG = ['scene/carry', 'scene/pieces', 'scene/body', 'ui/page', 'scene/sea
  */
 class ShortFirst extends BaseSequencer {
   override async sort(files: TestSpecification[]): Promise<TestSpecification[]> {
-    const rank = ({ moduleId }: TestSpecification) => LONG.findIndex((name) => moduleId.endsWith(`/src/${name}.test.ts`));
+    const rank = ({ moduleId }: TestSpecification) => LONG.findIndex((name) => moduleId.endsWith(`/${name}`));
     return (await super.sort(files)).sort((a, b) => rank(a) - rank(b));
   }
 }
