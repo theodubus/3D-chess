@@ -7,7 +7,7 @@ Réécrit au fil du travail et borné. Ce qui en sort s'archive dans le journal.
 
 L-0023. Le salon (T-0061) attend les seconds retours de Théo, sur une page privée neuve : https://claude.ai/artifact/UZ9ADeMR8pzLGef61qQXCM. Il y choisit un jour ou aucun, et un siège (J-2027-01-01-A). La pièce bleue est retirée.
 
-Le balayage de mutation se fait couper à 350 minutes : T-0071 l'allège, et l'essaie.
+Le balayage de mutation se fait couper à 350 minutes. T-0071 : `ignoreStatic` seul ne suffit pas, les essais longs passent en dernier (`stryker.vitest.config.ts`) ; mesure en cours, ADR-0035 à récrire d'après elle.
 
 Le niveau 3 avance une étape à la fois (C-0005@8bdf81b2) ; JA-0003 en dit la règle.
 

@@ -3,6 +3,7 @@
   "testRunner": "vitest",
   "vitest": { "configFile": "stryker.vitest.config.ts" },
   "dryRunTimeoutMinutes": 30,
+  "ignoreStatic": true,
   "mutate": ["src/**/*.ts", "!src/**/*.test.ts"],
   "reporters": ["json", "clear-text"],
   "ignorePatterns": [".socle", ".claude", "memory", "dist", "public/engine"]
