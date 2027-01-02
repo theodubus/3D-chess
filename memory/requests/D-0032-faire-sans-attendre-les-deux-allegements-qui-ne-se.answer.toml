@@ -1,0 +1,10 @@
+# Réponse humaine donnée dans la conversation, consignée par l'agent avec
+# le texte exact de l'humain (`citation`). Relue avec le diff.
+# Elle porte sur le texte exact de D-0032-faire-sans-attendre-les-deux-allegements-qui-ne-se.md, dont l'empreinte suit.
+reponse = "valider"
+texte = ""
+par = "Théo"
+date = "2027-01-02"
+canal = "conversation"
+citation = "Les deux premiers allègements autant les faire dans tous les cas si c'est invisible ? \n\nEt le troisième on peut valider dans un artifact puis implementer si c'est validé \n\nEt ok pour l'outil d'appercu"
+empreinte = "sha256:fb7eacb71739acc33f2454b85531ac281d88cbe86c36f58324fa775830503626"
