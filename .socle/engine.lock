@@ -1,9 +1,15 @@
 # Verrou du moteur — écrit par l'installeur, jamais à la main.
 # La CI recalcule l'empreinte ; un moteur altéré dans le projet fait échouer `moteur.empreinte`.
-version = "0.7.0"
+version = "0.8.1"
 mode = "projet"
 engine_dir = ".socle/engine"
-fingerprint = "sha256:ff579d1ab03b2718f5912ec35d5474e4f4aca9e2b76fdc2d3a5179baffa5ec38"
-copied = "sha256:ff579d1ab03b2718f5912ec35d5474e4f4aca9e2b76fdc2d3a5179baffa5ec38"
+fingerprint = "sha256:35cb5755d1fffb48ec6fe18f9e1fbc300c692fe3bf777fd674206d49a38ac487"
+copied = "sha256:35cb5755d1fffb48ec6fe18f9e1fbc300c692fe3bf777fd674206d49a38ac487"
 files = 121
 format = 4
+
+# Les fichiers protégés que l'installeur a posés hors du moteur, et l'empreinte de chacun : tant qu'ils l'ont, la fin de tour les compte à la mise à jour.
+[installed]
+".claude/settings.json" = "sha256:04f8ad3adf7d396414c8d014a0bfe22790ab3e7163b04aa31639895c804be425"
+".claude/skills/socle-handoff/SKILL.md" = "sha256:2d27b12990ff5f943bec90944b6de818ea7a0f86f870032d0a415bba5e93c401"
+".socle/adapter.toml" = "sha256:2d1e66d279db9e89b2831fe79ade4c1ba53b2e70a9b1c20aa85bb40441159e29"

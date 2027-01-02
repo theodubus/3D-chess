@@ -64,5 +64,10 @@
         ]
       }
     ]
+  },
+  "permissions": {
+    "allow": [
+      "Bash(gh api -X PUT repos/theodubus/3D-chess/pulls/*/merge -f sha=*)"
+    ]
   }
 }
