@@ -11,7 +11,7 @@ Le niveau 3 avance une étape à la fois (C-0005@8bdf81b2) ; JA-0003 en dit la r
 
 ## Prochaines étapes
 
-1. T-0073 : ses essais sont écrits (J-2027-01-02-O) ; lire le balayage de ses deux modules, puis la clore. Avant mardi 5 janvier, 3 h 23 à Paris.
+1. La pull request 38 : sa revue sans contexte, puis sa fusion, avant mardi 5 janvier, 3 h 23 à Paris (J-2027-01-02-P).
 2. T-0075, puis clore L-0024.
 3. Le balayage de mardi lu : clore T-0072, puis B-0030.
 4. L-0025 : reste T-0076, compresser les modèles, et T-0078, le plafond. Les cases sont faites (T-0077).

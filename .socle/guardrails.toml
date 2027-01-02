@@ -163,7 +163,7 @@ spec_paths = ["memory/decisions/**"]
 "src/game/position.ts" = { max = 0 }
 "src/game/steps.ts" = { max = 0 }
 "src/main.ts" = { max = 5, reason = "mesuré le 2026-12-29 : 5 survivants, le branchement au navigateur, que seule une capture exerce" }
-"src/scene/board.ts" = { max = 2, reason = "mesuré le 2026-12-29 : 2 survivants, la couleur du cadre et des cases claires, jugées à l'œil" }
+"src/scene/board.ts" = { max = 1, reason = "mesuré le 2027-01-02 : 1 survivant, la couleur du cadre, jugée à l'œil" }
 "src/scene/camera.ts" = { max = 0 }
 "src/scene/carry.ts" = { max = 0 }
 "src/scene/clock.ts" = { max = 6, reason = "mesuré le 2027-01-02 : 6 survivants, le dessin des chiffres et la matière du bois, jugés à l'œil, et deux équivalents" }
