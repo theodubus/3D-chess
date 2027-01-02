@@ -3,6 +3,7 @@ import { Group, type Object3D } from 'three';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
 import { Body } from './body';
 import { createChair } from './chair';
+import type { Decor } from './decor/decor';
 import type { SeatedPlay } from './seated-play';
 
 /** Ce que portent les deux joueurs : chacun a la couleur de ses pièces, et ses articulations l'autre. */
@@ -23,15 +24,15 @@ export function modelFinder(
     );
 }
 
-/** Assied deux joueurs face à face, chacun sur sa chaise, et leur confie la partie. */
-export function seatPlayers(model: Object3D, play: SeatedPlay): Group {
+/** Assied deux joueurs face à face, chacun sur sa chaise ou sur le siège de ce décor, et leur confie la partie. */
+export function seatPlayers(model: Object3D, play: SeatedPlay, decor?: Pick<Decor, 'comfort' | 'seatOf'>): Group {
   const players = new Group();
   players.name = 'players';
   for (const color of ['w', 'b'] as const) {
-    const body = new Body(clone(model), COLORS[color]);
+    const body = new Body(clone(model), COLORS[color], decor?.comfort);
     const seat = new Group();
     seat.name = color === 'w' ? 'white-seat' : 'black-seat';
-    seat.add(createChair(), body);
+    seat.add(decor?.seatOf(color) ?? createChair(), body);
     // Les noirs sont en face : la même place, après un demi-tour.
     if (color === 'b') seat.rotation.y = Math.PI;
     players.add(seat);

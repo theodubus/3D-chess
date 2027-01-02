@@ -37,6 +37,21 @@ main {
   height: 100%;
 }
 
+/* Le temps que le salon se charge, sa place reste unie : la table nue ne sert que s'il manque. */
+#waiting {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  margin: 0;
+  background: var(--ground);
+  pointer-events: none;
+}
+
+#waiting[hidden] {
+  display: none;
+}
+
 #views {
   position: absolute;
   top: max(0.5rem, env(safe-area-inset-top));

@@ -9,9 +9,12 @@ import { STEP_SECONDS } from '../../src/game/steps';
 import playerModel from '../../src/scene/assets/player.glb?url';
 import { TableCamera } from '../../src/scene/camera';
 import { TableClock } from '../../src/scene/clock';
+import salonModel from '../../src/scene/assets/salon.bin?url';
+import { decorFinder } from '../../src/scene/decor/develop';
+import salon from '../../src/scene/decor/salon.json';
 import { createPieces } from '../../src/scene/pieces';
 import { seatPlayers } from '../../src/scene/players';
-import { createScene } from '../../src/scene/scene';
+import { createScene, enterDecor } from '../../src/scene/scene';
 import { SeatedPlay } from '../../src/scene/seated-play';
 import { SETTINGS } from '../../src/scene/settings';
 import { elementOf } from '../../src/ui/element';
@@ -44,8 +47,6 @@ clock.show(
 );
 const scene = createScene(pieces, SETTINGS.light, clock);
 const stage = new SeatedPlay(pieces);
-// `--alone` : personne à table, les pièces se déplacent seules.
-if (!query.has('alone')) scene.add(seatPlayers((await new GLTFLoader().loadAsync(playerModel)).scene, stage));
 const playback = new Playback(stage, game);
 
 const view = query.get('view') === 'far' ? SETTINGS.far : SETTINGS.near;
@@ -63,6 +64,13 @@ const renderer = new WebGLRenderer({ canvas, antialias: true, preserveDrawingBuf
 renderer.shadowMap.enabled = true;
 renderer.setSize(width * columns, height * rows);
 renderer.setScissorTest(true);
+
+// `--plain` : la table nue, sans le salon.
+const loader = new GLTFLoader();
+const decor = query.has('plain') ? undefined : await decorFinder(loader, salonModel, salon, renderer)();
+if (decor) enterDecor(scene, decor);
+// `--alone` : personne à table, les pièces se déplacent seules.
+if (!query.has('alone')) scene.add(seatPlayers((await loader.loadAsync(playerModel)).scene, stage, decor));
 
 /** Un pas de tout ce qui bouge : la partie, et ce que font les joueurs entre deux gestes. */
 const step = () => {
@@ -94,8 +102,11 @@ begin();
 // `--after 1` : la planche va une seconde plus loin, le temps que les mains rentrent.
 const every = (steps + number('after', 0) / STEP_SECONDS) / Math.max(1, tiles - 1);
 for (let tile = 0, done = 0; tile < tiles; tile += 1) {
+  const before = done;
   for (; done < Math.round(tile * every); done += 1) step();
   stage.pose();
+  // La première image laisse à chaque coussin le temps de céder.
+  decor?.live(tile ? (done - before) * STEP_SECONDS : 1, camera.position, { w: stage.leanOf('w'), b: stage.leanOf('b') });
   const x = (tile % columns) * width;
   const y = (rows - 1 - Math.floor(tile / columns)) * height;
   renderer.setViewport(x, y, width, height);

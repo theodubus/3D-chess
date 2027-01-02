@@ -7,12 +7,13 @@ import { StepClock } from '../game/steps';
 import { TableCamera } from '../scene/camera';
 import { HAND } from '../scene/carry';
 import { TableClock } from '../scene/clock';
+import type { Decor } from '../scene/decor/decor';
 import { createPieces } from '../scene/pieces';
 import { seatPlayers } from '../scene/players';
-import { createScene, setLight } from '../scene/scene';
+import { createScene, enterDecor, setLight } from '../scene/scene';
 import { SeatedPlay } from '../scene/seated-play';
 import { SETTINGS, type Settings } from '../scene/settings';
-import { type ViewRenderer, renderView } from '../scene/view';
+import { Sharpness, type ViewRenderer, renderView } from '../scene/view';
 import { elementOf } from './element';
 import { describeEnd } from './ending';
 import { connectLivePanel } from './live-panel';
@@ -32,7 +33,8 @@ const THINKING = 8;
 /**
  * Branche les commandes de la page sur cette partie, et la partie sur la scène. Une partie en
  * direct n'est proposée que si `findPlayer` trouve un moteur. Les joueurs s'assoient quand
- * `findModel` trouve leur modèle ; jusque-là, les pièces se déplacent seules.
+ * `findModel` trouve leur modèle, dans le décor que trouve `findDecor` ; sans eux, les pièces se
+ * déplacent seules, sur une table nue.
  */
 export function startPage(
   renderer: ViewRenderer,
@@ -40,6 +42,7 @@ export function startPage(
   settings: Settings = SETTINGS,
   findPlayer: () => Promise<StartPlayer | undefined> = () => Promise.resolve(undefined),
   findModel: () => Promise<Object3D | undefined> = () => Promise.resolve(undefined),
+  findDecor: () => Promise<Decor | undefined> = () => Promise.resolve(undefined),
 ): void {
   const game = readPgn(pgn);
   const pieces = createPieces(game.start);
@@ -48,6 +51,16 @@ export function startPage(
   const scene = createScene(pieces, settings.light, clock);
   const view = elementOf('#view', HTMLCanvasElement);
   const camera = new TableCamera(settings.near, view);
+  const sharpness = new Sharpness();
+  const fit = () => {
+    renderView(renderer, scene, camera, {
+      width: view.clientWidth,
+      height: view.clientHeight,
+      pixelRatio: sharpness.of(window.devicePixelRatio),
+    });
+  };
+  /** Le décor, une fois là. */
+  let decor: Decor | undefined;
   const stage = new SeatedPlay(pieces);
   stage.unhurried = true;
   const playback = new Playback(stage, game);
@@ -109,11 +122,17 @@ export function startPage(
   let last: number | undefined;
   let drawn = 0;
   const steps = new StepClock();
+  // Le salon et ses joueurs arrivent ensemble, et se dessinent une fois avant de se montrer.
+  let awaited = true;
+  const unveil = () => {
+    elementOf('#waiting', HTMLElement).hidden ||= !awaited;
+  };
   const draw = (now: number) => {
     const seconds = Math.min(now - (last ?? now), LONGEST_FRAME) / 1000;
     const playing = live?.leader ?? playback;
     if (playing.moving || camera.turning || stage.busy) stale = true;
-    if (stage.alive && now - drawn >= BREATHING_FRAME) stale = true;
+    const alive = stage.alive || decor !== undefined;
+    if (alive && now - drawn >= BREATHING_FRAME) stale = true;
     const began = performance.now();
     const enough = Math.max(THINKING, 500 * seconds);
     const late = () => performance.now() - began > enough;
@@ -131,12 +150,16 @@ export function startPage(
     if (live && followLive(live)) stale = true;
     if (stale) {
       stage.pose();
-      renderer.render(scene, camera);
+      decor?.live(Math.min(now - drawn, LONGEST_FRAME) / 1000, camera.position, { w: stage.leanOf('w'), b: stage.leanOf('b') });
+      // Changer la taille de l'image la redessine.
+      if (decor && last !== undefined && sharpness.after(now - last)) fit();
+      else renderer.render(scene, camera);
       drawn = now;
+      unveil();
     }
     stale = false;
     refresh();
-    drawing = live !== undefined || playback.moving || camera.turning || stage.alive;
+    drawing = live !== undefined || playback.moving || camera.turning || alive;
     last = drawing ? now : undefined;
     if (drawing) requestAnimationFrame(draw);
   };
@@ -244,19 +267,19 @@ export function startPage(
     });
   });
 
-  void findModel().then((model) => {
-    if (!model) return;
-    scene.add(seatPlayers(model, stage));
-    wake();
+  void Promise.all([findModel(), findDecor()]).then(([model, found]) => {
+    awaited = false;
+    decor = found;
+    if (decor) {
+      enterDecor(scene, decor);
+      panel.forgetLights();
+    }
+    if (model) scene.add(seatPlayers(model, stage, decor));
+    if (model || decor) wake();
+    else unveil();
   });
 
-  new ResizeObserver(() => {
-    renderView(renderer, scene, camera, {
-      width: view.clientWidth,
-      height: view.clientHeight,
-      pixelRatio: window.devicePixelRatio,
-    });
-  }).observe(view);
+  new ResizeObserver(fit).observe(view);
   refresh();
   watchVersion();
 }

@@ -89,7 +89,7 @@ export class GlbWriter {
 
   /** Ajoute ces nombres, et rend le rang de leur accesseur. */
   add(
-    typed: Float32Array | Int8Array | Uint8Array | Uint16Array,
+    typed: Float32Array | Int8Array | Uint8Array | Int16Array | Uint16Array | Uint32Array,
     accessor: Omit<Accessor, 'bufferView'>,
     view: Pick<View, 'target' | 'byteStride'> = {},
   ): number {
@@ -97,6 +97,13 @@ export class GlbWriter {
     this.bufferViews.push({ buffer: 0, byteOffset: this.length, byteLength: bytes.length, ...view });
     this.length += this.push(bytes);
     return this.accessors.push({ bufferView: this.bufferViews.length - 1, ...accessor }) - 1;
+  }
+
+  /** Ajoute ces octets tels quels, une image par exemple, et rend le rang de leur vue. */
+  addBytes(bytes: Buffer): number {
+    this.bufferViews.push({ buffer: 0, byteOffset: this.length, byteLength: bytes.length });
+    this.length += this.push(bytes);
+    return this.bufferViews.length - 1;
   }
 
   private push(bytes: Buffer): number {

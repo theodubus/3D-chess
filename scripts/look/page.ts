@@ -46,6 +46,8 @@ try {
       console.error(`${name} : ${message.text()}`);
     });
     await page.goto(values.url ?? server?.url ?? '');
+    // Le salon et ses joueurs se montrent ensemble, une fois chargés.
+    await page.locator('#waiting').waitFor({ state: 'hidden', timeout: 120_000 });
     for (const token of tokens) {
       if (token.kind !== 'option') continue;
       if (token.name === 'click') await page.locator(token.value).click();

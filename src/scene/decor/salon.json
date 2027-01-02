@@ -1,0 +1,41 @@
+{
+  "room": { "x": 2.5, "z": 2.5, "height": 2.7, "apron": 2 },
+  "walls": { "west": 0.62, "east": 0.62, "north": 0.35, "south": 0.6 },
+  "nook": { "x": 1.74, "z": -1.72 },
+  "background": "#0a0b0a",
+  "exposure": 1.4,
+  "ambient": 1,
+  "comfort": { "lean": -22, "tilt": 14, "rise": 0.07 },
+  "lamp": { "at": [-0.13, 1.67, -0.05], "color": "#fff0dc", "power": 5, "angle": 1.05, "penumbra": 0.8 },
+  "lamps": 0.97,
+  "rims": [
+    { "at": [0.95, 1.95, -1.75], "color": "#ffe2bd", "power": 33.4, "reach": 2.15 },
+    { "at": [1.8, 1.35, 0.5], "color": "#ffdcb0", "power": 7.86, "reach": 2.3 },
+    { "at": [-0.75, 1.8, 1.95], "color": "#ffdcb0", "power": 4.91, "reach": 2.2 },
+    { "at": [-1.8, 0.62, 0], "color": "#ff9a5c", "power": 4, "reach": 2.7, "fire": true }
+  ],
+  "halos": [
+    { "at": [-2.07, 1.74, -0.57], "side": "west", "width": 0.6, "color": "#ffc98a", "light": 0.194 },
+    { "at": [-2.07, 1.74, 0.57], "side": "west", "width": 0.6, "color": "#ffc98a", "light": 0.194 },
+    { "at": [2.16, 1.44, -2.14], "side": "nook", "width": 1.1, "color": "#ffc98a", "light": 0.194 },
+    { "at": [2.22, 1.2, 0], "side": "east", "width": 0.95, "color": "#ffc98a", "light": 0.194 },
+    { "at": [0.26, 1.24, 2.25], "side": "south", "width": 0.95, "color": "#ffc98a", "light": 0.194 },
+    { "at": [-2.19, 0.52, 0], "side": "west", "width": 1.7, "color": "#ff8a3c", "light": 0.189 }
+  ],
+  "fire": {
+    "color": [1, 0.41, 0.135],
+    "light": 1.1,
+    "waver": 0.7,
+    "pace": 0.75,
+    "coals": 0.85,
+    "flames": [[-0.12, 0.56, 0.2], [0.12, 0.56, 0.2], [0, 0.4, 0.27]],
+    "tongues": [
+      { "x": 0, "z": 0.152, "wide": 0.5, "tall": 0.42, "foot": 0.405, "bright": 1.05 },
+      { "x": 0.06, "z": 0.2, "wide": 0.38, "tall": 0.33, "foot": 0.42, "bright": 1 },
+      { "x": -0.08, "z": 0.204, "wide": 0.36, "tall": 0.28, "foot": 0.42, "bright": 1 },
+      { "x": 0.02, "z": 0.279, "wide": 0.4, "tall": 0.1, "foot": 0.345, "bright": 0.42 }
+    ],
+    "shine": { "x": -2.19, "light": 6.5 }
+  },
+  "pane": { "x": -0.06, "color": "#3a4c6b", "light": 0.96 }
+}

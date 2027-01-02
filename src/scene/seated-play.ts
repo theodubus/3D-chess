@@ -110,6 +110,11 @@ export class SeatedPlay implements Stage {
     return this.seats[color]?.posture;
   }
 
+  /** De combien se penche le dos de qui est assis de ce côté, en degrés. */
+  leanOf(color: Color): number | undefined {
+    return this.seats[color]?.lean;
+  }
+
   show(position: Position, aside: Aside, turn: Color = 'w', follows = false): void {
     this.searches.advance();
     const { lead } = this;
@@ -177,16 +182,20 @@ export class SeatedPlay implements Stage {
     this.search(this.pass(this.clocks.play.take(seconds * this.speed), this.clocks.life.take(seconds)));
   }
 
-  /** Fait passer ce temps réel, en secondes, sur la seule respiration : elle n'attend pas les mains qui cherchent. */
+  /**
+   * Fait passer ce temps réel, en secondes, sur la seule respiration, et sur un dos qui se laisse aller : ils
+   * n'attendent pas les mains qui cherchent.
+   */
   breathe(seconds: number): void {
     this.breathing += seconds;
+    for (const seat of Object.values(this.seats)) seat.recline(seconds, this.lead?.held && this.lead.seat === seat);
   }
 
   /** Donne aux corps leur posture du moment : une fois par image, juste avant de la dessiner. */
   pose(): void {
-    for (const { color, posture, body } of Object.values(this.seats)) {
+    for (const { color, posture, body, sunk } of Object.values(this.seats)) {
       const breaths = this.breathing / BREATH.seconds + BREATH.ahead[color];
-      body.pose({ ...posture, breath: 0.5 - 0.5 * Math.cos(2 * Math.PI * breaths) });
+      body.pose({ ...posture, breath: 0.5 - 0.5 * Math.cos(2 * Math.PI * breaths) }, sunk);
     }
   }
 

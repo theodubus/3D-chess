@@ -16,6 +16,7 @@ const { values } = parseArgs({
     view: { type: 'string' },
     clock: { type: 'string' },
     alone: { type: 'boolean' },
+    plain: { type: 'boolean' },
     played: { type: 'boolean' },
     pgn: { type: 'string' },
     out: { type: 'string', default: 'captures/planche.png' },

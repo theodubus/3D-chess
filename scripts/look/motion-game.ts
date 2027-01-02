@@ -1,6 +1,7 @@
 // Ce que `motion-report.ts` charge par Vite, avec la scène : une partie d'exemple jouée comme la page, sans la dessiner.
 import { loadPlayerModel } from '../../test/player-model';
 import { nameOf, playThrough } from '../../test/seated-game';
+import { loadSalon } from '../../test/salon';
 import { SeatedTable } from '../../test/seated-table';
 import { EXAMPLES } from '../../src/game/examples';
 import { readPgn } from '../../src/game/pgn';
@@ -15,7 +16,7 @@ export async function watchGame(index: number): Promise<GameMotion> {
   const example = EXAMPLES[index];
   if (!example) throw new Error(`--game va de 0 à ${String(EXAMPLES.length - 1)}`);
   const game = readPgn(example.pgn);
-  const table = new SeatedTable(await loadPlayerModel(), game.start);
+  const table = new SeatedTable(await loadPlayerModel(), game.start, await loadSalon());
   const playback = new Playback(table.play, game);
   playback.play();
   const { plies, instants } = await playThrough(table, playback, () => playback.moving || table.play.busy, () => undefined, false);

@@ -18,6 +18,19 @@ export interface Posture {
   breath: number;
 }
 
+/** Comment un siège laisse se tenir qui y est assis. */
+export interface Comfort {
+  /** De combien le dos se penche au repos, en degrés : négatif, il s'adosse. */
+  lean: number;
+  /** De combien le bassin bascule en arrière, en degrés, quand le dos s'abandonne à ce qui le porte. */
+  tilt: number;
+  /** De combien le bassin se soulève au plus, en mètres, pour que le dos aille loin. */
+  rise: number;
+}
+
+/** Au bord d'une chaise, sans rien dans le dos. */
+export const UPRIGHT: Comfort = { lean: 10, tilt: 0, rise: 0.125 };
+
 /** Où sont ses hanches : assis au bord de sa chaise, le ventre près de la table. */
 const HIPS = new Vector3(0, 0.516, 0.62);
 
@@ -29,7 +42,9 @@ export const MOST_LEAN = 55;
 // Qui va loin se soulève de sa chaise : les hanches montent et avancent d'autant, en mètres, et le
 // bassin bascule d'autant, en degrés, quand le dos se penche entre ces deux angles. Plus tard, ou plus vite, la tête
 // plongerait avec le dos, puis remonterait avec les hanches.
-const RISE = { by: new Vector3(0, 0.125, -0.042), tilt: 11, from: 14, to: 60 };
+const RISE = { forward: 0.042, tilt: 11, from: 14, to: 60 };
+// Entre ces deux angles, le dos s'abandonne à ce qui le porte, et le bassin bascule avec lui.
+const RECLINE = { from: 0, to: -20 };
 // De combien les pieds reculent sous la chaise, pour ne pas toucher ceux d'en face.
 const FEET = new Vector3(0, 0, 0.07);
 // La hauteur de la cheville quand le pied est à plat.
@@ -93,7 +108,11 @@ export class Body extends Group {
   private readonly neckRest: Quaternion;
   private readonly neckLocal: Quaternion;
 
-  constructor(model: Object3D, colors: Record<string, number>) {
+  constructor(
+    model: Object3D,
+    colors: Record<string, number>,
+    readonly comfort: Comfort = UPRIGHT,
+  ) {
     super();
     this.name = 'body';
     this.add(model);
@@ -144,9 +163,12 @@ export class Body extends Group {
     });
   }
 
-  /** Prend cette posture : le dos se penche juste assez pour chaque main, et les bras font le reste. */
-  pose(posture: Posture): void {
-    this.attempt(posture);
+  /**
+   * Prend cette posture : le dos se penche juste assez pour chaque main, mais pas moins que `least`, en degrés, et les
+   * bras font le reste.
+   */
+  pose(posture: Posture, least = -Infinity): void {
+    this.attempt(posture, least);
     for (const leg of this.legs) this.bendLeg(leg);
   }
 
@@ -154,11 +176,11 @@ export class Body extends Group {
    * Prend cette posture sans ses jambes : assez pour savoir ce que touchent ses mains, et plus vite.
    * `pose` remet tout en place.
    */
-  attempt(posture: Posture): void {
+  attempt(posture: Posture, least = -Infinity): void {
     this.closeFor(posture);
     const wrists = this.wristsFor(posture);
     const yaw = this.yawFor(wrists, posture);
-    const lean = this.leanFor(wrists, yaw, posture);
+    const lean = Math.max(least, this.leanFor(wrists, yaw, posture));
     // Une inspiration redresse le dos d'un rien, et hausse les épaules.
     const chest = this.bendBack(lean, yaw, BREATH.back * posture.breath);
     const propped = Math.max(posture.right.chin, posture.left.chin);
@@ -256,10 +278,19 @@ export class Body extends Group {
     return followed + (posture.right.twist ?? 0) + (posture.left.twist ?? 0);
   }
 
-  /** Assied le bassin, ou le soulève de cette part, et rend où il est. */
-  private settle(rise: number): Frame {
-    const at = this.seated.at.clone().addScaledVector(RISE.by, rise);
-    const turn = around(X, -MathUtils.degToRad(RISE.tilt * rise)).multiply(this.seated.turn);
+  /** Met dans `at` où est le bassin quand le dos se penche ainsi, et dans `turn` comment il se tourne. */
+  private hipsFor(lean: number, { at, turn }: Frame): void {
+    const { tilt, rise } = this.comfort;
+    const risen = MathUtils.smoothstep(lean, RISE.from, RISE.to);
+    const sunk = 1 - MathUtils.smoothstep(lean, RECLINE.to, RECLINE.from);
+    at.copy(this.seated.at).add(step.set(0, rise * risen, -RISE.forward * risen));
+    turn.setFromAxisAngle(X, MathUtils.degToRad(tilt * sunk - RISE.tilt * risen)).multiply(this.seated.turn);
+  }
+
+  /** Assied le bassin, ou le soulève si le dos se penche loin, et rend où il est. */
+  private settle(lean: number): Frame {
+    const { at, turn } = { at: new Vector3(), turn: new Quaternion() };
+    this.hipsFor(lean, { at, turn });
     this.hips.position.copy(at).sub(this.above.at).applyQuaternion(this.unturned);
     this.hips.quaternion.copy(this.unturned).multiply(turn);
     this.frames.set(this.hips, { at, turn });
@@ -268,7 +299,7 @@ export class Body extends Group {
 
   /** Penche et tourne le dos, un peu à chaque os, et rend le repère de la poitrine. */
   private bendBack(lean: number, yaw: number, back = 0): Frame {
-    let frame = this.settle(MathUtils.smoothstep(lean, RISE.from, RISE.to));
+    let frame = this.settle(lean);
     let share = 0;
     this.spine.forEach(({ bone, rest }, index) => {
       share += SHARES[index] ?? 0;
@@ -283,10 +314,8 @@ export class Body extends Group {
 
   /** Où `bendBack` mettrait la poitrine, sans rien bouger : le dos essaie ainsi plusieurs inclinaisons. */
   private chestFor(lean: number, yaw: number): Frame {
-    const rise = MathUtils.smoothstep(lean, RISE.from, RISE.to);
     const { at, turn } = chest;
-    at.copy(this.seated.at).addScaledVector(RISE.by, rise);
-    turn.setFromAxisAngle(X, -MathUtils.degToRad(RISE.tilt * rise)).multiply(this.seated.turn);
+    this.hipsFor(lean, chest);
     let share = 0;
     this.spine.forEach(({ bone, rest }, index) => {
       share += SHARES[index] ?? 0;
