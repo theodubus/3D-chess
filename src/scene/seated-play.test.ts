@@ -680,8 +680,8 @@ describe('deux places', () => {
   /** La main gauche des blancs s'est-elle retirée devant cette tour ? */
   const withdrawn = (play: SeatedPlay) => (play.postureOf('w')?.left.grip.distanceTo(RETREAT.left.grip) ?? NaN) < 1e-3;
 
-  it.each([['les blancs', 'w', 'b'], ['les noirs', 'b', 'w']] as const)('se connaissent, %s assis d’abord', (_, ...colors) => {
-    const { play } = sit(ROOK, [...colors]);
+  it.each([['les blancs', 'w', 'b'], ['les noirs', 'b', 'w']] as const)('se connaissent, %s assis d’abord', (_, one, other) => {
+    const { play } = sit(ROOK, [one, other]);
     perform(play, [{ kind: 'move', from: 'd8', to: 'd1' }]);
     expect(withdrawn(play)).toBe(true);
     wait(play, 1);

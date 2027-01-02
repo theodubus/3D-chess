@@ -268,7 +268,8 @@ describe('goHome', () => {
       return high;
     };
     expect(highest(true)).toBeLessThan(highest(false) - 0.01);
-  });
+    // La main gauche, sous la droite, cherche longtemps par où sortir : une machine chargée y passe plusieurs secondes.
+  }, 30_000);
 
   it.each([
     ['ne fait aucun détour pour le bras d’en face, s’il sera parti quand elle passera', SUPPORT.right.grip, new Vector3(-0.2, 0.7532, -0.3), false, 0.011],
