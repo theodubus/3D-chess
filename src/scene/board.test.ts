@@ -1,24 +1,24 @@
 import { Chess, SQUARES, type Square } from 'chess.js';
-import { Box3, type Group, Mesh, MeshStandardMaterial, type Object3D, Vector3 } from 'three';
+import { Box3, type BufferGeometry, type Group, Mesh, MeshStandardMaterial, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
 import { BOARD, BOARD_SIDE, createBoard, fitsOnBoard, squareCenter } from './board';
 
 // Les sommets sont en simple précision : au micromètre près.
 const PRECISION = 6;
 
-function slab(board: Group, square: Square): Object3D {
-  const mesh = board.getObjectByName(`square-${square}`);
-  if (!mesh) throw new Error(`case absente : ${square}`);
-  return mesh;
-}
-
-function brightness(board: Group, square: Square): number {
-  const mesh = slab(board, square);
-  if (!(mesh instanceof Mesh) || !(mesh.material instanceof MeshStandardMaterial)) {
-    throw new Error('matière inattendue');
-  }
-  const { r, g, b } = mesh.material.color;
-  return r + g + b;
+/** La dalle dessinée là où est cette case, et la clarté de sa matière ; une dalle est une boîte, de 24 sommets. */
+function slab(board: Group, square: Square): { box: Box3; brightness: number } {
+  const center = squareCenter(square).setY(BOARD.thickness - BOARD.inlay / 2);
+  const found = board.children.flatMap((mesh) => {
+    if (!(mesh instanceof Mesh) || !(mesh.material instanceof MeshStandardMaterial)) throw new Error('objet inattendu');
+    const { r, g, b } = mesh.material.color;
+    const drawn = (mesh.geometry as BufferGeometry).getAttribute('position');
+    const corners = Array.from({ length: drawn.count }, (_, at) => mesh.localToWorld(new Vector3().fromBufferAttribute(drawn, at)));
+    const boxes = Array.from({ length: drawn.count / 24 }, (_, at) => new Box3().setFromPoints(corners.slice(24 * at, 24 * (at + 1))));
+    return boxes.filter((box) => box.getCenter(new Vector3()).distanceTo(center) < 1e-6).map((box) => ({ box, brightness: r + g + b }));
+  });
+  if (!found[0] || found.length > 1) throw new Error(`${String(found.length)} dalles en ${square}`);
+  return found[0];
 }
 
 describe('squareCenter', () => {
@@ -56,9 +56,9 @@ describe('fitsOnBoard', () => {
 describe('createBoard', () => {
   it('a une case sombre en a1, et les couleurs de chess.js partout', () => {
     const [chess, board] = [new Chess(), createBoard()];
-    const shades = new Map(SQUARES.map((square) => [square, brightness(board, square)]));
-    const light = brightness(board, 'h1');
-    const dark = brightness(board, 'a1');
+    const shades = new Map(SQUARES.map((square) => [square, slab(board, square).brightness]));
+    const light = slab(board, 'h1').brightness;
+    const dark = slab(board, 'a1').brightness;
 
     expect(dark).toBeLessThan(light);
     for (const [square, shade] of shades) {
@@ -69,7 +69,7 @@ describe('createBoard', () => {
   it('couvre chaque case d’une dalle à sa taille, au niveau où se posent les pièces', () => {
     const board = createBoard();
     for (const square of SQUARES) {
-      const box = new Box3().setFromObject(slab(board, square));
+      const box = slab(board, square).box;
       const center = squareCenter(square);
 
       expect(box.max.y).toBeCloseTo(BOARD.thickness, PRECISION);
@@ -100,7 +100,7 @@ describe('createBoard', () => {
     const frame = board.getObjectByName('board-frame');
 
     expect(board.name).toBe('board');
-    expect(board.children).toHaveLength(65);
+    expect(board.children).toHaveLength(3);
     for (const child of board.children) expect(child.receiveShadow).toBe(true);
     expect(frame?.castShadow).toBe(true);
   });
