@@ -7,6 +7,8 @@ Réécrit au fil du travail et borné. Ce qui en sort s'archive dans le journal.
 
 L-0024. Le salon validé par Théo est dans la page (T-0074), relu et corrigé (J-2027-01-02-G) ; la pull request 35 le publie. Reste T-0075, ranger dans le projet ce qui le fabrique.
 
+La mise à jour du socle en 0.8.1 attend la réponse de Théo à D-0031, sur sa propre pull request (J-2027-01-02-I) ; elle se fusionne avant tout autre lot.
+
 Le niveau 3 avance une étape à la fois (C-0005@8bdf81b2) ; JA-0003 en dit la règle.
 
 ## Prochaines étapes
