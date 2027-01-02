@@ -415,7 +415,7 @@ index 0000000..ebed620
 +}
 diff --git a/apercu/salon/bake/cushions.py b/apercu/salon/bake/cushions.py
 new file mode 100644
-index 0000000..069445e
+index 0000000..68bd969
 --- /dev/null
 +++ b/apercu/salon/bake/cushions.py
 @@ -0,0 +1,139 @@
@@ -434,7 +434,7 @@ index 0000000..069445e
 +rad=np.radians
 +# Un coussin droit, en plusieurs épaisseurs : au repos, sans rien contre lui, en mètres ; et de combien le dossier s'avance, pour qu'un dos qui ne bouge
 +# pas reste calé contre un coussin plus mince. Celui des noirs n'est pas posé comme celui des blancs.
-+THICK={'vingt':(.20,.035),'quinze':(.15,.060),'dix':(.10,.074)}
++THICK={'quinze':(.15,.060)}
 +# Chacun : lequel des deux modèles, sa largeur, sa hauteur, son inclinaison, son roulis, son tour, son écart, de combien il s'enfonce.
 +LAID={'blanc':(1,.96,1.0,10,-4,4,.010,.022),'noir':(0,.96,1.0,10,6,-5,-.012,.022)}
 +def chair_of(on):
@@ -738,10 +738,10 @@ index 0000000..1f9ac53
 +}
 diff --git a/apercu/salon/bake/light.ts b/apercu/salon/bake/light.ts
 new file mode 100644
-index 0000000..1f94747
+index 0000000..e1f1cb0
 --- /dev/null
 +++ b/apercu/salon/bake/light.ts
-@@ -0,0 +1,445 @@
+@@ -0,0 +1,444 @@
 +// Cuit la lumière du salon : l'éclairage direct de chaque lampe avec ses ombres douces, puis quatre rebonds. Chaque point de
 +// la pièce lance des rayons autour de lui ; ce qu'ils touchent, lu une fois, sert à tous les rebonds et à toutes les ambiances.
 +import { readFileSync, writeFileSync } from 'node:fs';
@@ -1029,8 +1029,7 @@ index 0000000..1f94747
 +export async function bake(rays = '128', only = '', samples = '36') {
 +  for (const corner of CORNERS) if (!only || only === corner.name) {
 +    const room = await one(rays, corner, samples);
-+    const { moods } = await one(rays, corner, samples, true);
-+    const bare = Object.fromEntries(Object.entries(moods).map(([name, parts]) => [name, parts.map(({ light, fire, open }, n) => (room.masses[n]!.side === 'base' ? { light, fire, ...(open ? { open } : {}) } : {}))]));
++    const bare = {};
 +    writeFileSync(`apercu/salon/baked/room-${corner.name}.json`, JSON.stringify({ ...room, bare }));
 +    console.log(corner.name, (JSON.stringify({ ...room, bare }).length / 1e6).toFixed(2), 'Mo');
 +  }
@@ -1216,10 +1215,10 @@ index 0000000..395a3d9
 +console.log('paquet', (packed.length / 1e6).toFixed(2), 'Mo', texts.length, 'morceaux');
 diff --git a/apercu/salon/bake/props.py b/apercu/salon/bake/props.py
 new file mode 100644
-index 0000000..cb3f265
+index 0000000..c41f5e1
 --- /dev/null
 +++ b/apercu/salon/bake/props.py
-@@ -0,0 +1,101 @@
+@@ -0,0 +1,100 @@
 +# Allège le fauteuil et la table de Poly Haven (CC0) pour la page, les met à la taille de la scène, et vérifie que rien n'entre
 +# dans un joueur, sur toute la partie. « bake/props_get.py », « envelope » et « envelope envelope-nu nu » d'abord ; `bake/cushions.py` ensuite, pour les coussins.
 +import json,base64,io,os
@@ -1272,7 +1271,6 @@ index 0000000..cb3f265
 +    return Image.fromarray((np.clip(l,0,1)**(1/2.2)*255).astype(np.uint8))
 +PROPS={ # nom : modèle, mise en place, taille des images, teinte
 + 'ancien':('GreenChair_01',warp(ancien),768,None),
-+ 'ancien-nu':('GreenChair_01',warp(lambda at: ancien(at,*BARE)),768,None),
 + 'pied':('round_wooden_table_01',pied,1024,None),
 +}
 +if __name__=='__main__':
@@ -1473,6 +1471,32 @@ index 0000000..2e9040c
 +# Un paysage de Patinir, la maison au bord de l'eau du cadre lui-même, une cathédrale de Dommersen, et Le Coup de canon de van de Velde.
 +out['toiles']=dict(vallee=toile(lot('35'),bas,LARGE,512),campagne=toile(own,(u[:,0].min()*w+6,u[:,1].min()*h+6,u[:,0].max()*w-6,u[:,1].max()*h-6),LARGE,680,1.05,1.15),cathedrale=toile(lot('37'),droite,HAUT,440),navire=toile(lot('32'),droite,HAUT,440))
 +json.dump(out,open('apercu/salon/baked/skins.json','w')); print({k:len(v)//1000 for k,v in out['toiles'].items()},'Ko ; en tout',len(json.dumps(out))//1000)
+diff --git a/apercu/salon/bake/tout.sh b/apercu/salon/bake/tout.sh
+new file mode 100644
+index 0000000..fe23e91
+--- /dev/null
++++ b/apercu/salon/bake/tout.sh
+@@ -0,0 +1,20 @@
++#!/bin/bash
++# Refait tout ce que range `scripts/salon/pack.ts`, depuis les sources : bash apercu/salon/bake/tout.sh, depuis la racine, après npm ci.
++# Six minutes sur quatre cœurs ; puis : node scripts/salon/pack.ts apercu/salon/baked
++set -e
++D=apercu/salon/dl; PY=$D/venv/bin/python; P=https://dl.polyhaven.org/file/ph-assets; O=https://opengameart.org/sites/default/files
++mkdir -p $D/paint $D/house apercu/scene/baked apercu/salon/baked apercu/salon/lib
++uv venv -q --python 3.12 $D/venv && uv pip install -q -p $PY numpy pillow scikit-image scipy libigl xatlas fast-simplification
++curl -sSf -o $D/paint.zip $O/30-paintings.zip && unzip -q -o $D/paint.zip -d $D/paint
++curl -sSf -o $D/house.zip "$O/ultimate_house_interior_pack_-_june_2020.zip" && unzip -q -o $D/house.zip -d $D/house
++curl -sSf -o $D/bark.jpg $P/Textures/jpg/1k/bark_brown_01/bark_brown_01_diff_1k.jpg
++(cd $D && npm pack --silent three-mesh-bvh@0.10.1 && tar xzf three-mesh-bvh-0.10.1.tgz) && cp -r $D/package apercu/salon/lib/three-mesh-bvh
++$PY apercu/salon/bake/props_get.py GreenChair_01 round_wooden_table_01 throw_pillows_01 fancy_picture_frame_01 fancy_picture_frame_02 ArmChair_01 concrete_cat_statue sofa_03
++curl -sSf -o apercu/salon/ph/sofa_03/textures/sofa_03_diff_4k.jpg $P/Models/jpg/4k/sofa_03/sofa_03_diff_4k.jpg
++node apercu/scene/bake/run.mjs furniture "$D/house/Ultimate House Interior Pack - June 2020/OBJ" & $PY apercu/salon/bake/cloth.py & $PY apercu/salon/bake/frame.py & $PY apercu/salon/bake/bark.py $D/bark.jpg & wait
++echo '{}' > apercu/salon/baked/props.json
++$PY apercu/salon/bake/cat.py & $PY apercu/salon/bake/skins.py $D/paint & wait
++node apercu/salon/bake/run.mjs envelope & node apercu/salon/bake/run.mjs bodies & wait
++$PY apercu/salon/bake/props.py
++$PY apercu/salon/bake/cushions.py
++node apercu/salon/bake/run.mjs light 128
 diff --git a/apercu/salon/bake/twins.ts b/apercu/salon/bake/twins.ts
 new file mode 100644
 index 0000000..ba281a1
@@ -2211,7 +2235,7 @@ index 0000000..aa3eab5
 +}
 diff --git a/apercu/salon/src/decor.ts b/apercu/salon/src/decor.ts
 new file mode 100644
-index 0000000..f419226
+index 0000000..0effbc5
 --- /dev/null
 +++ b/apercu/salon/src/decor.ts
 @@ -0,0 +1,544 @@
@@ -2621,7 +2645,7 @@ index 0000000..f419226
 +        color: ['rug', 'bergere'].includes(baked.masses[n]!.kind) ? new BufferAttribute(new Uint8Array(3 * baked.masses[n]!.count).fill(255), 3, true) : channel(color, 3),
 +        light: channel(light, 3), fire: channel(fire, 1), ...(open ? { open: channel(open, 4) } : {}),
 +      })),
-+      bare: baked.bare[mood.name]!.map(({ light, fire, open }) => ({ ...(light && fire ? { light: channel(light, 3), fire: channel(fire, 1) } : {}), ...(open ? { open: channel(open, 4) } : {}) })),
++      bare: (baked.bare[mood.name] ?? []).map(({ light, fire, open }) => ({ ...(light && fire ? { light: channel(light, 3), fire: channel(fire, 1) } : {}), ...(open ? { open: channel(open, 4) } : {}) })),
 +    };
 +  }
 +
@@ -3341,7 +3365,7 @@ index 0000000..6e4550c
 +}
 diff --git a/apercu/salon/src/main.ts b/apercu/salon/src/main.ts
 new file mode 100644
-index 0000000..4366105
+index 0000000..9fda2a3
 --- /dev/null
 +++ b/apercu/salon/src/main.ts
 @@ -0,0 +1,154 @@
@@ -3471,10 +3495,10 @@ index 0000000..4366105
 +  camera.place(viewAt(0, aspect()));
 +  salon.enter(MOODS[0]!);
 +  const [seat, top] = [SEATS[0]!.name, TABLES[0]!.name];
-+  await Promise.all([ready(seat), ready(top), ready('ancien-nu'), pictures()]);
++  await Promise.all([ready(seat), ready(top), ready(seat), pictures()]);
 +  table.sit(() => createSeat(seat));
-+  dress(CLOTHS[0]!.name);
-+  table.cushion(createPillows, () => createSeat('ancien-nu'));
++  dress('medaillon');
++  table.cushion(createPillows, () => createSeat(seat));
 +  await clothsReady();
 +  table.lay(createTableModel(top));
 +  await Promise.all(salon.hearth.loading);
@@ -4367,7 +4391,7 @@ index 0000000..cd4730e
 +}
 diff --git a/apercu/salon/src/table.ts b/apercu/salon/src/table.ts
 new file mode 100644
-index 0000000..bcb84cb
+index 0000000..a989184
 --- /dev/null
 +++ b/apercu/salon/src/table.ts
 @@ -0,0 +1,190 @@
@@ -4400,7 +4424,7 @@ index 0000000..bcb84cb
 +export const EASE = { soft: { lean: -22, tilt: 14 }, bare: { lean: -16, tilt: 0 } };
 +/** Avec quelle hâte un dos se pose dans son coussin : plus c'est grand, plus il y est vite. */
 +const SETTLE = 9;
-+const POSES: PoseName[] = ['vingt', 'quinze', 'dix'];
++const POSES: PoseName[] = ['quinze'];
 +/** L'épaisseur montrée d'abord. */
 +export const USUAL: PoseName = 'quinze';
 +
@@ -4616,104 +4640,72 @@ index 0000000..4e56327
 +++ b/apercu/salon/tsconfig.json
 @@ -0,0 +1 @@
 +{ "extends": "../../tsconfig.json", "compilerOptions": { "resolveJsonModule": true }, "include": ["src"] }
-diff --git a/src/scene/body.ts b/src/scene/body.ts
-index 68fb5f6..979977d 100644
---- a/src/scene/body.ts
-+++ b/src/scene/body.ts
-@@ -29,7 +29,11 @@ export const MOST_LEAN = 55;
- // Qui va loin se soulève de sa chaise : les hanches montent et avancent d'autant, en mètres, et le
- // bassin bascule d'autant, en degrés, quand le dos se penche entre ces deux angles. Plus tard, ou plus vite, la tête
- // plongerait avec le dos, puis remonterait avec les hanches.
--const RISE = { by: new Vector3(0, 0.125, -0.042), tilt: 11, from: 14, to: 60 };
-+const RISE = { by: new Vector3(0, 0.07, -0.042), tilt: 11, from: 14, to: 60 };
-+/** De combien le bassin bascule en arrière, en degrés, quand le dos s'abandonne à ce qui le porte. Exporté pour l'aperçu, qui le change selon ce que le joueur a dans le dos. */
-+export const RECLINE = { tilt: 0, from: 0, to: -20 };
-+/** De combien le bassin bascule en avant quand le dos se penche ainsi, en degrés. */
-+const tiltOf = (lean: number) => RISE.tilt * MathUtils.smoothstep(lean, RISE.from, RISE.to) - RECLINE.tilt * (1 - MathUtils.smoothstep(lean, RECLINE.to, RECLINE.from));
- // De combien les pieds reculent sous la chaise, pour ne pas toucher ceux d'en face.
- const FEET = new Vector3(0, 0, 0.07);
- // La hauteur de la cheville quand le pied est à plat.
-@@ -144,9 +148,12 @@ export class Body extends Group {
-     });
-   }
- 
-+  /** Pour l'aperçu : le dos ne se voit pas moins penché que cela, en degrés. Il peut ainsi se poser sans hâte dans ce qui le porte, et les bras suivent. */
-+  least = -Infinity;
+diff --git a/apercu/scene/bake/furniture.ts b/apercu/scene/bake/furniture.ts
+new file mode 100644
+index 0000000..436efeb
+--- /dev/null
++++ b/apercu/scene/bake/furniture.ts
+@@ -0,0 +1,49 @@
++// Allège les meubles gardés du « Ultimate House Interior Pack » de Quaternius (CC0) : positions et normales entières, une
++// couleur par matière. Les fichiers d'origine se donnent en argument : le dossier OBJ de l'archive.
++import { readFileSync, writeFileSync } from 'node:fs';
++import { type Mesh, Vector3, Box3 } from 'three';
++import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
 +
-   /** Prend cette posture : le dos se penche juste assez pour chaque main, et les bras font le reste. */
-   pose(posture: Posture): void {
--    this.attempt(posture);
-+    this.attempt(posture, this.least);
-     for (const leg of this.legs) this.bendLeg(leg);
-   }
- 
-@@ -154,11 +161,11 @@ export class Body extends Group {
-    * Prend cette posture sans ses jambes : assez pour savoir ce que touchent ses mains, et plus vite.
-    * `pose` remet tout en place.
-    */
--  attempt(posture: Posture): void {
-+  attempt(posture: Posture, least = -Infinity): void {
-     this.closeFor(posture);
-     const wrists = this.wristsFor(posture);
-     const yaw = this.yawFor(wrists, posture);
--    const lean = this.leanFor(wrists, yaw, posture);
-+    const lean = Math.max(least, this.leanFor(wrists, yaw, posture));
-     // Une inspiration redresse le dos d'un rien, et hausse les épaules.
-     const chest = this.bendBack(lean, yaw, BREATH.back * posture.breath);
-     const propped = Math.max(posture.right.chin, posture.left.chin);
-@@ -256,10 +263,10 @@ export class Body extends Group {
-     return followed + (posture.right.twist ?? 0) + (posture.left.twist ?? 0);
-   }
- 
--  /** Assied le bassin, ou le soulève de cette part, et rend où il est. */
--  private settle(rise: number): Frame {
--    const at = this.seated.at.clone().addScaledVector(RISE.by, rise);
--    const turn = around(X, -MathUtils.degToRad(RISE.tilt * rise)).multiply(this.seated.turn);
-+  /** Assied le bassin, ou le soulève quand le dos se penche loin, et rend où il est. */
-+  private settle(lean: number): Frame {
-+    const at = this.seated.at.clone().addScaledVector(RISE.by, MathUtils.smoothstep(lean, RISE.from, RISE.to));
-+    const turn = around(X, -MathUtils.degToRad(tiltOf(lean))).multiply(this.seated.turn);
-     this.hips.position.copy(at).sub(this.above.at).applyQuaternion(this.unturned);
-     this.hips.quaternion.copy(this.unturned).multiply(turn);
-     this.frames.set(this.hips, { at, turn });
-@@ -268,7 +275,7 @@ export class Body extends Group {
- 
-   /** Penche et tourne le dos, un peu à chaque os, et rend le repère de la poitrine. */
-   private bendBack(lean: number, yaw: number, back = 0): Frame {
--    let frame = this.settle(MathUtils.smoothstep(lean, RISE.from, RISE.to));
-+    let frame = this.settle(lean);
-     let share = 0;
-     this.spine.forEach(({ bone, rest }, index) => {
-       share += SHARES[index] ?? 0;
-@@ -286,7 +293,7 @@ export class Body extends Group {
-     const rise = MathUtils.smoothstep(lean, RISE.from, RISE.to);
-     const { at, turn } = chest;
-     at.copy(this.seated.at).addScaledVector(RISE.by, rise);
--    turn.setFromAxisAngle(X, -MathUtils.degToRad(RISE.tilt * rise)).multiply(this.seated.turn);
-+    turn.setFromAxisAngle(X, -MathUtils.degToRad(tiltOf(lean))).multiply(this.seated.turn);
-     let share = 0;
-     this.spine.forEach(({ bone, rest }, index) => {
-       share += SHARES[index] ?? 0;
-diff --git a/src/scene/seat.ts b/src/scene/seat.ts
-index bbfe707..a33513e 100644
---- a/src/scene/seat.ts
-+++ b/src/scene/seat.ts
-@@ -26,7 +26,7 @@ import { type Touched, type Trip, checkTrip, handOf, seekTrip, stepsOf } from '.
- 
- const SIDES = ['right', 'left'] as const;
- 
--const LAID = { flat: 1, fist: 0, open: 0.3, held: 0.008, behind: 0, chin: 0, lean: 0 };
-+const LAID = { flat: 1, fist: 0, open: 0.3, held: 0.008, behind: 0, chin: 0, lean: -30 };
- /**
-  * Comment se tourne une main posée, de tant vers la gauche. Elle penche un peu vers le petit doigt : le coussinet du pouce,
-  * qui la porte, descend plus bas que l'autre bord de la paume.
-@@ -76,7 +76,8 @@ export const RETREAT: Record<Side, HandPosture> = {
- };
- // De combien le dos se penche au repos, puis sur sa main, en degrés, et à partir d'où il passe au-dessus
- // de l'autre main.
--const LEAN = { rest: 10, chin: 18, far: 27 };
-+/** Exporté pour l'aperçu, qui le change selon ce que le joueur a dans le dos. */
-+export const LEAN = { rest: -10, chin: 18, far: 27 };
- // Plus près d'une main, en mètres, celle qui joue passerait à travers ; en face, elle arrive par devant.
- const CROWDED = { own: 0.15, rival: 0.23 };
- // L'air que veut un bras autour de lui quand un autre vient jouer, en mètres.
++const KEPT = ['Bookshelf', 'Couch_Small1', 'Couch_Small2', 'Light_Floor1', 'Light_Floor2', 'Light_Floor4', 'Houseplant_1', 'Houseplant_2', 'Houseplant_3', 'Houseplant_4', 'Houseplant_5', 'Houseplant_7', 'Drawer_1', 'Drawer_3', 'Curtains_Double', 'Window_Large1', 'Window_Large2', 'Fireplace', 'Door_2', 'Light_Desk', 'Light_Stand1', 'NightStand_1', 'Table_RoundSmall2', 'Carpet_1'];
++const b64 = (array: Int16Array | Int8Array) => Buffer.from(array.buffer, array.byteOffset, array.byteLength).toString('base64');
++
++export async function bake(dir: string) {
++  const out: Record<string, unknown> = {};
++  for (const name of KEPT) {
++    const group = new OBJLoader().parse(readFileSync(`${dir}/${name}.obj`, 'utf8'));
++    const box = new Box3().setFromObject(group);
++    const size = box.getSize(new Vector3());
++    const parts: { material: string; position: string; normal: string; scale: number }[] = [];
++    let triangles = 0;
++    group.traverse((object) => {
++      const mesh = object as Mesh;
++      if (!mesh.isMesh) return;
++      const { position, normal } = mesh.geometry.attributes as any;
++      const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
++      const groups = mesh.geometry.groups.length ? mesh.geometry.groups : [{ start: 0, count: position.count, materialIndex: 0 }];
++      const scale = 32000 / Math.max(...box.min.toArray().map(Math.abs), ...box.max.toArray().map(Math.abs));
++      const byName = new Map<string, { at: number[]; to: number[] }>();
++      for (const { start, count, materialIndex } of groups) {
++        const key = materials[materialIndex ?? 0]!.name;
++        const list = byName.get(key) ?? { at: [], to: [] };
++        byName.set(key, list);
++        for (let i = start; i < start + count; i += 1) {
++          list.at.push(position.getX(i), position.getY(i), position.getZ(i));
++          list.to.push(normal.getX(i), normal.getY(i), normal.getZ(i));
++        }
++      }
++      for (const [material, { at, to }] of byName) {
++        triangles += at.length / 9;
++        parts.push({ material, scale, position: b64(Int16Array.from(at, (v) => Math.round(v * scale))), normal: b64(Int8Array.from(to, (v) => Math.round(v * 127))) });
++      }
++    });
++    console.log(name, triangles, size.toArray().map((v) => v.toFixed(2)).join('×'), 'bas', box.min.toArray().map((v) => v.toFixed(2)).join(','), parts.map((p) => p.material).join(' '));
++    if (name === 'Bookshelf') {
++      const ys = new Map<string, number>();
++      group.traverse((o) => { const m = o as Mesh; if (!m.isMesh) return; const p = m.geometry.attributes.position as any; for (let i = 0; i < p.count; i += 1) ys.set(p.getY(i).toFixed(2), (ys.get(p.getY(i).toFixed(2)) ?? 0) + 1); });
++      console.log([...ys].sort((a, b) => +a[0] - +b[0]).map(([y, n]) => `${y}(${n})`).join(' '));
++    }
++    out[name] = parts;
++  }
++  writeFileSync('apercu/scene/baked/furniture.json', JSON.stringify(out));
++}
+diff --git a/apercu/scene/bake/run.mjs b/apercu/scene/bake/run.mjs
+new file mode 100644
+index 0000000..f9d8eaa
+--- /dev/null
++++ b/apercu/scene/bake/run.mjs
+@@ -0,0 +1,8 @@
++// Lance un module de cuisson par Vite, comme `scripts/look/motion-report.ts` : `node apercu/scene/bake/run.mjs strike`.
++import { fileURLToPath } from 'node:url';
++import { runnerImport } from 'vite';
++const root = fileURLToPath(new URL('../../..', import.meta.url));
++const { module } = await runnerImport(fileURLToPath(new URL(`${process.argv[2]}.ts`, import.meta.url)), {
++  root, configFile: false, logLevel: 'error',
++});
++await module.bake(...process.argv.slice(3));
