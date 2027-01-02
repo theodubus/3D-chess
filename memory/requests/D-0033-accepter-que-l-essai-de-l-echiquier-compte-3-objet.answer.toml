@@ -1,0 +1,10 @@
+# Réponse humaine donnée dans la conversation, consignée par l'agent avec
+# le texte exact de l'humain (`citation`). Relue avec le diff.
+# Elle porte sur le texte exact de D-0033-accepter-que-l-essai-de-l-echiquier-compte-3-objet.md, dont l'empreinte suit.
+reponse = "valider"
+texte = ""
+par = "Théo"
+date = "2027-01-02"
+canal = "conversation"
+citation = "reprends, d'accord pour le test de l'échiquier"
+empreinte = "sha256:4290e6c73249eb6d5070a2ee80bae7d5c064dab1c0c2a39cf38664d4aa0af29a"

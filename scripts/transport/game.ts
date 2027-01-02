@@ -5,9 +5,10 @@
 // Rien n'est changé à la page : on y clique comme un visiteur. Elle est écoutée de dehors, à chaque
 // coup que rend le moteur ; le précédent est alors posé, puisqu'il ne cherche qu'ensuite.
 import assert from 'node:assert/strict';
-import { Chess } from 'chess.js';
+import { Chess, SQUARES } from 'chess.js';
 import type { Browser, BrowserContextOptions, Page } from 'playwright-core';
-import type { Object3D } from 'three';
+import type { Object3D, Vector3Like } from 'three';
+import { squareCenter } from '../../src/scene/board.ts';
 import { launchChromium } from '../chromium.ts';
 import { serveSite } from './site.ts';
 
@@ -34,19 +35,23 @@ interface Watch {
 }
 type Watched = Window & { watch: Watch };
 
-/** Passe dans la page avant ses propres scripts. */
-function listen() {
+/** Où se pose une pièce, case par case, dans l'ordre d'une FEN : de a8 à h1. */
+const CENTERS = SQUARES.map((square) => {
+  const { x, y, z } = squareCenter(square);
+  return { x, y, z };
+});
+
+/** Passe dans la page avant ses propres scripts ; `centers`, où se pose une pièce, case par case. */
+function listen(centers: readonly Vector3Like[]) {
   let scene: Object3D | undefined;
   const watch: Watch = {
     moves: [],
     workers: [],
     look: () => {
       const pieces = scene?.getObjectByName('pieces')?.children ?? [];
-      const ranks = [8, 7, 6, 5, 4, 3, 2, 1].map((rank) =>
-        'abcdefgh'.split('').map((file) => {
-          const square = scene?.getObjectByName(`square-${file}${String(rank)}`);
-          // Une dalle a son centre un demi-millimètre sous la pièce posée dessus.
-          const here = pieces.filter((piece) => square && piece.position.distanceTo(square.position) < 0.001);
+      const ranks = [0, 1, 2, 3, 4, 5, 6, 7].map((rank) =>
+        centers.slice(8 * rank, 8 * (rank + 1)).map((center) => {
+          const here = pieces.filter((piece) => piece.position.distanceTo(center) < 0.001);
           const letters = here.map((mesh) => {
             const { color, type } = (mesh as unknown as { piece: { color: string; type: string } }).piece;
             return color === 'w' ? type.toUpperCase() : type;
@@ -104,7 +109,7 @@ function ending(chess: Chess): string | undefined {
 }
 
 async function start(page: Page, home: string) {
-  await page.addInitScript(listen);
+  await page.addInitScript(listen, CENTERS);
   await page.goto(home, { waitUntil: 'commit' });
   // Sans carte graphique, le salon fige la page plusieurs secondes en arrivant, et la pendule d'une partie déjà lancée tourne.
   await page.locator('#waiting[hidden]').waitFor({ state: 'attached', timeout: 120_000 });

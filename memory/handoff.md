@@ -1,6 +1,7 @@
 <!-- socle: couche=passation zone=publique -->
 # Passation
 
-> écrite : 2027-01-02T15:19:13Z · branche : claude/fervent-allen-wv2lhy · chaîne : 0
+> écrite : 2027-01-02T17:20:48Z · branche : claude/relaxed-maxwell-g0zoig · chaîne : 0
+> départ : 2027-01-04T02:05:00Z · utilisation : 0 % @ 2027-01-02T22:20:00Z, 97 % @ 2027-01-04T02:00:00Z · coût : 26 % (L-0021), 8 % (L-0020) · plafond-semaine : 85 %
 
-Ce qui attend : Le lot L-0024, T-0073 d'abord : les essais qui manquent à src/scene/seat.ts et src/scene/seated-play.ts, et les plafonds des dix modules de src/scene/decor/, avant le balayage de mardi 5 janvier, 2 h 23 UTC. Théo veut y user ce qui reste de la semaine, lue à 95 % le 2 janvier à 15 h 03 UTC et remise à zéro le 4 à 2 h UTC (J-2027-01-02-M) : commencer malgré ce chiffre, sans sous-agent, un commit poussé par module, et ranger à 99 %. S'il reste de la marge, T-0077, si Théo a donné son accord pour le test de l'échiquier. Ensuite : clore T-0074, la page en ligne regardée ; T-0075, et clore L-0024 ; puis L-0025 et L-0026 (D-0032).
+Ce qui attend : La pull request 38, CI verte sur fd8ef74 : d'abord la revue sans contexte du lot (T-0073 et T-0077, commits db53fd4 à la tête, plus de 150 lignes d'essais), puis sa fusion, à faire avant le balayage de mutation de mardi 5 janvier, 2 h 23 UTC. Ensuite T-0075, et clore L-0024 ; puis L-0025 (T-0076 et T-0078, T-0077 étant faite) et L-0026 (D-0032). Aucun calcul ne tourne.

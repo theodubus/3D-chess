@@ -163,10 +163,10 @@ spec_paths = ["memory/decisions/**"]
 "src/game/position.ts" = { max = 0 }
 "src/game/steps.ts" = { max = 0 }
 "src/main.ts" = { max = 5, reason = "mesuré le 2026-12-29 : 5 survivants, le branchement au navigateur, que seule une capture exerce" }
-"src/scene/board.ts" = { max = 2, reason = "mesuré le 2026-12-29 : 2 survivants, la couleur du cadre et des cases claires, jugées à l'œil" }
+"src/scene/board.ts" = { max = 1, reason = "mesuré le 2027-01-02 : 1 survivant, la couleur du cadre, jugée à l'œil" }
 "src/scene/camera.ts" = { max = 0 }
 "src/scene/carry.ts" = { max = 0 }
-"src/scene/clock.ts" = { max = 9, reason = "mesuré le 2026-12-29 : 9 survivants, le dessin des chiffres et la matière du bois, jugés à l'œil, et trois équivalents" }
+"src/scene/clock.ts" = { max = 6, reason = "mesuré le 2027-01-02 : 6 survivants, le dessin des chiffres et la matière du bois, jugés à l'œil, et deux équivalents" }
 "src/scene/piece-shapes.ts" = { max = 128, reason = "mesuré le 2027-01-01 : 128 survivants, les courbes et proportions des pièces, jugées à l'œil" }
 "src/scene/pieces.ts" = { max = 1, reason = "mesuré le 2026-12-29 : 1 survivant équivalent, une égalité entre deux longueurs que rien n'atteint" }
 "src/scene/scene.ts" = { max = 2, reason = "mesuré le 2026-12-29 : 2 survivants, la couleur du sol et la finesse des ombres, jugées à l'œil" }
@@ -196,13 +196,13 @@ spec_paths = ["memory/decisions/**"]
 "src/scene/skeleton.ts" = { max = 12, reason = "mesuré le 2027-01-01 : 12 survivant(s)" }
 "src/scene/trip.ts" = { max = 15, reason = "mesuré le 2027-01-01 : 15 survivant(s)" }
 "src/scene/trunk.ts" = { max = 23, reason = "mesuré le 2027-01-01 : 23 survivant(s)" }
-"src/scene/decor/air.ts" = { pending = true }
-"src/scene/decor/cat.ts" = { pending = true }
-"src/scene/decor/cushion.ts" = { pending = true }
-"src/scene/decor/decor.ts" = { pending = true }
-"src/scene/decor/develop.ts" = { pending = true }
-"src/scene/decor/fire.ts" = { pending = true }
-"src/scene/decor/kinds.ts" = { pending = true }
-"src/scene/decor/long-clock.ts" = { pending = true }
-"src/scene/decor/sides.ts" = { pending = true }
-"src/scene/decor/surface.ts" = { pending = true }
+"src/scene/decor/air.ts" = { max = 6, reason = "mesuré le 2027-01-02 : 6 survivant(s)" }
+"src/scene/decor/cat.ts" = { max = 17, reason = "mesuré le 2027-01-02 : 17 survivant(s)" }
+"src/scene/decor/cushion.ts" = { max = 3, reason = "mesuré le 2027-01-02 : 3 survivant(s)" }
+"src/scene/decor/decor.ts" = { max = 46, reason = "mesuré le 2027-01-02 : 46 survivant(s)" }
+"src/scene/decor/develop.ts" = { max = 6, reason = "mesuré le 2027-01-02 : 6 survivant(s)" }
+"src/scene/decor/fire.ts" = { max = 18, reason = "mesuré le 2027-01-02 : 18 survivant(s)" }
+"src/scene/decor/kinds.ts" = { max = 0 }
+"src/scene/decor/long-clock.ts" = { max = 0 }
+"src/scene/decor/sides.ts" = { max = 10, reason = "mesuré le 2027-01-02 : 10 survivant(s)" }
+"src/scene/decor/surface.ts" = { max = 3, reason = "mesuré le 2027-01-02 : 3 survivant(s)" }

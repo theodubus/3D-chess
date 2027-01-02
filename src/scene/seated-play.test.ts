@@ -1,7 +1,7 @@
 import { Chess, type Color, type Square } from 'chess.js';
 import { Vector3 } from 'three';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { loadPlayerModel } from '../../test/player-model';
 import { emptyAside } from '../game/aside';
 import { type Gesture, gesturesOf } from '../game/gestures';
@@ -208,12 +208,16 @@ describe('SeatedPlay', () => {
     const [king, rook] = [on(pieces, 'e1'), on(pieces, 'h1')];
     const held = new Set<PieceMesh | undefined>();
     const sides = new Set<string>();
+    let freed = 0;
     perform(play, gesturesOf(chess.move('O-O')), () => {
+      // Entre le roi et la tour, la main ne rentre pas : elle ne s'arrête de mener qu'une fois le coup fini.
+      if (!play.leading) freed += 1;
       if (!play.leading) return;
       held.add(play.leading.holding);
       sides.add(play.leading.side);
     });
 
+    expect(freed).toBeLessThanOrEqual(1);
     expect([...held].filter(Boolean)).toEqual([king, rook]);
     expect(sides).toEqual(new Set(['right']));
     expect([on(pieces, 'g1'), on(pieces, 'f1')]).toEqual([king, rook]);
@@ -667,5 +671,131 @@ describe('SeatedPlay', () => {
     expect(() => {
       play.begin({ kind: 'move', from: 'e4', to: 'e5' });
     }).toThrow('geste impossible');
+  });
+});
+
+describe('deux places', () => {
+  const ROOK = '3rk3/8/8/8/8/8/8/6K1 b - - 0 1';
+  const E4 = { kind: 'move', from: 'e2', to: 'e4' } as const;
+  /** La main gauche des blancs s'est-elle retirée devant cette tour ? */
+  const withdrawn = (play: SeatedPlay) => (play.postureOf('w')?.left.grip.distanceTo(RETREAT.left.grip) ?? NaN) < 1e-3;
+
+  it.each([['les blancs', 'w', 'b'], ['les noirs', 'b', 'w']] as const)('se connaissent, %s assis d’abord', (_, one, other) => {
+    const { play } = sit(ROOK, [one, other]);
+    perform(play, [{ kind: 'move', from: 'd8', to: 'd1' }]);
+    expect(withdrawn(play)).toBe(true);
+    wait(play, 1);
+    expect(play.postureOf('w')).toMatchObject(REST);
+  });
+
+  it('se connaissent aussi dans le coup qu’on prépare', () => {
+    const { play } = sit(ROOK);
+    const gesture = { kind: 'move', from: 'd8', to: 'd1' } as const;
+    play.expect(gesture, undefined, 0);
+    perform(play, [gesture]);
+    expect(withdrawn(play)).toBe(true);
+  });
+
+  it('dont une vide : l’autre joue, prépare son coup et rentre la main sans elle', () => {
+    const { play, pieces } = sit(START, ['w']);
+    play.expect(E4, undefined, 0);
+    perform(play, [E4]);
+    wait(play, 2);
+    expect(on(pieces, 'e4').piece).toEqual({ color: 'w', type: 'p' });
+    expect(play.postureOf('w')?.right).toBe(REST.right);
+    expect(sit(START, ['b']).play.alive).toBe(true);
+  });
+
+  it('dont une change d’occupant : le coup préparé se cherche à nouveau, et la main va chercher la pièce', () => {
+    const { play } = sit();
+    play.expect(E4, undefined, 0);
+    play.seat('w', new Body(clone(model), {}));
+    play.begin(E4);
+    for (let step = 0; step < 10; step += 1) play.step();
+    expect(play.leading).toMatchObject({ color: 'w', holding: undefined });
+  });
+
+  it('lisent le contour des pièces en s’asseyant, pas au premier coup', () => {
+    const pieces = createPieces(positionOf(new Chess()));
+    const solids = vi.spyOn(pieces, 'solids');
+    new SeatedPlay(pieces).seat('w', new Body(clone(model), {}));
+    expect(solids).toHaveBeenCalled();
+  });
+
+  it('respirent chacune à son moment, du repos à l’inspiration pleine', () => {
+    const { play, bodies } = sit();
+    const breaths = () =>
+      (['w', 'b'] as const).map((color) => {
+        const body = bodies[color];
+        if (!body) throw new Error('place vide');
+        const pose = vi.spyOn(body, 'pose');
+        play.pose();
+        const breath = pose.mock.lastCall?.[0].breath ?? NaN;
+        pose.mockRestore();
+        return breath;
+      });
+    const [white, black] = breaths();
+    expect(white).toBeCloseTo(0, 9);
+    expect(black).toBeCloseTo(0.952, 2);
+    // Les noirs ont 43 % d'avance : ils finissent d'inspirer 7 % plus tard, et les blancs à la moitié.
+    play.breathe(0.07 * 3.8);
+    expect(breaths()[1]).toBeCloseTo(1, 9);
+    play.breathe(0.43 * 3.8);
+    expect(breaths()[0]).toBeCloseTo(1, 9);
+  });
+
+  it('réfléchissent tour à tour : les blancs d’abord, puis qui n’a pas joué', () => {
+    // Qui réfléchit bouge la main gauche en une ou deux secondes ; qui attend, pas avant cinq.
+    const musing = (play: SeatedPlay) => {
+      wait(play, 2.3);
+      return (['w', 'b'] as const).filter((color) => play.postureOf(color)?.left !== REST.left);
+    };
+    expect(musing(sit().play)).toEqual(['w']);
+    const shown = sit();
+    shown.play.show(positionOf(shown.chess), emptyAside());
+    expect(musing(shown.play)).toEqual(['w']);
+    for (const [fen, gesture, next] of [
+      [START, E4, 'b'],
+      [START.replace(' w ', ' b '), { kind: 'move', from: 'e7', to: 'e5' }, 'w'],
+    ] as const) {
+      const { play } = sit(fen);
+      perform(play, [gesture]);
+      expect(musing(play)).toEqual([next]);
+    }
+  });
+
+  it('vides, laissent une prise se mener seule', () => {
+    const { play, chess } = sit('4k3/8/8/3p4/4P3/8/8/4K3 w - - 0 1', []);
+    const alone = createPieces(positionOf(chess));
+    const gestures = gesturesOf(chess.move('exd5'));
+    gestures.forEach((gesture, index) => {
+      play.begin(gesture, gestures[index + 1]);
+      alone.begin(gesture, gestures[index + 1]);
+      for (let done = false; !done; ) {
+        done = alone.step();
+        expect(play.step()).toBe(done);
+      }
+    });
+  });
+
+  it('occupent la partie tant qu’une main porte une pièce, et la suivent des yeux avant même qu’elle la prenne', () => {
+    const { play, pieces } = sit();
+    const pawn = on(pieces, 'e2');
+    play.begin(E4);
+    let carried = 0;
+    for (let done = false; !done; ) {
+      done = play.step();
+      play.live(STEP_SECONDS);
+      const { leading } = play;
+      if (leading) expect(play.busy).toBe(true);
+      if (leading?.holding) carried += 1;
+      // À mi-chemin, le regard est sur la main, pas encore sur le pion.
+      const hand = gripOfHand(play, 'w', 'right');
+      const apart = hand.distanceTo(gripOf(pawn, pawn.position));
+      if (!leading || leading.holding || apart > 0.12 || apart < 0.08) continue;
+      const { x, y, z } = play.postureOf('b')?.gaze ?? new Vector3(NaN);
+      expect(new Vector3(-x, y, -z).distanceTo(hand)).toBeLessThan(0.07);
+    }
+    expect(carried).toBeGreaterThan(20);
   });
 });
