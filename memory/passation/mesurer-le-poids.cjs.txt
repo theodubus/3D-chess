@@ -1,0 +1,51 @@
+// Ce que pèse la page construite : objets dessinés, triangles, calcul par image (J-2027-01-02-L).
+const { chromium } = require('playwright');
+const http = require('http'), fs = require('fs'), path = require('path');
+const root = require('path').resolve(process.argv[2]), throttle = Number(process.argv[3] || 1), mute = process.argv[4] === 'sans-dessin';
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.glb': 'model/gltf-binary', '.bin': 'application/octet-stream' };
+const srv = http.createServer((q, r) => { const f = path.join(root, q.url.split('?')[0].replace(/\/$/, '/index.html')); if (!f.startsWith(root) || !fs.existsSync(f)) { r.writeHead(404); return r.end(); } r.writeHead(200, { 'content-type': types[path.extname(f)] || 'text/plain' }); fs.createReadStream(f).pipe(r); });
+srv.listen(0, '127.0.0.1', async () => {
+  const b = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+  const p = await b.newPage({ viewport: { width: 360, height: 300 } });
+  await p.addInitScript(() => {
+    const s = window.__s = { frames: [], cur: null, tex: 0, texPx: 0, prog: 0, buf: 0 };
+    const G = WebGL2RenderingContext.prototype; let fb = null;
+    const wrap = (n, f) => { const o = G[n]; G[n] = function (...a) { f(a); if (!(window.__mute && n.startsWith('draw'))) return o.apply(this, a); }; };
+    wrap('bindFramebuffer', a => { fb = a[1]; });
+    const add = (n) => { if (!s.cur) return; const k = fb ? 'ombre' : 'vue'; s.cur[k] ??= [0, 0]; s.cur[k][0]++; s.cur[k][1] += n / 3; };
+    wrap('drawElements', a => add(a[1])); wrap('drawArrays', a => add(a[2]));
+    wrap('drawElementsInstanced', a => add(a[1] * a[4])); wrap('drawArraysInstanced', a => add(a[2] * a[3]));
+    wrap('linkProgram', () => s.prog++); wrap('bufferData', a => { s.buf += a[1]?.byteLength ?? (typeof a[1] === 'number' ? a[1] : 0); });
+    wrap('bufferSubData', a => { if (s.cur) s.cur.up = (s.cur.up || 0) + (a[4] ? a[4] * a[2].BYTES_PER_ELEMENT : a[2].byteLength); });
+    wrap('texStorage2D', a => { s.tex++; s.texPx += a[3] * a[4]; });
+    const raf = window.requestAnimationFrame.bind(window);
+    window.requestAnimationFrame = f => raf(t => { s.cur = { t }; const b = performance.now(); f(t); s.cur.js = performance.now() - b; if (s.cur.vue) s.frames.push(s.cur); s.cur = null; });
+  });
+  const c = await p.context().newCDPSession(p);
+  if (throttle > 1) await c.send('Emulation.setCPUThrottlingRate', { rate: throttle });
+  const t0 = Date.now();
+  await p.goto(`http://127.0.0.1:${srv.address().port}/`);
+  await p.waitForFunction(() => document.querySelector('#waiting').hidden, null, { timeout: 60000, polling: 50 });
+  console.log('affiché après', Date.now() - t0, 'ms');
+  if (mute) await p.evaluate(() => { window.__mute = true; });
+  await p.waitForTimeout(1500);
+  const sum = async (name, ms) => {
+    await p.evaluate(() => { __s.frames = []; });
+    await c.send('Profiler.enable'); await c.send('Profiler.start');
+    await p.waitForTimeout(ms);
+    const { profile } = await c.send('Profiler.stop');
+    const r = await p.evaluate(() => ({ f: __s.frames, tex: __s.tex, texPx: __s.texPx, prog: __s.prog, buf: __s.buf }));
+    const js = r.f.map(x => x.js).sort((a, b) => a - b), q = k => js[Math.min(js.length - 1, Math.floor(k * js.length))]?.toFixed(1);
+    const m = r.f.at(-1);
+    console.log(`\n${name}: ${r.f.length} images en ${ms} ms ; JS par image médiane ${q(.5)} ms, 95 % ${q(.95)}, max ${q(1)}, >16 ms: ${js.filter(x => x > 16).length}, >50 ms: ${js.filter(x => x > 50).length}`);
+    console.log('dernière image', JSON.stringify(m), '| textures', r.tex, (r.texPx / 1e6).toFixed(1), 'Mpx ; programmes', r.prog, '; buffers', (r.buf / 1e6).toFixed(1), 'Mo ; page en scripts', await p.evaluate(() => performance.memory && (performance.memory.usedJSHeapSize / 1e6).toFixed(0)), 'Mo tas');
+    const self = new Map(), dt = profile.timeDeltas; const byId = new Map(profile.nodes.map(n => [n.id, n]));
+    profile.samples.forEach((id, i) => { const n = byId.get(id).callFrame; const k = `${n.functionName || '(anonyme)'}@${n.lineNumber}:${n.columnNumber}`; self.set(k, (self.get(k) || 0) + dt[i] / 1000); });
+    const tot = [...self.values()].reduce((a, b) => a + b, 0);
+    console.log([...self].filter(([k]) => !/^\((idle|program)/.test(k)).sort((a, b) => b[1] - a[1]).slice(0, 12).map(([k, v]) => `${(100 * v / tot).toFixed(1)}% ${k}`).join(' | '));
+  };
+  await sum('au repos', 6000);
+  await p.click('#play');
+  await sum('en jeu', 25000);
+  await b.close(); srv.close();
+});

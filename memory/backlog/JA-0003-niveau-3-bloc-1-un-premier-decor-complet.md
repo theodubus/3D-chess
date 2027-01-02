@@ -1,7 +1,7 @@
 <!-- socle: couche=backlog zone=publique -->
 # JA-0003 — Niveau 3, bloc 1, un premier décor complet
 
-> statut : ouvert · origine : J-2026-12-31-S · lu : backlog@0eee8cb0 · après : JA-0002, B-0035, B-0034, B-0043, B-0030, B-0039
+> statut : ouvert · origine : J-2026-12-31-S · lu : backlog@0eee8cb0 · après : JA-0002, B-0035, B-0034, B-0043, B-0030, B-0039, B-0053, B-0054
 
 Premier bloc de D-0029 : le lieu, sa pendule, puis la main qui la frappe. La suite est dans JA-0004, JA-0005 et JA-0006 ; ce qui s'ouvre aux autres, dans JA-0007.
 

@@ -10,5 +10,5 @@ C'est ici que le décor devient une description que la scène lit (lieu, lumièr
 ## Satisfait quand
 
 - [ ] Théo l'a validé sur un aperçu, après ses retours
-- [ ] il est en ligne, et la page reste fluide sur le téléphone de Théo
+- [x] il est en ligne, et la page reste fluide sur le téléphone de Théo (J-2027-01-02-M)
 - [ ] un autre décor s'ajouterait en écrivant sa description, sans toucher à la scène
