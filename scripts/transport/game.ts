@@ -106,6 +106,8 @@ function ending(chess: Chess): string | undefined {
 async function start(page: Page, home: string) {
   await page.addInitScript(listen);
   await page.goto(home, { waitUntil: 'commit' });
+  // Sans carte graphique, le salon fige la page plusieurs secondes en arrivant, et la pendule d'une partie déjà lancée tourne.
+  await page.locator('#waiting[hidden]').waitFor({ state: 'attached', timeout: 120_000 });
   await page.locator('#live-open').click();
   // La page lit la cadence et la vitesse dans la valeur du choix : on y écrit plus court et plus vite.
   await page.locator('#live-control').evaluate((field: HTMLSelectElement, quick) => {
