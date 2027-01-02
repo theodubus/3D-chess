@@ -415,10 +415,10 @@ index 0000000..ebed620
 +}
 diff --git a/apercu/salon/bake/cushions.py b/apercu/salon/bake/cushions.py
 new file mode 100644
-index 0000000..c7fff3f
+index 0000000..069445e
 --- /dev/null
 +++ b/apercu/salon/bake/cushions.py
-@@ -0,0 +1,133 @@
+@@ -0,0 +1,139 @@
 +# Assied les joueurs dans leurs coussins : chacun est une toile gonflée, serrée entre le dossier, l'assise et le dos, qui se creuse sous lui et gonfle
 +# autour. Deux formes se cuisent par coussin, sous le dos qui s'abandonne puis sous celui qui se penche ; la page passe de l'une à l'autre.
 +# Ensuite, chaque instant de la partie est revu : rien ne doit entrer dans un corps. <venv>/bin/python apercu/salon/bake/cushions.py [pose…],
@@ -428,12 +428,18 @@ index 0000000..c7fff3f
 +import numpy as np, igl
 +from scipy.ndimage import gaussian_filter, map_coordinates
 +from props_fit import load,samples
-+from props import ancien,SEAT,unit
++from props import ancien,SEAT,FRONT,unit
++WALL=.842 # le dossier, aux reins
 +b64=lambda a:base64.b64encode(a.tobytes()).decode()
 +rad=np.radians
-+# La pose : un coussin droit. Celui des noirs n'est pas posé comme celui des blancs.
-+# Chacun : lequel des deux modèles, sa largeur, sa hauteur, son épaisseur, son inclinaison, son roulis, son tour, son écart, de combien il s'enfonce.
-+POSES={'droit':{'blanc':[(1,.96,1.0,.86,10,-4,4,.010,.022)],'noir':[(0,.96,1.0,1.02,10,6,-5,-.012,.022)]}}
++# Un coussin droit, en plusieurs épaisseurs : au repos, sans rien contre lui, en mètres ; et de combien le dossier s'avance, pour qu'un dos qui ne bouge
++# pas reste calé contre un coussin plus mince. Celui des noirs n'est pas posé comme celui des blancs.
++THICK={'vingt':(.20,.035),'quinze':(.15,.060),'dix':(.10,.074)}
++# Chacun : lequel des deux modèles, sa largeur, sa hauteur, son inclinaison, son roulis, son tour, son écart, de combien il s'enfonce.
++LAID={'blanc':(1,.96,1.0,10,-4,4,.010,.022),'noir':(0,.96,1.0,10,6,-5,-.012,.022)}
++def chair_of(on):
++    """Ce fauteuil, son dossier avancé de tant, et son devant d'un tiers : sa profondeur et sa place, en part et en décalage de l'original."""
++    front=FRONT-.35*on; deep=(WALL-on-front)/(WALL-FRONT); return deep,front-FRONT*deep
 +def rot(axis,deg): a=rad(deg); c,s=np.cos(a),np.sin(a); i,j=[(1,2),(2,0),(0,1)][axis]; m=np.eye(3); m[i,i]=m[j,j]=c; m[i,j]=-s; m[j,i]=s; return m
 +def flat(p,node):
 +    """Le coussin à plat, son milieu à l'origine : x et z dans son plan, y son épaisseur."""
@@ -448,7 +454,7 @@ index 0000000..c7fff3f
 +    ok=wall[j]<8
 +    wall[j]=np.interp(CX,CX[ok],wall[j][ok]) if ok.sum()>5 else np.nan
 +ok=~np.isnan(wall[:,0]); wall=np.stack([np.interp(CY,CY[ok],wall[ok,i]) for i in range(len(CX))],1); wall=np.minimum(wall,gaussian_filter(wall,1.5))
-+def back(x,y): return map_coordinates(wall,[(y-.44)/.01,(x+.30)/.01],order=1,mode='nearest')
++def back(x,y,chair=(1,0)): return chair[0]*map_coordinates(wall,[(y-.44)/.01,(x+.30)/.01],order=1,mode='nearest')+chair[1]
 +a=S[(abs(S[:,0])>.2)&(S[:,1]>.58)&(S[:,1]<.78)&(S[:,2]>.50)&(S[:,2]<.76)]; ARM=abs(a[:,0]).min()
 +# Les corps, tout au long de la partie.
 +NAME=os.environ.get('BODIES','bodies'); meta=json.load(open(f'apercu/salon/baked/{NAME}.json')); raw=np.fromfile(f'apercu/salon/baked/{NAME}.bin','<i2'); frames=meta['frames']; bodies={}; at=0
@@ -476,12 +482,12 @@ index 0000000..c7fff3f
 +    lies.append((at[first][one],tri,weld)); bases.append(dict(count=len(u),uv=b64(u[:,3:].astype('<i2')),index=b64(ix.astype('<u2'))))
 +SPAN=[REST+1,FREE+3] # d'où à où, en degrés, le coussin passe de creusé à regonflé
 +def volume(x,t): return np.einsum('ij,ij->',x[t[:,0]],np.cross(x[t[:,1]],x[t[:,2]]))/6
-+def stand(at,wide,tall,thick,lean,roll,yaw,x,sink):
-+    """Debout contre le dossier : sa largeur, sa hauteur, son épaisseur, en parts de l'original."""
-+    turn=rot(1,yaw)@rot(0,lean)@rot(2,roll)@np.array([[1,0,0],[0,0,-1],[0,1,0.]]); at=at*[wide,thick,tall]@turn.T
++def stand(at,chair,thick,wide,tall,lean,roll,yaw,x,sink):
++    """Debout contre le dossier : sa largeur et sa hauteur en parts de l'original, son épaisseur en mètres."""
++    turn=rot(1,yaw)@rot(0,lean)@rot(2,roll)@np.array([[1,0,0],[0,0,-1],[0,1,0.]]); at=at*[wide,thick/np.ptp(at[:,1]),tall]@turn.T
 +    at[:,1]+=SEAT-sink-at[:,1].min(); at[:,0]+=x-(at[:,0].min()+at[:,0].max())/2
-+    at[:,2]-=np.percentile(at[:,2]-back(at[:,0],at[:,1]),97); return at
-+def sink_in(x0,t,look,steps=150,rounds=14,fill=.96,air=.004):
++    at[:,2]-=np.percentile(at[:,2]-back(at[:,0],at[:,1],chair),97); return at
++def sink_in(x0,t,look,chair,steps=150,rounds=14,fill=.96,air=.004):
 +    """Le coussin posé là, et ce corps qui vient s'y laisser aller : où s'arrête chaque point de la toile."""
 +    edges=np.unique(np.sort(np.concatenate([t[:,[0,1]],t[:,[1,2]],t[:,[2,0]]]),1),axis=0); long=np.linalg.norm(x0[edges[:,0]]-x0[edges[:,1]],axis=1)
 +    # D'un triangle à son voisin : ce qui garde à la toile sa rondeur.
@@ -505,7 +511,7 @@ index 0000000..c7fff3f
 +            a,b_,c=x[t[:,0]],x[t[:,1]],x[t[:,2]]; grad=(add(np.cross(b_,c),t[:,0])+add(np.cross(c,a),t[:,1])+add(np.cross(a,b_),t[:,2]))/6; x=x+.5*grad*(fill*V0-volume(x,t))/(np.einsum('ij,ij->',grad,grad)+1e-12)
 +            x=x+.0015*(x0-x)
 +            dist,out=look(x+away); hit=dist<air; x[hit]+=(out*(air-dist)[:,None])[hit]
-+            x[:,2]=np.minimum(x[:,2],back(x[:,0],x[:,1])-.002); x[:,1]=np.maximum(x[:,1],SEAT-.022); x[:,0]=np.clip(x[:,0],-ARM+.004,ARM-.004)
++            x[:,2]=np.minimum(x[:,2],back(x[:,0],x[:,1],chair)-.002); x[:,1]=np.maximum(x[:,1],SEAT-.022); x[:,0]=np.clip(x[:,0],-ARM+.004,ARM-.004)
 +            dist,out=look(x+away); hit=dist<air-.001; x[hit]+=(out*(air-.001-dist)[:,None])[hit]
 +        v=x-was
 +    # Un dernier lissage de ce qui a bougé : aucun pli ne doit rester froissé.
@@ -528,7 +534,7 @@ index 0000000..c7fff3f
 +    z=np.load(f); return field(z['rest']),field(z['free'])
 +TRY=np.linspace(1,0,11)
 +def one(task):
-+    pose,side,(which,*how)=task; looks=looks_of(side); flat_,t,weld=lies[which]; x0=stand(flat_.copy(),*how); down=sink_in(x0,t,looks[0],fill=1.); free=sink_in(x0,t,looks[1],fill=1.)
++    pose,side=task; which,*how=LAID[side]; thick,on=THICK[pose]; chair=chair_of(on); looks=looks_of(side); flat_,t,weld=lies[which]; x0=stand(flat_.copy(),chair,thick,*how); down=sink_in(x0,t,looks[0],chair,fill=1.); free=sink_in(x0,t,looks[1],chair,fill=1.)
 +    # Tout au long de la partie, de combien la toile peut se regonfler sans toucher le dos ; la page ne lit que cela, selon le penché.
 +    at,F,leans=bodies[side]; full=lambda s: (lambda x: np.concatenate([x,(x[t[:,0]]+x[t[:,1]]+x[t[:,2]])/3]))(down+(free-down)*s); room=np.ones(frames); gap=[]; mid=np.flatnonzero((leans>=REST+.5)&(leans<FREE+6))
 +    for k in mid:
@@ -539,19 +545,19 @@ index 0000000..c7fff3f
 +        s=np.interp(leans[k],grid,ease); d=depth(at[k]/GRID,F,full(s)); deep.append(d.min()); spots.append(full(s)[d.argmin()])
 +        if leans[k]<REST+2.5: gap.append((d<.008).mean())
 +    deep=np.array(deep); dent=down-free; k=deep.argmin()
-+    print(f"{pose} {side} : épaisseur libre {np.ptp((x0@rot(0,how[3]))[:,2]):.2f} ; sous le dos {max(0,(down-x0)[:,2].max())*100:.1f} cm de creux, dont {max(0,dent[:,2].max())*100:.1f} se regonflent ; gonflé devant {max(0,-dent[:,2].min())*100:.1f}, sur les côtés {(abs(down[:,0]).max()-abs(x0[:,0]).max())*100:.1f} ; au repos, {np.median(gap)*100:.0f} % de la toile à moins de 8 mm du corps ; air gardé {volume(down,t)/volume(x0,t):.2f}/{volume(free,t)/volume(x0,t):.2f} ; au pire un corps y entre de {-deep[k]*1000:.1f} mm (instant {k}, penché {leans[k]:.0f}, en {spots[k].round(2).tolist()}), plus de 3 mm pendant {(deep<-.003).mean()*100:.0f} % de la partie ; regonflé {ease.round(1).tolist()}",flush=True)
++    print(f"{pose} {side} : épaisseur libre {thick:.2f}, calé {np.percentile(down[:,2],99)-np.percentile(down[(abs(down[:,0]-how[5])<.06)&(abs(down[:,1]-.62)<.05)][:,2],5):.3f} ; sous le dos {max(0,(down-x0)[:,2].max())*100:.1f} cm de creux, dont {max(0,dent[:,2].max())*100:.1f} se regonflent ; gonflé devant {max(0,-dent[:,2].min())*100:.1f}, sur les côtés {(abs(down[:,0]).max()-abs(x0[:,0]).max())*100:.1f} ; au repos, {np.median(gap)*100:.0f} % de la toile à moins de 8 mm du corps ; air gardé {volume(down,t)/volume(x0,t):.2f}/{volume(free,t)/volume(x0,t):.2f} ; au pire un corps y entre de {-deep[k]*1000:.1f} mm (instant {k}, penché {leans[k]:.0f}, en {spots[k].round(2).tolist()}), plus de 3 mm pendant {(deep<-.003).mean()*100:.0f} % de la partie ; regonflé {ease.round(1).tolist()}",flush=True)
 +    nd,nf=normals(down,t),normals(free,t)
 +    return dict(base=which,ease=ease.round(2).tolist(),position=b64(np.round(down[weld]*20000).astype('<i2')),normal=b64(np.round(nd[weld]*127).astype('i1')),free=b64(np.round(free[weld]*20000).astype('<i2')),freeNormal=b64(np.round(nf[weld]*127).astype('i1')))
 +if __name__=='__main__':
 +    from multiprocessing import Pool
-+    want=sys.argv[1:] or list(POSES); made=json.load(open('apercu/salon/baked/props.json')); pillows=(made.get('pillows') or {}).get('poses',{}) if sys.argv[1:] else {}
++    want=sys.argv[1:] or list(THICK); made=json.load(open('apercu/salon/baked/props.json')); pillows=(made.get('pillows') or {}).get('poses',{}) if sys.argv[1:] else {}
 +    for side,(_,_,leans) in bodies.items(): print(side,(leans<REST+2.5).sum(),'instants adossé,',(leans>FREE).sum(),'penché, sur',frames)
 +    with Pool(4) as pool:
 +        for side in bodies: looks_of(side,pool)
-+    tasks=[(pose,side,lie) for pose in want for side,list_ in POSES[pose].items() for lie in list_]
++    tasks=[(pose,side) for pose in want for side in LAID]
 +    with Pool(4) as pool: done=pool.map(one,tasks,chunksize=1)
-+    for pose in want: pillows[pose]={side:[made_ for (p,s_,_),made_ in zip(tasks,done) if p==pose and s_==side] for side in POSES[pose]}
-+    made['pillows']=dict(bases=bases,poses=pillows); made['pillows']['span']=SPAN; json.dump(made,open('apercu/salon/baked/props.json','w'))
++    for (pose,side),shape in zip(tasks,done): pillows.setdefault(pose,{})[side]=[shape]
++    made['pillows']=dict(bases=bases,poses=pillows,chairs={pose:chair_of(on) for pose,(_,on) in THICK.items()},span=SPAN); json.dump(made,open('apercu/salon/baked/props.json','w'))
 diff --git a/apercu/salon/bake/envelope.ts b/apercu/salon/bake/envelope.ts
 new file mode 100644
 index 0000000..6667889
@@ -732,15 +738,15 @@ index 0000000..1f9ac53
 +}
 diff --git a/apercu/salon/bake/light.ts b/apercu/salon/bake/light.ts
 new file mode 100644
-index 0000000..de71978
+index 0000000..1f94747
 --- /dev/null
 +++ b/apercu/salon/bake/light.ts
-@@ -0,0 +1,442 @@
+@@ -0,0 +1,445 @@
 +// Cuit la lumière du salon : l'éclairage direct de chaque lampe avec ses ombres douces, puis quatre rebonds. Chaque point de
 +// la pièce lance des rayons autour de lui ; ce qu'ils touchent, lu une fois, sert à tous les rebonds et à toutes les ambiances.
 +import { readFileSync, writeFileSync } from 'node:fs';
 +import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
-+import { BufferAttribute, BufferGeometry, Color, DoubleSide, type Mesh, type Object3D, Ray, SkinnedMesh, Vector3 } from 'three';
++import { Group, BufferAttribute, BufferGeometry, Color, DoubleSide, type Mesh, type Object3D, Ray, SkinnedMesh, Vector3 } from 'three';
 +import { MeshBVH } from '../lib/three-mesh-bvh/src/index.js';
 +import { loadPlayerModel } from '../../../test/player-model';
 +import { Body, RECLINE } from '../../../src/scene/body';
@@ -752,8 +758,8 @@ index 0000000..de71978
 +import { cat } from '../src/cat';
 +import { CORNERS, type Mood, moodsOf } from '../src/moods';
 +import { ROOM, buildRoom } from '../src/room';
-+import { type SeatName, TABLES, type TableName, createPillows, createSeat, createTableModel } from '../src/props';
-+import { EASE } from '../src/table';
++import { type SeatName, TABLES, type TableName, createPillows, createSeat, createTableModel, recess } from '../src/props';
++import { EASE, USUAL } from '../src/table';
 +
 +/** Ce qu'un octet garde de lumière : sa racine, jusqu'à cette valeur. */
 +export const RANGE = 4;
@@ -815,8 +821,11 @@ index 0000000..de71978
 +  take(table);
 +  for (const [turn, ink] of [[0, 0xd8cdb8], [Math.PI, 0x2f3e46]] as const) {
 +    const seat: SeatName = bare ? 'ancien-nu' : 'ancien';
-+    const chair = createSeat(seat);
-+    if (!bare) chair.add(createPillows(turn ? 'noir' : 'blanc', 'droit'));
++    const chair = new Group();
++    chair.add(createSeat(seat));
++    if (!bare) chair.add(createPillows(turn ? 'noir' : 'blanc', USUAL));
++    // Son dossier avance avec l'épaisseur du coussin : ses pieds aussi.
++    if (!bare) recess(chair.getObjectByName('chair')!, USUAL);
 +    chair.rotation.y = turn;
 +    take(chair);
 +    const body = new Body(await loadPlayerModel(), {});
@@ -1683,7 +1692,7 @@ index 0000000..43ad009
 +} finally { await browser.close(); await server.close(); }
 diff --git a/apercu/salon/check.mjs b/apercu/salon/check.mjs
 new file mode 100644
-index 0000000..7619c6d
+index 0000000..105cb61
 --- /dev/null
 +++ b/apercu/salon/check.mjs
 @@ -0,0 +1,99 @@
@@ -1752,7 +1761,7 @@ index 0000000..7619c6d
 +    for (const text of await texts('poses')) {
 +      await press('poses', text, 900); await shot(`coussins-${text}`);
 +      const seen = await page.evaluate(() => window.apercu.scene.getObjectByName('black-seat').children.filter(({ visible, name }) => visible && /pillow|chair/.test(name)).map(({ name }) => name).sort().join());
-+      const due = { Droit: 'chair,pillow-droit', Sans: 'bare-chair' }[text];
++      const due = { '20 cm': 'chair,pillow-vingt', '15 cm': 'chair,pillow-quinze', '10 cm': 'chair,pillow-dix', Sans: 'bare-chair' }[text];
 +      if (seen !== due) fault('coussins', text, seen);
 +      // Sous les fauteuils sans coussin, le sol a leurs ombres et non celles des autres.
 +      const floor = await page.evaluate(() => { const { salon } = window.apercu; const n = salon.meshes.findIndex(({ kind }) => kind === 'rug'); const own = salon.own.lampe; const now = salon.meshes[n].mesh.geometry.getAttribute('light'); return now === own.bare[n].light ? 'nu' : now === own.baked[n].light ? 'coussin' : '?'; });
@@ -1761,7 +1770,7 @@ index 0000000..7619c6d
 +    }
 +    if (!does('vie')) { await context.close(); continue; }
 +    // Un coussin se creuse sous le dos et se regonfle quand il part, du même pas que la partie.
-+    const puff = await page.evaluate(async () => { const { table } = window.apercu; const mesh = table.scene.getObjectByName('white-seat').getObjectByName('pillow-droit').children[0]; const seen = []; for (let k = 0; k < 400 && !(Math.min(...seen) < 0.1 && Math.max(...seen) > 0.6); k += 1) { seen.push(mesh.morphTargetInfluences[0]); await new Promise((done) => setTimeout(done, 90)); } return [Math.min(...seen), Math.max(...seen)]; });
++    const puff = await page.evaluate(async () => { const { table } = window.apercu; const mesh = table.scene.getObjectByName('white-seat').getObjectByName('pillow-quinze').children[0]; const seen = []; for (let k = 0; k < 400 && !(Math.min(...seen) < 0.1 && Math.max(...seen) > 0.6); k += 1) { seen.push(mesh.morphTargetInfluences[0]); await new Promise((done) => setTimeout(done, 90)); } return [Math.min(...seen), Math.max(...seen)]; });
 +    if (puff[0] > 0.1 || puff[1] < 0.6) fault('le coussin ne bouge pas', JSON.stringify(puff));
 +    console.log(name, 'coussin des blancs, regonflé de', puff.map((share) => share.toFixed(2)).join(' à '));
 +    // Le chat respire, sans hâte.
@@ -1769,7 +1778,7 @@ index 0000000..7619c6d
 +    if (breath[0] > 0.0005 || breath[1] < 0.003) fault('le chat ne respire pas', JSON.stringify(breath));
 +    // L'horloge bat, et donne l'heure de l'appareil.
 +    const clock = await page.evaluate(async () => { const { moving } = window.apercu.salon; const seen = []; for (let k = 0; k < 24; k += 1) { seen.push(moving.pendulum.rotation.x); await new Promise((done) => setTimeout(done, 90)); } const now = new Date(); return { low: Math.min(...seen), high: Math.max(...seen), minutes: moving.minutes.rotation.x * 30 / Math.PI - now.getMinutes() - now.getSeconds() / 60, hours: moving.hours.rotation.x * 6 / Math.PI - (now.getHours() % 12) - now.getMinutes() / 60 }; });
-+    if (clock.low > -0.05 || clock.high < 0.05 || Math.abs(clock.minutes) > 0.1 || Math.abs(clock.hours) > 0.05) fault('horloge', JSON.stringify(clock));
++    if (clock.low > -0.045 || clock.high < 0.045 || Math.abs(clock.minutes) > 0.1 || Math.abs(clock.hours) > 0.05) fault('horloge', JSON.stringify(clock));
 +    console.log(name, 'horloge', JSON.stringify(clock));
 +    // Le doigt tourne autour, et la vue choisie s'oublie.
 +    const box = await page.$eval('canvas', (c) => { const r = c.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; });
@@ -1859,7 +1868,7 @@ index 0000000..8c77f33
 +} finally { await browser.close(); server.close(); }
 diff --git a/apercu/salon/page.html b/apercu/salon/page.html
 new file mode 100644
-index 0000000..fab430d
+index 0000000..5ceaade
 --- /dev/null
 +++ b/apercu/salon/page.html
 @@ -0,0 +1,66 @@
@@ -1868,7 +1877,7 @@ index 0000000..fab430d
 +<head>
 +<meta charset="utf-8">
 +<title>Le salon</title>
-+<meta name="claude:search" content="Aperçu en 3D d’un petit salon vert où deux mannequins assis à une table jouent une partie d’échecs à la main, le soir. On y choisit le tissu des coussins où les joueurs s’adossent, ou on les retire ; un chat dort dans une bergère, et une horloge à balancier donne l’heure. Dix boutons changent la vue, et on tourne autour de la table en glissant.">
++<meta name="claude:search" content="Aperçu en 3D d’un petit salon vert où deux mannequins assis à une table jouent une partie d’échecs à la main, le soir. On y choisit l’épaisseur et le tissu des coussins où les joueurs s’adossent, ou on les retire ; un chat dort dans une bergère, et une horloge à balancier donne l’heure. Dix boutons changent la vue, et on tourne autour de la table en glissant.">
 +<meta name="viewport" content="width=device-width, initial-scale=1">
 +<!--LICENCES-->
 +<style>
@@ -1924,7 +1933,7 @@ index 0000000..fab430d
 +<div id="panel" data-open="sights">
 +  <div id="tabs" role="group" aria-label="Commandes"><button type="button" data-tab="sights">Vues</button><button type="button" data-tab="cushions">Coussins</button></div>
 +  <section id="sights"><h2>Vues</h2><div id="views" role="group" aria-label="Vue"></div></section>
-+  <section id="cushions"><h2>Coussins</h2><div id="poses" role="group" aria-label="Pose des coussins"></div><div id="cloths" class="chips" role="group" aria-label="Tissu"></div><p id="cloth"></p></section>
++  <section id="cushions"><h2>Coussins</h2><div id="poses" role="group" aria-label="Épaisseur des coussins"></div><div id="cloths" class="chips" role="group" aria-label="Tissu"></div><p id="cloth"></p></section>
 +</div>
 +<!--CODE-->
 +</body>
@@ -2202,7 +2211,7 @@ index 0000000..aa3eab5
 +}
 diff --git a/apercu/salon/src/decor.ts b/apercu/salon/src/decor.ts
 new file mode 100644
-index 0000000..b688c37
+index 0000000..f419226
 --- /dev/null
 +++ b/apercu/salon/src/decor.ts
 @@ -0,0 +1,544 @@
@@ -2466,7 +2475,7 @@ index 0000000..b688c37
 +});
 +
 +/** De combien le balancier s'écarte de chaque côté, en radians : sa lentille s'arrête avant les montants. */
-+const SWING = 0.085;
++const SWING = 0.049;
 +type Side = 'base' | 'west' | 'north' | 'east' | 'south' | 'nook' | 'lamp';
 +
 +/** Ce qu'une ambiance a en propre . */
@@ -2700,8 +2709,8 @@ index 0000000..b688c37
 +  }
 +
 +  /**
-+   * L'horloge est à l'heure de qui la regarde. Son balancier bat comme le ferait sa longueur : une seconde et demie pour un
-+   * aller et retour. L'aiguille des minutes avance sans à-coup.
++   * L'horloge est à l'heure de qui la regarde. Son balancier bat comme le fait sa longueur : une seconde pour aller, une
++   * pour revenir. L'aiguille des minutes avance sans à-coup.
 +   */
 +  private ring(time: number, now: Date): void {
 +    const { pendulum, hours, minutes } = this.moving;
@@ -3492,7 +3501,7 @@ index 0000000..4366105
 +});
 diff --git a/apercu/salon/src/moods.ts b/apercu/salon/src/moods.ts
 new file mode 100644
-index 0000000..55977b1
+index 0000000..f882f78
 --- /dev/null
 +++ b/apercu/salon/src/moods.ts
 @@ -0,0 +1,122 @@
@@ -3550,8 +3559,8 @@ index 0000000..55977b1
 +  // La porte à l'angle, une horloge de parquet à côté, une banquette et sa patère après l'angle ; la plante va vers la fenêtre.
 +  { name: 'horloge', label: 'Horloge', door: { wall: 'east', at: 1.86 }, clock: 0.94, chest: 0.1, bench: 1.5, plant: { x: X - 0.38, z: -0.72, turn: 1.1, size: 1.05 }, art: 0.1, lamp: [X - 0.28, 1.2, 0], dresser: -0.1 },
 +];
-+/** L'horloge : la hauteur de son cadran, celle d'où pend son balancier, et celle de la lentille. */
-+export const CLOCK = { dial: 1.71, hang: 1.375, bob: 0.805 };
++/** L'horloge : la hauteur de son cadran, celle d'où pend son balancier, derrière lui, et celle de la lentille, 99,4 cm plus bas : il bat la seconde. */
++export const CLOCK = { dial: 1.71, hang: 1.799, bob: 0.805 };
 +/** Une lampe par endroit : les deux appliques de la cheminée, le fauteuil, le meuble du côté de la porte, le buffet. */
 +export const lampsOf = (corner: Corner) => ({
 +  mantelNorth: [-X + 0.43, 1.74, -0.57] as Vec, mantelSouth: [-X + 0.43, 1.74, 0.57] as Vec, floor: [X - 0.34, 1.44, 0.36 - Z] as Vec,
@@ -3620,13 +3629,14 @@ index 0000000..55977b1
 +export const PAINTINGS = { west: 'vallee', south: 'campagne', north: 'cathedrale', east: 'navire' } as const;
 diff --git a/apercu/salon/src/panel.ts b/apercu/salon/src/panel.ts
 new file mode 100644
-index 0000000..ef4fe9b
+index 0000000..c8b02e9
 --- /dev/null
 +++ b/apercu/salon/src/panel.ts
-@@ -0,0 +1,81 @@
-+// Les commandes de l'aperçu, en deux onglets : les vues, et les coussins, leur pose puis leur tissu.
+@@ -0,0 +1,83 @@
++// Les commandes de l'aperçu, en deux onglets : les vues, et les coussins, leur épaisseur puis leur tissu.
 +import type { View } from '../../../src/scene/settings';
 +import { CLOTHS, type PoseName } from './props';
++import { USUAL } from './table';
 +
 +/** Une vue du jeu, qui peut regarder plus haut que la table : `lift`, en part de la hauteur de l'image. */
 +export type Look = View & { lift?: number };
@@ -3651,7 +3661,8 @@ index 0000000..ef4fe9b
 +/** La vue de ce rang, sur une image de ces proportions. */
 +export const viewAt = (rank: number, aspect: number): Look => pickFor(VIEWS[rank]!, aspect);
 +
-+const POSES: { label: string; pose: PoseName | undefined }[] = [{ label: 'Droit', pose: 'droit' }, { label: 'Sans', pose: undefined }];
++const POSES: { label: string; pose: PoseName | undefined }[] = [{ label: '20 cm', pose: 'vingt' }, { label: '15 cm', pose: 'quinze' }, { label: '10 cm', pose: 'dix' }, { label: 'Sans', pose: undefined }];
++const FIRST = POSES.findIndex(({ pose }) => pose === USUAL);
 +/** Les vues d'où les coussins se voient. */
 +const SOFT = ['Loin', 'Profil', 'Noirs', 'Blancs'];
 +
@@ -3700,27 +3711,33 @@ index 0000000..ef4fe9b
 +  let worn = CLOTHS[0]!.label;
 +  let bare = false;
 +  const tell = () => { cloth.textContent = bare ? 'Sans coussin : les joueurs s’adossent au fauteuil.' : worn; cloths.classList.toggle('off', bare); };
-+  const showPose = group('poses', POSES, ({ pose }) => { bare = pose === undefined; soften(pose); tell(); sit(); }, 0);
-+  group('cloths', CLOTHS, ({ name, label }) => { worn = label; dress(name); if (bare) { bare = false; showPose(0); soften('droit'); } tell(); sit(); }, 0, ({ chip }) => chip);
++  const showPose = group('poses', POSES, ({ pose }) => { bare = pose === undefined; soften(pose); tell(); sit(); }, FIRST);
++  group('cloths', CLOTHS, ({ name, label }) => { worn = label; dress(name); if (bare) { bare = false; showPose(FIRST); soften(USUAL); } tell(); sit(); }, 0, ({ chip }) => chip);
 +  tell();
 +  return { wander: () => { seen = undefined; showView(undefined); } };
 +}
 diff --git a/apercu/salon/src/props.ts b/apercu/salon/src/props.ts
 new file mode 100644
-index 0000000..5a15823
+index 0000000..23b4fd8
 --- /dev/null
 +++ b/apercu/salon/src/props.ts
-@@ -0,0 +1,160 @@
+@@ -0,0 +1,166 @@
 +// Le siège et la table que Théo a retenus, tous deux de Poly Haven (CC0). Le siège se
 +// dit vu de sa place, devant la table ; rien n'entre dans un corps, sur toute la partie (`bake/props.py`).
-+import { BufferAttribute, BufferGeometry, Group, Mesh, MeshStandardMaterial, RepeatWrapping, SRGBColorSpace, type Texture, TextureLoader } from 'three';
++import { BufferAttribute, BufferGeometry, Group, Mesh, MeshStandardMaterial, type Object3D, RepeatWrapping, SRGBColorSpace, type Texture, TextureLoader } from 'three';
 +import cloths from '../baked/cloths.json';
 +import made from '../baked/props.json';
 +
 +/** Le second est moins profond : il sert sans coussin, et le dos touche son dossier. */
 +export type SeatName = 'ancien' | 'ancien-nu';
-+/** Ce que chaque joueur a dans le dos : un coussin droit. */
-+export type PoseName = 'droit';
++/** Ce que chaque joueur a dans le dos : un coussin droit, selon son épaisseur au repos, en centimètres. */
++export type PoseName = 'vingt' | 'quinze' | 'dix';
++/** Le même fauteuil, son dossier avancé jusqu'à un coussin plus mince (`bake/cushions.py`). */
++export function recess(chair: Object3D, pose: PoseName): void {
++  const [deep, shift] = (made.pillows as unknown as { chairs: Record<PoseName, [number, number]> }).chairs[pose];
++  chair.scale.z = deep;
++  chair.position.z = shift;
++}
 +export type PlayerName = 'blanc' | 'noir';
 +export type TableName = 'pied';
 +export interface Choice<Name extends string> { name: Name; label: string }
@@ -3873,7 +3890,7 @@ index 0000000..5a15823
 +}
 diff --git a/apercu/salon/src/room.ts b/apercu/salon/src/room.ts
 new file mode 100644
-index 0000000..f5fcaec
+index 0000000..cd4730e
 --- /dev/null
 +++ b/apercu/salon/src/room.ts
 @@ -0,0 +1,471 @@
@@ -4115,9 +4132,9 @@ index 0000000..f5fcaec
 +  kit.box(0.214, 1.0, 0.02, 'chestDark', { x, y: 0.965, z: z - 0.08 });
 +  for (const way of [-1, 1]) kit.box(0.045, 1.0, 0.19, 'chest', { x: x + way * 0.1275, y: 0.965, z: z - 0.005 });
 +  for (const [y, h] of [[0.5, 0.07], [1.43, 0.07]] as const) kit.box(0.21, h, 0.19, 'chest', { x, y, z: z - 0.005 });
-+  // Le balancier pend de `CLOCK.hang` : une tige, une lentille de laiton à peine bombée, et son écrou de réglage.
++  // Le balancier pend de `CLOCK.hang`, dans la tête de l'horloge ; le haut de sa tige se perd dans la traverse. Une lentille de laiton à peine bombée, et son écrou de réglage.
 +  kit.move('pendulum', () => {
-+    kit.box(0.008, 0.585, 0.004, 'brass', { x, y: 1.0925, z: z + 0.01 }, { step: 0.06 });
++    kit.box(0.008, 0.63, 0.004, 'brass', { x, y: 1.115, z: z + 0.01 }, { step: 0.06 });
 +    kit.add(new SphereGeometry(0.05, 32, 20), 'brass', { x, y: CLOCK.bob, z: z + 0.014, scale: [1, 1, 0.2] });
 +    kit.add(new CylinderGeometry(0.0065, 0.0065, 0.02, 12), 'brass', { x, y: CLOCK.bob - 0.06, z: z + 0.012 });
 +  });
@@ -4350,10 +4367,10 @@ index 0000000..f5fcaec
 +}
 diff --git a/apercu/salon/src/table.ts b/apercu/salon/src/table.ts
 new file mode 100644
-index 0000000..2f01462
+index 0000000..bcb84cb
 --- /dev/null
 +++ b/apercu/salon/src/table.ts
-@@ -0,0 +1,186 @@
+@@ -0,0 +1,190 @@
 +// La vraie table du jeu : sa scène, ses pièces, ses deux joueurs, sa pendule, et une partie d'exemple qu'ils rejouent sans fin.
 +// Rien n'y est redessiné ; seules les lumières et le sol d'aujourd'hui sont retirés, le décor apporte les siens.
 +import { type Group, MathUtils, type Object3D, type Scene } from 'three';
@@ -4370,7 +4387,7 @@ index 0000000..2f01462
 +import { RECLINE } from '../../../src/scene/body';
 +import { LEAN, type Seat } from '../../../src/scene/seat';
 +import { SETTINGS } from '../../../src/scene/settings';
-+import { type PlayerName, type PoseName, plump } from './props';
++import { type PlayerName, type PoseName, plump, recess } from './props';
 +
 +/** Où la partie commence : l'ouverture est jouée, le roque vient. */
 +const FIRST_PLY = 12;
@@ -4383,7 +4400,9 @@ index 0000000..2f01462
 +export const EASE = { soft: { lean: -22, tilt: 14 }, bare: { lean: -16, tilt: 0 } };
 +/** Avec quelle hâte un dos se pose dans son coussin : plus c'est grand, plus il y est vite. */
 +const SETTLE = 9;
-+const POSES: PoseName[] = ['droit'];
++const POSES: PoseName[] = ['vingt', 'quinze', 'dix'];
++/** L'épaisseur montrée d'abord. */
++export const USUAL: PoseName = 'quinze';
 +
 +export class Table {
 +  readonly scene: Scene;
@@ -4422,7 +4441,7 @@ index 0000000..2f01462
 +  /** Pose sur chaque fauteuil ses coussins, dans toutes leurs poses, et à côté le fauteuil moins profond, qui sert sans eux. */
 +  cushion(create: (side: PlayerName, pose: PoseName) => Group, bare: () => Object3D): void {
 +    for (const [name, side] of SIDES) this.scene.getObjectByName(name)!.add(...POSES.map((pose) => create(side, pose)), Object.assign(bare(), { name: 'bare-chair' }));
-+    this.soften('droit');
++    this.soften(USUAL);
 +  }
 +
 +  /** Montre les coussins dans cette pose, ou les retire ; sans eux, les joueurs s'adossent un peu plus loin, au dossier. */
@@ -4431,7 +4450,9 @@ index 0000000..2f01462
 +    for (const [name] of SIDES) {
 +      const seat = this.scene.getObjectByName(name)!;
 +      for (const one of POSES) seat.getObjectByName(`pillow-${one}`)!.visible = one === pose;
-+      seat.getObjectByName('chair')!.visible = pose !== undefined;
++      const chair = seat.getObjectByName('chair')!;
++      chair.visible = pose !== undefined;
++      if (pose) recess(chair, pose);
 +      seat.getObjectByName('bare-chair')!.visible = pose === undefined;
 +    }
 +  }
