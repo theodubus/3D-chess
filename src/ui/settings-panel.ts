@@ -9,6 +9,8 @@ const COPY = 'Copier les réglages';
 export interface SettingsPanel {
   /** Montre la vue où la main a mené la caméra : ce sera la vue copiée. */
   show(view: View): void;
+  /** Retire le réglage des lumières : un décor apporte les siennes. */
+  forgetLights(): void;
 }
 
 /** Les réglages tels qu'ils s'écrivent dans `settings.json`, au millième. */
@@ -74,6 +76,9 @@ export function connectSettingsPanel(
     show(seen) {
       Object.assign(tuned.near, seen);
       for (const controller of view.controllers) controller.updateDisplay();
+    },
+    forgetLights() {
+      light.hide();
     },
   };
 }

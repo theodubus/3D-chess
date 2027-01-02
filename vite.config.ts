@@ -1,3 +1,5 @@
+import { appendFileSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { defineConfig } from 'vitest/config';
 import { isolation } from './scripts/isolation.ts';
 
@@ -14,6 +16,15 @@ export default defineConfig({
       transformIndexHtml: () => [
         { tag: 'meta', attrs: { name: 'built-at', content: new Date().toISOString() }, injectTo: 'head' },
       ],
+    },
+    {
+      // Ce que la page embarque et qui n'est pas du code se dit au même endroit que ses licences.
+      name: 'assets-credits',
+      apply: 'build',
+      enforce: 'post',
+      writeBundle: ({ dir = 'dist' }) => {
+        appendFileSync(resolve(dir, 'licences.txt'), `\n${readFileSync(new URL('ASSETS.md', import.meta.url), 'utf8')}`);
+      },
     },
   ],
   // En développement, le serveur isole la page lui-même.

@@ -36,5 +36,9 @@ d'exemple, et nomme les pires demi-coups : à lancer avant de montrer une nouvel
 Le corps des joueurs vient d'un modèle de Quaternius, dans le domaine public, et la forme de leurs paumes d'une main de WebXR,
 sous licence MIT : `ASSETS.md` dit d'où ils viennent et comment refaire le fichier. S'il ne se charge pas, les pièces se déplacent seules.
 
+Ils jouent dans un salon, le soir : sa description est `src/scene/decor/salon.json`, et sa pièce, avec sa lumière déjà calculée,
+`src/scene/assets/salon.bin`. Un autre décor s'ajoute par ces deux fichiers, sans toucher à la scène ; celui-ci manque-t-il, la table
+est seule, comme avant.
+
 Licence : [AGPL-3.0-or-later](LICENSE). Celles du code embarqué dans la page sont publiées
 avec elle, dans `licences.txt`, et celles du moteur dans `engine/licences.txt` ; celle du modèle des joueurs est dans le modèle.

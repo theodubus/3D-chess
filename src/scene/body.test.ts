@@ -34,6 +34,12 @@ function onSquare(side: Side, file: number, rank: number): HandPosture {
   return handAt(side, at, EASY, 0.01);
 }
 
+/** Au repos dans un siège où l'on s'adosse : les mains posées n'y retiennent plus le dos. */
+function easy(): Posture {
+  const lean = -22;
+  return posture({ lean, right: { ...REST.right, lean }, left: { ...REST.left, lean } });
+}
+
 /** Le milieu entre le bout du pouce et celui de l'index. */
 function pinchOf(body: Body, side: Side): Vector3 {
   const mark = MARK[side];
@@ -496,6 +502,37 @@ describe('Body', () => {
       // Le coude s'appuie sur la table, ou juste au bord.
       expect(boneAt(body, 'forearmL').y).toBeLessThan(TABLE.height + 0.09);
     }
+  });
+
+  it('s’adosse si son siège le permet : le dos part en arrière, le bassin bascule, et les mains ne bougent pas', () => {
+    const body = new Body(clone(model), COLORS, { lean: -22, tilt: 14, rise: 0.07 });
+    const upright = seated();
+    body.pose(easy());
+    upright.pose(posture());
+    expect(body.leanOf(easy())).toBeLessThan(-15);
+    expect(boneAt(body, 'head').z).toBeGreaterThan(boneAt(upright, 'head').z + 0.1);
+    const pelvis = (one: Body) => new Vector3(0, 0, 1).applyQuaternion(boneOf(one, 'hips').getWorldQuaternion(new Quaternion()));
+    expect(MathUtils.radToDeg(pelvis(body).angleTo(pelvis(upright)))).toBeGreaterThan(10);
+    for (const side of SIDES) {
+      expect(boneAt(body, `hand${MARK[side]}`).distanceTo(boneAt(upright, `hand${MARK[side]}`)), side).toBeLessThan(0.001);
+    }
+  });
+
+  it('se soulève autant que son siège le permet, et ne se penche pas moins qu’on le demande', () => {
+    const far = posture({ right: onSquare('right', 7, 7) });
+    const risen = (rise: number) => {
+      const body = new Body(clone(model), COLORS, { lean: 10, tilt: 0, rise });
+      body.pose(far);
+      return boneAt(body, 'hips').y;
+    };
+    expect(risen(0.125) - risen(0.07)).toBeGreaterThan(0.01);
+    const body = new Body(clone(model), COLORS, { lean: -22, tilt: 14, rise: 0.07 });
+    const head = (least?: number) => {
+      body.pose(easy(), least);
+      return boneAt(body, 'head').z;
+    };
+    expect(head(0)).toBeLessThan(head() - 0.1);
+    expect(head(-90)).toBe(head());
   });
 
   it('tourne la tête vers ce qu’il regarde', () => {

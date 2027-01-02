@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { Chess, type Piece, SQUARES, type Square } from 'chess.js';
-import { type Camera, DirectionalLight, type Object3D, Vector3 } from 'three';
+import { type Camera, DirectionalLight, Group, type Object3D, Vector3 } from 'three';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import html from '../../index.html?raw';
 import { loadPlayerModel } from '../../test/player-model';
@@ -13,6 +13,8 @@ import { STEP_SECONDS } from '../game/steps';
 import { BOARD, squareCenter } from '../scene/board';
 import { Body } from '../scene/body';
 import { TableCamera } from '../scene/camera';
+import { Decor } from '../scene/decor/decor';
+import salon from '../scene/decor/salon.json';
 import { PieceMesh } from '../scene/pieces';
 import { SeatedPlay } from '../scene/seated-play';
 import { SETTINGS as PUBLISHED, type Settings } from '../scene/settings';
@@ -97,13 +99,14 @@ function open(
   settings: Settings = SETTINGS,
   findPlayer?: () => Promise<StartPlayer | undefined>,
   findModel?: () => Promise<Object3D | undefined>,
+  findDecor?: () => Promise<Decor | undefined>,
 ) {
   document.documentElement.innerHTML = html.replace(/<script[^]*<\/script>|<link[^>]*>/g, '');
   const view = elementOf('#view', HTMLCanvasElement);
   vi.spyOn(view, 'clientWidth', 'get').mockReturnValue(640);
   vi.spyOn(view, 'clientHeight', 'get').mockReturnValue(360);
   renderer = fakeRenderer();
-  startPage(renderer, specialMoves, settings, findPlayer, findModel);
+  startPage(renderer, specialMoves, settings, findPlayer, findModel, findDecor);
 }
 
 /** Laisse la page dessiner jusqu'à ce que rien ne bouge ; rend le temps passé, en secondes. */
@@ -645,6 +648,67 @@ class FakePlayer implements Player {
     });
   }
 }
+
+describe('le décor', () => {
+  const pass = (seconds: number) => vi.advanceTimersByTimeAsync(seconds * 1000);
+  const waiting = () => !elementOf('#waiting', HTMLElement).hidden;
+  const lights = () => [...document.querySelectorAll<HTMLElement>('#settings .lil-title')].find(({ textContent }) => textContent === 'Lumières')?.parentElement?.style.display;
+
+  it('se fait attendre, puis prend la place du sol et des lumières, et vit à trente images par seconde', async () => {
+    let arrive: (decor: Decor) => void = () => undefined;
+    open(SETTINGS, undefined, undefined, () => new Promise((resolve) => { arrive = resolve; }));
+    await pass(1);
+    expect(waiting()).toBe(true);
+    const decor = new Decor(new Group(), salon);
+    const live = vi.spyOn(decor, 'live');
+    arrive(decor);
+    await pass(2);
+
+    const [scene] = renderer.render.mock.lastCall ?? [];
+    expect(waiting()).toBe(false);
+    expect(scene?.getObjectByName('decor')).toBe(decor.group);
+    expect(scene?.getObjectByName('floor')).toBeUndefined();
+    expect(lights()).toBe('none');
+    expect(live.mock.calls.length / 2).toBeCloseTo(30, -1);
+    const passed = live.mock.calls.slice(1).reduce((sum, [seconds]) => sum + seconds, 0);
+    expect(passed).toBeGreaterThan(1.8);
+    expect(passed).toBeLessThan(2.1);
+  });
+
+  it('ne cache pas une partie qu’on lance avant lui, et la reçoit en chemin', async () => {
+    let arrive: (decor: Decor) => void = () => undefined;
+    open(SETTINGS, undefined, undefined, () => new Promise((resolve) => { arrive = resolve; }));
+    await pass(1);
+    click('#play');
+    await pass(1);
+    expect(waiting()).toBe(false);
+    expect(renderer.render.mock.lastCall?.[0].getObjectByName('floor')).toBeDefined();
+    const plies = status();
+    arrive(new Decor(new Group(), salon));
+    await pass(0.1);
+    expect(renderer.render.mock.lastCall?.[0].getObjectByName('floor')).toBeUndefined();
+    expect([plies, status()]).not.toContain('Position de départ');
+  });
+
+  it('laisse la table nue s’il manque, lumières à régler comprises', async () => {
+    open(SETTINGS, undefined, undefined, () => Promise.resolve(undefined));
+    await pass(1);
+    expect(waiting()).toBe(false);
+    expect(lights()).not.toBe('none');
+    expect(renderer.render).not.toHaveBeenCalled();
+    click('#far');
+    await pass(0.1);
+    expect(renderer.render.mock.lastCall?.[0].getObjectByName('floor')).toBeDefined();
+  });
+
+  it('se dessine avec moins de points sur un appareil trop lent', async () => {
+    open(SETTINGS, undefined, undefined, () => Promise.resolve(new Decor(new Group(), salon)));
+    vi.stubGlobal('devicePixelRatio', 2);
+    vi.stubGlobal('requestAnimationFrame', (draw: (now: number) => void) => setTimeout(() => { draw(performance.now()); }, 60));
+    await pass(6);
+    expect(renderer.setPixelRatio.mock.lastCall?.[0]).toBeLessThan(2);
+  });
+});
 
 describe('les joueurs', () => {
   const pass = (seconds: number) => vi.advanceTimersByTimeAsync(seconds * 1000);

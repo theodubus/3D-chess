@@ -33,3 +33,21 @@
   `src/scene/assets/player-license.txt`, et le script l'écrit aussi dans `player.glb`, que la page télécharge. Théo l'a acceptée
   (D-0023).
 - **Ce qui en est gardé** : aucun de ses points. La paume du modèle, coupée plus fin, prend la forme de la sienne.
+
+## `src/scene/assets/salon.bin` : le salon
+
+Un `.glb` compressé par gzip, 2,9 Mo : la pièce et sa lumière, le mobilier, les images. Téléchargé le 2 janvier 2027 des sources
+ci-dessous, toutes sous CC0 1.0, lue ce jour-là sur la page de chacune ; <https://polyhaven.com/license> vaut pour tout Poly Haven.
+
+- **De Poly Haven**, <https://polyhaven.com>, allégés, reteints et remis à la taille de la scène : le fauteuil des joueurs,
+  `GreenChair_01`, agrandi d'un cinquième ; leur table, `round_wooden_table_01`, dont le plateau rond devient un rectangle aux bords
+  arrondis ; les coussins, `throw_pillows_01`, dans un tissu de `sofa_03` ; la bergère, `ArmChair_01` ; les cadres,
+  `fancy_picture_frame_01`, avec sa toile, au-dessus du buffet, et `fancy_picture_frame_02` ; la tête du chat, `concrete_cat_statue` ;
+  l'écorce des bûches, `bark_brown_01`.
+- **De Quaternius**, « LowPoly House Interior Pack », <https://opengameart.org/content/lowpoly-house-interior-pack> : la cheminée, le
+  buffet, la petite commode, le guéridon, les deux plantes et la poignée de la porte, recolorés.
+- **Trois toiles du domaine public**, prises dans « 30 Authentic Medieval (or at least Old) Paintings », d'eleazzaar,
+  <https://opengameart.org/content/30-authentic-medieval-or-least-old-paintings>, dont la liste nomme les fichiers de Wikimedia Commons :
+  un paysage de Joachim Patinir, une cathédrale de Dommersen, « Le Coup de canon » de Willem van de Velde le Jeune.
+- **Fait pour ce projet** : les murs, les bibliothèques et leurs livres, la porte, la fenêtre et sa vue, l'horloge, la banquette, les
+  lampes, les bûches et les flammes, le corps et le pelage du chat, le tapis, le parquet, le papier peint, et toute la lumière.

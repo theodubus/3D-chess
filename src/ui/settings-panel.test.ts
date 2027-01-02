@@ -183,6 +183,16 @@ describe('connectSettingsPanel', () => {
     expect(copyButton().textContent).toBe('Copier les réglages');
   });
 
+  it('retire les lumières quand un décor apporte les siennes, et rien d’autre', () => {
+    const shown = () =>
+      [...document.querySelectorAll<HTMLElement>('#settings .lil-children > .lil-gui')]
+        .filter((folder) => folder.style.display !== 'none')
+        .map((folder) => folder.querySelector('.lil-title')?.textContent);
+    expect(shown()).toEqual(['Vue', 'Lumières', 'Geste']);
+    panel.forgetLights();
+    expect(shown()).toEqual(['Vue', 'Geste']);
+  });
+
   it('range le lien vers le code source et celui des licences', () => {
     const links = [...root().querySelectorAll('a')].map((link) => link.getAttribute('href'));
 

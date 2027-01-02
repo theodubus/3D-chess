@@ -1,7 +1,7 @@
 <!-- socle: couche=backlog zone=publique -->
 # L-0023 — Lot du salon en aperçu, et du balayage de mutation
 
-> statut : en cours · origine : J-2026-12-31-Y · lu : backlog@0e7798ce · après : T-0061, T-0050 · utilisation-début : 6 % @ 2026-12-31T19:30:00Z, 75 % @ 2027-01-04T14:00:00Z
+> statut : fait · origine : J-2026-12-31-Y · lu : backlog@0e7798ce · après : T-0061, T-0050 · utilisation-début : 6 % @ 2026-12-31T19:30:00Z, 75 % @ 2027-01-04T14:00:00Z · ref : J-2027-01-02-E · utilisation-fin : 7 % @ 2027-01-02T12:10:00Z, 91 % @ 2027-01-04T02:00:00Z
 
 Deux choses qui ne se touchent pas, menées de front : l'étape 1 du niveau 3, le salon seul sur sa page privée, que Théo juge ; et le balayage de mutation, que l'agent mène seul avant mardi 5 janvier. Le code de l'aperçu vit dans une copie jetable, et sa rustine dans `memory/passation/`.
 

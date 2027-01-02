@@ -21,6 +21,19 @@ describe('GlbWriter et readGlb', () => {
   });
 });
 
+describe('addBytes', () => {
+  it('range une image telle quelle, et dit dans quelle vue la lire', () => {
+    const writer = new GlbWriter();
+    writer.add(new Uint8Array([1]), { componentType: 5121, count: 1, type: 'SCALAR' });
+    const view = writer.addBytes(Buffer.from('image'));
+    const file = writer.file({});
+    const { bufferViews: { [view]: kept } } = readGlb(file).model;
+    // Huit octets d'image, bourrage compris, finissent le fichier.
+    expect(kept).toEqual({ buffer: 0, byteOffset: 4, byteLength: 5 });
+    expect(file.subarray(-8, -3).toString()).toBe('image');
+  });
+});
+
 describe('found', () => {
   it('rend ce qu’on lui donne, même nul, et refuse ce qui manque', () => {
     expect(found(0, 'zéro')).toBe(0);

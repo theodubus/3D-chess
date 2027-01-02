@@ -1,7 +1,7 @@
 import type { Color } from 'chess.js';
 import { MathUtils, type Quaternion, Vector3 } from 'three';
 import { type Cover, type HandPosture, type Side, depthUnder, wristOf } from './arm';
-import { type Body, CHIN, MOST_LEAN, type Posture } from './body';
+import { type Body, CHIN, type Comfort, MOST_LEAN, type Posture } from './body';
 import {
   type Around,
   type Barrier,
@@ -74,9 +74,42 @@ export const RETREAT: Record<Side, HandPosture> = {
   right: { ...REST.right, grip: REST.right.grip.clone().setZ(0.381) },
   left: { ...REST.left, grip: REST.left.grip.clone().setZ(0.374) },
 };
-// De combien le dos se penche au repos, puis sur sa main, en degrés, et à partir d'où il passe au-dessus
-// de l'autre main.
-const LEAN = { rest: 10, chin: 18, far: 27 };
+// De combien le dos se penche sur la main qui porte le menton, en degrés, et à partir d'où il passe au-dessus de l'autre
+// main. Au repos, c'est son siège qui le dit.
+const LEAN = { chin: 18, far: 27 };
+// Avec quelle hâte un dos revient dans ce qui le porte : plus c'est grand, plus il y est vite. Il se calcule par pas, en secondes.
+const SINK = { pace: 9, step: 1 / 120 };
+/** Où vont les mains de quelqu'un quand elles ne jouent pas. */
+interface Haven {
+  rest: Record<Side, HandPosture>;
+  support: Record<Side, HandPosture>;
+  retreat: Record<Side, HandPosture>;
+  places: Record<Place, HandPosture>;
+}
+
+const HAVENS = new Map<number, Haven>();
+/**
+ * Les mêmes places pour qui s'adosse : une main posée n'y retient plus le dos, qui part aussi loin que le permet son siège.
+ * La même place reste le même objet, pour quelqu'un comme pour ce qu'on prévoit de lui : c'est ainsi qu'une main sait
+ * qu'elle y est déjà, et n'y retourne pas.
+ */
+function havenOf({ lean }: Comfort): Haven {
+  if (lean >= 0) return { rest: REST, support: SUPPORT, retreat: RETREAT, places: PLACES };
+  const before = HAVENS.get(lean);
+  if (before) return before;
+  const freed = new Map<HandPosture, HandPosture>();
+  const free = (hand: HandPosture) => {
+    const known = freed.get(hand) ?? { ...hand, lean };
+    freed.set(hand, known);
+    return known;
+  };
+  const both = ({ right, left }: Record<Side, HandPosture>) => ({ right: free(right), left: free(left) });
+  const { edge, side, chin } = PLACES;
+  const haven = { rest: both(REST), support: both(SUPPORT), retreat: both(RETREAT), places: { edge: free(edge), side: free(side), chin: free(chin) } };
+  HAVENS.set(lean, haven);
+  return haven;
+}
+
 // Plus près d'une main, en mètres, celle qui joue passerait à travers ; en face, elle arrive par devant.
 const CROWDED = { own: 0.15, rival: 0.23 };
 // L'air que veut un bras autour de lui quand un autre vient jouer, en mètres.
@@ -124,7 +157,7 @@ export function gripOf({ piece }: PieceMesh, { x, y, z }: Vector3): Vector3 {
 
 /** Quelqu'un à sa place : son corps, ce qu'il fait, et où vont ses mains. */
 export class Seat {
-  posture: Posture = resting();
+  posture: Posture;
   /** Qui est assis en face, s'il y a quelqu'un. */
   rival: Seat | undefined;
   habits: Habits;
@@ -134,6 +167,9 @@ export class Seat {
   /** Les mains parties depuis `foresee`, ou que cette place prévue a lancées. */
   private readonly launched = new Set<Side>();
   private readonly turn: 1 | -1;
+  private readonly haven: Haven;
+  /** Où en est son dos qui se laisse aller, où le voudraient ses mains, en degrés, et à quelle vitesse il y va. */
+  private back: { lean: number; due: number; speed: number } | undefined;
 
   constructor(
     readonly color: Color,
@@ -142,6 +178,37 @@ export class Seat {
   ) {
     this.turn = color === 'w' ? 1 : -1;
     this.habits = new Habits(this.turn);
+    this.haven = havenOf(body.comfort);
+    this.posture = this.resting();
+  }
+
+  /** De combien son dos se penche à cet instant, en degrés. */
+  get lean(): number {
+    return Math.max(this.sunk, this.body.leanOf(this.posture));
+  }
+
+  /** Le moins que son dos se penche à cet instant, en degrés : il suit une main qui part, mais revient sans hâte. */
+  get sunk(): number {
+    return this.back?.lean ?? -Infinity;
+  }
+
+  /**
+   * Fait passer ce temps, en secondes, sur un dos qui revient dans ce qui le porte. Ses mains le ramènent, et il
+   * s'arrêterait net quand l'une passe devant l'autre : d'un coussin à la table, cela se voit. Mais une main qui porte une
+   * pièce a choisi sa prise pour un dos qui la suit : il la suit alors, et ne fait que rattraper ce qu'il avait de retard.
+   */
+  recline(seconds: number, carrying = false): void {
+    if (this.body.comfort.lean >= 0) return;
+    const due = this.body.leanOf(this.posture);
+    const back = this.back ?? { lean: due, due, speed: 0 };
+    if (carrying) Object.assign(back, { lean: due + (back.lean - back.due) * Math.exp(-SINK.pace * seconds), speed: 0 });
+    for (let left = carrying ? 0 : seconds; left > 1e-9; left -= SINK.step) {
+      const step = Math.min(left, SINK.step);
+      back.speed += (SINK.pace * SINK.pace * (due - back.lean) - 2 * SINK.pace * back.speed) * step;
+      back.lean += back.speed * step;
+      if (back.lean <= due) Object.assign(back, { lean: due, speed: 0 });
+    }
+    this.back = { ...back, due };
   }
 
   /** Un point de la scène, vu de cette place ; l'inverse est le même calcul. */
@@ -151,7 +218,8 @@ export class Seat {
 
   /** Se remet d'un coup au repos. */
   settle(): void {
-    this.posture = resting();
+    this.posture = this.resting();
+    this.back = undefined;
     this.habits = new Habits(this.turn);
     this.trips.right = undefined;
     this.trips.left = undefined;
@@ -231,7 +299,7 @@ export class Seat {
 
   /** Ramène la main au repos ; `left` est la pièce qu'elle vient de poser. */
   *goHome(side: Side, left?: PieceMesh): Search<boolean> {
-    const home = side === 'left' ? PLACES[this.habits.place] : REST.right;
+    const home = side === 'left' ? this.haven.places[this.habits.place] : this.haven.rest.right;
     if (this.bound(side) === home) return false;
     yield* this.goTo(side, home, left && [left]);
     return true;
@@ -249,7 +317,7 @@ export class Seat {
    */
   *makeRoom(side: Side, mesh: PieceMesh): Search<void> {
     const other = otherSide(side);
-    if (this.bound(other) === SUPPORT[other]) return;
+    if (this.bound(other) === this.haven.support[other]) return;
     const { grip } = this.posture[other];
     const crowded = this.pieces.routeOf(mesh, 5).some((at) => {
       const hand = this.handOn(side, mesh, at, EASY);
@@ -258,7 +326,7 @@ export class Seat {
         this.body.leanOf({ ...this.posture, [side]: hand }) > LEAN.far
       );
     });
-    if (crowded) yield* this.goTo(other, SUPPORT[other]);
+    if (crowded) yield* this.goTo(other, this.haven.support[other]);
   }
 
   /** Retire les bras contre lesquels passerait l'autre joueur, qui mène cette pièce de cette main. */
@@ -270,7 +338,7 @@ export class Seat {
     for (const at of this.pieces.routeOf(mesh, 5)) {
       yield;
       const hand = player.handOn(playing, mesh, at, EASY);
-      player.body.attempt(leaning({ ...player.posture, [playing]: hand }));
+      player.body.attempt(player.leaning({ ...player.posture, [playing]: hand }));
       for (const side of SIDES) {
         const { grip } = this.bound(side);
         this.see(at, seen);
@@ -282,11 +350,20 @@ export class Seat {
       }
     }
     for (const side of SIDES) {
-      if (!crowded[side] || this.bound(side) === RETREAT[side]) continue;
+      if (!crowded[side] || this.bound(side) === this.haven.retreat[side]) continue;
       // Une fois l'autre passé, elle rentre au bord de la table : ailleurs, il lui faudrait en revenir aussitôt pour jouer.
       if (side === 'left') this.habits.place = 'edge';
-      yield* this.goTo(side, RETREAT[side]);
+      yield* this.goTo(side, this.haven.retreat[side]);
     }
+  }
+
+  /** Le dos se penche autant que le menton s'appuie sur la main. */
+  private leaning(posture: Posture): Posture {
+    return { ...posture, lean: MathUtils.lerp(this.body.comfort.lean, LEAN.chin, posture.left.chin) };
+  }
+
+  private resting(): Posture {
+    return { ...this.haven.rest, lean: this.body.comfort.lean, gaze: MIDDLE.clone(), breath: 0 };
   }
 
   /** La posture que la main a prise, ou qu'elle va prendre. */
@@ -302,11 +379,11 @@ export class Seat {
 
   /** Ce que fera le corps dans tant de pas. */
   private postureIn(steps: number): Posture {
-    return leaning({ ...this.posture, right: this.handIn('right', steps), left: this.handIn('left', steps) });
+    return this.leaning({ ...this.posture, right: this.handIn('right', steps), left: this.handIn('left', steps) });
   }
 
   private put(side: Side, hand: HandPosture): void {
-    this.posture = leaning({ ...this.posture, [side]: hand });
+    this.posture = this.leaning({ ...this.posture, [side]: hand });
   }
 
   /** Cette main maintenant, et le dos penché comme il l'est. */
@@ -316,7 +393,7 @@ export class Seat {
 
   /** De combien le dos se penche pour cette main, l'autre posée au bord de la table. */
   private leanFor(side: Side, hand: HandPosture): number {
-    return this.body.leanOf(leaning({ ...this.posture, ...REST, [side]: hand }));
+    return this.body.leanOf(this.leaning({ ...this.posture, ...this.haven.rest, [side]: hand }));
   }
 
   /** La main sur cette pièce, son pied posé là, dans le repère de la scène. */
@@ -347,7 +424,7 @@ export class Seat {
         const cover = rival?.body.coverOf(one);
         return cover ? [barrierOf(() => cover, (at) => across(at, seen))] : [];
       });
-      const posture = leaning({ ...this.posture, [other]: this.handIn(other, step) });
+      const posture = this.leaning({ ...this.posture, [other]: this.handIn(other, step) });
       const scene = { posture, others: [...own, ...facing] };
       known.set(step, scene);
       return scene;
@@ -463,7 +540,7 @@ export class Seat {
       if (before) return before;
       const { at, last } = this.pieces.momentOf(mesh, step);
       const hand = this.holdOn(side, mesh, at, hold, this.pieces.shareOf(mesh, step), last ? 1 : 0);
-      this.body.attempt(leaning({ ...this.posture, [side]: hand }));
+      this.body.attempt(this.leaning({ ...this.posture, [side]: hand }));
       const skin: Vector3[] = [];
       this.body.feel(side, (point) => {
         const seen = this.see(point);
@@ -514,7 +591,7 @@ export class Seat {
     return (hand, after, enough) => {
       const near = grips.some((grip) => grip.distanceTo(hand.grip) < NEAR);
       const { posture, depth, others } = around(after, near ? tight : loose);
-      return touch(this.body, leaning({ ...posture, [side]: hand }), side, depth, enough, others);
+      return touch(this.body, this.leaning({ ...posture, [side]: hand }), side, depth, enough, others);
     };
   }
 }
@@ -523,13 +600,3 @@ export class Seat {
 function across({ x, y, z }: Vector3, seen: Vector3): Vector3 {
   return seen.set(-x, y, -z);
 }
-
-/** Le dos se penche autant que le menton s'appuie sur la main. */
-function leaning(posture: Posture): Posture {
-  return { ...posture, lean: MathUtils.lerp(LEAN.rest, LEAN.chin, posture.left.chin) };
-}
-
-function resting(): Posture {
-  return { ...REST, lean: LEAN.rest, gaze: MIDDLE.clone(), breath: 0 };
-}
-

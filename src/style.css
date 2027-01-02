@@ -37,6 +37,29 @@ main {
   height: 100%;
 }
 
+/* Le temps que le salon se charge, sa place reste unie ; la page la découvre s'il tarde trop, s'il manque, ou si l'on joue. */
+#waiting {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  margin: 0;
+  background: var(--ground);
+  pointer-events: none;
+  /* Passé douze secondes, mieux vaut la table nue, déjà dessinée dessous. */
+  animation: give-up 0s 12s forwards;
+}
+
+@keyframes give-up {
+  to {
+    visibility: hidden;
+  }
+}
+
+#waiting[hidden] {
+  display: none;
+}
+
 #views {
   position: absolute;
   top: max(0.5rem, env(safe-area-inset-top));

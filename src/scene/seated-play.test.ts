@@ -635,6 +635,33 @@ describe('SeatedPlay', () => {
     expect(on(pieces, 'e2').name).toBe('white-pawn');
   });
 
+  it('laisse un dos adossé partir avec sa main, puis revenir sans hâte ni rebond, et ne dit rien d’une place vide', () => {
+    const chess = new Chess();
+    const play = new SeatedPlay(createPieces(positionOf(chess)));
+    play.seat('w', new Body(clone(model), {}, { lean: -22, tilt: 14, rise: 0.07 }));
+    expect(play.leanOf('b')).toBeUndefined();
+    wait(play, 1);
+    const rest = play.leanOf('w') ?? NaN;
+    expect(rest).toBeLessThan(-15);
+    let most = -Infinity;
+    perform(play, gesturesOf(chess.move('e4')), () => {
+      most = Math.max(most, play.leanOf('w') ?? NaN);
+    });
+    expect(most).toBeGreaterThan(rest + 10);
+    let before = play.leanOf('w') ?? NaN;
+    const falls: number[] = [];
+    for (let step = 0; step < 4 / STEP_SECONDS; step += 1) {
+      play.live(STEP_SECONDS);
+      const now = play.leanOf('w') ?? NaN;
+      falls.push(before - now);
+      before = now;
+    }
+    expect(Math.max(...falls) / STEP_SECONDS).toBeLessThan(80);
+    expect(before).toBeLessThan(-15);
+    play.show(positionOf(chess), { w: [], b: [] });
+    expect(play.leanOf('w')).toBeCloseTo(rest, 0);
+  });
+
   it('refuse un geste impossible, comme les pièces', () => {
     const { play } = sit();
     expect(() => {

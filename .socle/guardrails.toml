@@ -196,3 +196,13 @@ spec_paths = ["memory/decisions/**"]
 "src/scene/skeleton.ts" = { max = 12, reason = "mesuré le 2027-01-01 : 12 survivant(s)" }
 "src/scene/trip.ts" = { max = 15, reason = "mesuré le 2027-01-01 : 15 survivant(s)" }
 "src/scene/trunk.ts" = { max = 23, reason = "mesuré le 2027-01-01 : 23 survivant(s)" }
+"src/scene/decor/air.ts" = { pending = true }
+"src/scene/decor/cat.ts" = { pending = true }
+"src/scene/decor/cushion.ts" = { pending = true }
+"src/scene/decor/decor.ts" = { pending = true }
+"src/scene/decor/develop.ts" = { pending = true }
+"src/scene/decor/fire.ts" = { pending = true }
+"src/scene/decor/kinds.ts" = { pending = true }
+"src/scene/decor/long-clock.ts" = { pending = true }
+"src/scene/decor/sides.ts" = { pending = true }
+"src/scene/decor/surface.ts" = { pending = true }

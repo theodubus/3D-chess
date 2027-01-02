@@ -67,7 +67,8 @@ function listen() {
   const devtools = new EventTarget();
   devtools.addEventListener('observe', (event) => {
     const { detail } = event as CustomEvent<Object3D & { isScene?: boolean }>;
-    if (detail.isScene) scene = detail;
+    // La première est celle du jeu ; le salon en monte une autre, le temps de photographier sa pièce.
+    if (detail.isScene) scene ??= detail;
   });
   class ListenedWorker extends Worker {
     constructor(url: string | URL, options?: WorkerOptions) {

@@ -12,6 +12,7 @@ import {
 import { positionOf } from '../game/position';
 import { createBoard } from './board';
 import type { TableClock } from './clock';
+import type { Decor } from './decor/decor';
 import { type PieceSet, createPieces } from './pieces';
 import { type Light, SETTINGS } from './settings';
 import { TABLE, createTable } from './table';
@@ -81,6 +82,18 @@ export function createScene(
 
   setLight(scene, light);
   return scene;
+}
+
+/** Met la table dans ce décor, à la place du sol, des lumières et du meuble d'avant ; ce qui est posé dessus n'en bouge pas. */
+export function enterDecor(scene: Scene, { group, table, background, reflection, plan }: Decor): void {
+  for (const name of ['floor', 'ambient-light', 'key-light']) scene.getObjectByName(name)?.removeFromParent();
+  const old = scene.getObjectByName('table');
+  old?.remove(...old.children.filter(({ name }) => name === 'table-top' || name === 'table-leg'));
+  old?.add(table);
+  scene.add(group);
+  scene.background = background;
+  scene.environment = reflection;
+  scene.environmentIntensity = plan.ambient;
 }
 
 /** Règle les deux lumières de la scène. */

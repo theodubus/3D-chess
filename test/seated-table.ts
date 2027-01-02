@@ -4,9 +4,10 @@ import { STEP_SECONDS } from '../src/game/steps';
 import { type Side, depthUnder } from '../src/scene/arm';
 import { Body } from '../src/scene/body';
 import { TableClock } from '../src/scene/clock';
+import type { Decor } from '../src/scene/decor/decor';
 import { type PieceSet, createPieces } from '../src/scene/pieces';
 import { seatPlayers } from '../src/scene/players';
-import { createScene } from '../src/scene/scene';
+import { createScene, enterDecor } from '../src/scene/scene';
 import { SeatedPlay } from '../src/scene/seated-play';
 import { TABLE } from '../src/scene/table';
 
@@ -29,11 +30,12 @@ export class SeatedTable {
   /** Le pire vu jusqu'ici, en mètres, et à quel moment. */
   readonly worst: Record<Kind, { depth: number; at: string }>;
 
-  constructor(model: Object3D, start: Position) {
+  constructor(model: Object3D, start: Position, decor?: Decor) {
     this.pieces = createPieces(start);
     this.play = new SeatedPlay(this.pieces);
     this.scene = createScene(this.pieces, undefined, new TableClock());
-    this.scene.add(seatPlayers(model, this.play));
+    if (decor) enterDecor(this.scene, decor);
+    this.scene.add(seatPlayers(model, this.play, decor));
     this.white = this.bodyOf('white-seat');
     this.black = this.bodyOf('black-seat');
     this.worst = { things: none(), self: none(), trunk: none(), arms: none(), rival: none() };
