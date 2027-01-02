@@ -343,12 +343,82 @@ index 0000000..19c21bc
 +W=Image.new('RGB',(6*400,400)); [W.paste(c[2].resize((400,400)),(400*k,0)) for k,c in enumerate(CLOTHS)]; W.save('apercu/salon/baked/cloths.png')
 +bump=Image.open(d+'_nor_gl_1k.jpg').convert('RGB').resize((768,768),Image.LANCZOS)
 +json.dump(dict(cloths=out,bump=webp(bump,80)),open('apercu/salon/baked/cloths.json','w'))
+diff --git a/apercu/salon/bake/crossings.ts b/apercu/salon/bake/crossings.ts
+new file mode 100644
+index 0000000..ebed620
+--- /dev/null
++++ b/apercu/salon/bake/crossings.ts
+@@ -0,0 +1,64 @@
++// Cherche ce qui passe au travers d'autre chose dans la pièce : la ligne où deux objets se coupent, quand une caméra dans la pièce peut la voir.
++// Un livre sur son étagère s'y trouve aussi : la liste se lit, elle ne juge pas. node apercu/salon/bake/run.mjs crossings [north], depuis la racine ; un mur nommé ne cherche que sur lui.
++import { Box3, BufferAttribute, BufferGeometry, DoubleSide, Line3, Matrix4, Ray, Vector3 } from 'three';
++import { ExtendedTriangle, MeshBVH } from '../lib/three-mesh-bvh/src/index.js';
++import { Kit } from '../src/kit';
++import { buildRoom } from '../src/room';
++interface Piece { name: string; at: number[]; box: Box3; tree: MeshBVH; geometry: BufferGeometry }
++export async function bake(only = '') {
++  const pieces: Piece[] = [];
++  const add = Kit.prototype.add;
++  Kit.prototype.add = function (this: Kit, geometry, slot, spot, how) {
++    const before = new Map([...this.masses].map(([key, { at }]) => [key, at.length]));
++    add.call(this, geometry, slot, spot, how);
++    for (const [key, { at, side }] of this.masses) {
++      const from = before.get(key) ?? 0;
++      if (at.length === from) continue;
++      const own = at.slice(from);
++      const made = new BufferGeometry();
++      made.setAttribute('position', new BufferAttribute(new Float32Array(own), 3));
++      pieces.push({ name: `${side}:${slot}`, at: own, geometry: made, box: new Box3().setFromArray(own).expandByScalar(-0.0008), tree: new MeshBVH(made) });
++    }
++    return this;
++  };
++  buildRoom();
++  Kit.prototype.add = add;
++  const every = new BufferGeometry();
++  every.setAttribute('position', new BufferAttribute(new Float32Array(pieces.flatMap(({ at }) => at)), 3));
++  const whole = new MeshBVH(every, { indirect: true } as never);
++  const eyes: Vector3[] = [];
++  for (const y of [0.35, 0.9, 1.5, 2.2]) for (let x = -1.8; x <= 1.8; x += 0.9) for (let z = -1.8; z <= 1.8; z += 0.9) eyes.push(new Vector3(x, y, z));
++  const ray = new Ray();
++  const seen = (p: Vector3) => eyes.some((eye) => {
++    ray.direction.copy(eye).sub(p);
++    const far = ray.direction.length();
++    ray.direction.divideScalar(far);
++    ray.origin.copy(p).addScaledVector(ray.direction, 0.002);
++    return whole.raycastFirst(ray, DoubleSide, 0, far) === null;
++  });
++  const [line, still, middle] = [new Line3(), new Matrix4(), new Vector3()];
++  const found: { names: string; long: number; box: Box3 }[] = [];
++  for (let i = 0; i < pieces.length; i += 1) for (let j = i + 1; j < pieces.length; j += 1) {
++    const [one, two] = [pieces[i]!, pieces[j]!];
++    if (!one.name.startsWith(only) || !two.name.startsWith(only)) continue;
++    if (one.box.isEmpty() || two.box.isEmpty() || !one.box.intersectsBox(two.box)) continue;
++    let long = 0;
++    const box = new Box3();
++    one.tree.bvhcast(two.tree, still, { intersectsTriangles: (a: ExtendedTriangle, b: ExtendedTriangle) => {
++      // Deux faces du même plan se touchent, elles ne se traversent pas : « twins » les cherche.
++      if (a.intersectsTriangle(b, line, true) && line.distance() > 1e-4 && seen(line.getCenter(middle))) { long += line.distance(); box.expandByPoint(line.start).expandByPoint(line.end); }
++      return false;
++    } });
++    if (long > 0.004) found.push({ names: [one.name, two.name].sort().join(' × '), long, box });
++  }
++  const kinds = new Map<string, { count: number; long: number; most: Box3; longest: number }>();
++  for (const { names, long, box } of found) {
++    const kind = kinds.get(names) ?? { count: 0, long: 0, most: box, longest: 0 };
++    kind.count += 1; kind.long += long;
++    if (long > kind.longest) { kind.longest = long; kind.most = box; }
++    kinds.set(names, kind);
++  }
++  const round = (v: Vector3) => v.toArray().map((value) => value.toFixed(2)).join(',');
++  for (const [names, { count, long, most }] of [...kinds].sort((a, b) => b[1].long - a[1].long)) console.log(`${(100 * long).toFixed(0).padStart(6)} cm  ${names} (${count}) ; le plus long de ${round(most.min)} à ${round(most.max)}`);
++  console.log(pieces.length, 'objets,', found.length, 'paires');
++}
 diff --git a/apercu/salon/bake/cushions.py b/apercu/salon/bake/cushions.py
 new file mode 100644
-index 0000000..876baac
+index 0000000..c7fff3f
 --- /dev/null
 +++ b/apercu/salon/bake/cushions.py
-@@ -0,0 +1,136 @@
+@@ -0,0 +1,133 @@
 +# Assied les joueurs dans leurs coussins : chacun est une toile gonflée, serrée entre le dossier, l'assise et le dos, qui se creuse sous lui et gonfle
 +# autour. Deux formes se cuisent par coussin, sous le dos qui s'abandonne puis sous celui qui se penche ; la page passe de l'une à l'autre.
 +# Ensuite, chaque instant de la partie est revu : rien ne doit entrer dans un corps. <venv>/bin/python apercu/salon/bake/cushions.py [pose…],
@@ -361,12 +431,9 @@ index 0000000..876baac
 +from props import ancien,SEAT,unit
 +b64=lambda a:base64.b64encode(a.tobytes()).decode()
 +rad=np.radians
-+# Les poses : un coussin droit, sur la pointe, bas aux reins, ou deux. Celui des noirs n'est jamais posé comme celui des blancs.
++# La pose : un coussin droit. Celui des noirs n'est pas posé comme celui des blancs.
 +# Chacun : lequel des deux modèles, sa largeur, sa hauteur, son épaisseur, son inclinaison, son roulis, son tour, son écart, de combien il s'enfonce.
-+POSES={'droit':{'blanc':[(1,.96,1.0,.86,10,-4,4,.010,.022)],'noir':[(0,.96,1.0,1.02,10,6,-5,-.012,.022)]},
-+ 'losange':{'blanc':[(1,.80,.80,.90,10,43,3,.006,.040)],'noir':[(0,.82,.82,1.06,10,-48,-4,-.008,.040)]},
-+ 'reins':{'blanc':[(1,1.02,.76,.92,9,-2,3,.004,.018)],'noir':[(0,1.04,.78,1.08,9,3,-3,-.006,.018)]},
-+ 'deux':{'blanc':[(0,.78,.84,.98,11,7,12,-.082,.020),(1,.72,.78,.86,13,-11,-10,.090,.020)],'noir':[(1,.78,.84,.84,11,-7,-11,.082,.020),(0,.74,.80,.98,13,12,10,-.094,.020)]}}
++POSES={'droit':{'blanc':[(1,.96,1.0,.86,10,-4,4,.010,.022)],'noir':[(0,.96,1.0,1.02,10,6,-5,-.012,.022)]}}
 +def rot(axis,deg): a=rad(deg); c,s=np.cos(a),np.sin(a); i,j=[(1,2),(2,0),(0,1)][axis]; m=np.eye(3); m[i,i]=m[j,j]=c; m[i,j]=-s; m[j,i]=s; return m
 +def flat(p,node):
 +    """Le coussin à plat, son milieu à l'origine : x et z dans son plan, y son épaisseur."""
@@ -1616,7 +1683,7 @@ index 0000000..43ad009
 +} finally { await browser.close(); await server.close(); }
 diff --git a/apercu/salon/check.mjs b/apercu/salon/check.mjs
 new file mode 100644
-index 0000000..81dcdaf
+index 0000000..7619c6d
 --- /dev/null
 +++ b/apercu/salon/check.mjs
 @@ -0,0 +1,99 @@
@@ -1685,7 +1752,7 @@ index 0000000..81dcdaf
 +    for (const text of await texts('poses')) {
 +      await press('poses', text, 900); await shot(`coussins-${text}`);
 +      const seen = await page.evaluate(() => window.apercu.scene.getObjectByName('black-seat').children.filter(({ visible, name }) => visible && /pillow|chair/.test(name)).map(({ name }) => name).sort().join());
-+      const due = { Droit: 'chair,pillow-droit', Pointe: 'chair,pillow-losange', Reins: 'chair,pillow-reins', Deux: 'chair,pillow-deux', Sans: 'bare-chair' }[text];
++      const due = { Droit: 'chair,pillow-droit', Sans: 'bare-chair' }[text];
 +      if (seen !== due) fault('coussins', text, seen);
 +      // Sous les fauteuils sans coussin, le sol a leurs ombres et non celles des autres.
 +      const floor = await page.evaluate(() => { const { salon } = window.apercu; const n = salon.meshes.findIndex(({ kind }) => kind === 'rug'); const own = salon.own.lampe; const now = salon.meshes[n].mesh.geometry.getAttribute('light'); return now === own.bare[n].light ? 'nu' : now === own.baked[n].light ? 'coussin' : '?'; });
@@ -1792,7 +1859,7 @@ index 0000000..8c77f33
 +} finally { await browser.close(); server.close(); }
 diff --git a/apercu/salon/page.html b/apercu/salon/page.html
 new file mode 100644
-index 0000000..fec0f95
+index 0000000..fab430d
 --- /dev/null
 +++ b/apercu/salon/page.html
 @@ -0,0 +1,66 @@
@@ -1801,7 +1868,7 @@ index 0000000..fec0f95
 +<head>
 +<meta charset="utf-8">
 +<title>Le salon</title>
-+<meta name="claude:search" content="Aperçu en 3D d’un petit salon vert où deux mannequins assis à une table jouent une partie d’échecs à la main, le soir. On y choisit les coussins où les joueurs s’adossent ; un chat dort dans une bergère, et une horloge à balancier donne l’heure. Dix boutons changent la vue, et on tourne autour de la table en glissant.">
++<meta name="claude:search" content="Aperçu en 3D d’un petit salon vert où deux mannequins assis à une table jouent une partie d’échecs à la main, le soir. On y choisit le tissu des coussins où les joueurs s’adossent, ou on les retire ; un chat dort dans une bergère, et une horloge à balancier donne l’heure. Dix boutons changent la vue, et on tourne autour de la table en glissant.">
 +<meta name="viewport" content="width=device-width, initial-scale=1">
 +<!--LICENCES-->
 +<style>
@@ -3553,7 +3620,7 @@ index 0000000..55977b1
 +export const PAINTINGS = { west: 'vallee', south: 'campagne', north: 'cathedrale', east: 'navire' } as const;
 diff --git a/apercu/salon/src/panel.ts b/apercu/salon/src/panel.ts
 new file mode 100644
-index 0000000..6cf19bb
+index 0000000..ef4fe9b
 --- /dev/null
 +++ b/apercu/salon/src/panel.ts
 @@ -0,0 +1,81 @@
@@ -3584,7 +3651,7 @@ index 0000000..6cf19bb
 +/** La vue de ce rang, sur une image de ces proportions. */
 +export const viewAt = (rank: number, aspect: number): Look => pickFor(VIEWS[rank]!, aspect);
 +
-+const POSES: { label: string; pose: PoseName | undefined }[] = [{ label: 'Droit', pose: 'droit' }, { label: 'Pointe', pose: 'losange' }, { label: 'Reins', pose: 'reins' }, { label: 'Deux', pose: 'deux' }, { label: 'Sans', pose: undefined }];
++const POSES: { label: string; pose: PoseName | undefined }[] = [{ label: 'Droit', pose: 'droit' }, { label: 'Sans', pose: undefined }];
 +/** Les vues d'où les coussins se voient. */
 +const SOFT = ['Loin', 'Profil', 'Noirs', 'Blancs'];
 +
@@ -3640,7 +3707,7 @@ index 0000000..6cf19bb
 +}
 diff --git a/apercu/salon/src/props.ts b/apercu/salon/src/props.ts
 new file mode 100644
-index 0000000..7ed3ac1
+index 0000000..5a15823
 --- /dev/null
 +++ b/apercu/salon/src/props.ts
 @@ -0,0 +1,160 @@
@@ -3652,8 +3719,8 @@ index 0000000..7ed3ac1
 +
 +/** Le second est moins profond : il sert sans coussin, et le dos touche son dossier. */
 +export type SeatName = 'ancien' | 'ancien-nu';
-+/** Ce que chaque joueur a dans le dos : un coussin droit, sur la pointe, bas aux reins, ou deux. */
-+export type PoseName = 'droit' | 'losange' | 'reins' | 'deux';
++/** Ce que chaque joueur a dans le dos : un coussin droit. */
++export type PoseName = 'droit';
 +export type PlayerName = 'blanc' | 'noir';
 +export type TableName = 'pied';
 +export interface Choice<Name extends string> { name: Name; label: string }
@@ -3806,10 +3873,10 @@ index 0000000..7ed3ac1
 +}
 diff --git a/apercu/salon/src/room.ts b/apercu/salon/src/room.ts
 new file mode 100644
-index 0000000..3c6d200
+index 0000000..f5fcaec
 --- /dev/null
 +++ b/apercu/salon/src/room.ts
-@@ -0,0 +1,462 @@
+@@ -0,0 +1,471 @@
 +// Le salon : ses murs, ses meubles, et tout ce qui y est posé. Rien ici ne dit une couleur ni une lumière : `moods.ts` les donne.
 +import { BufferAttribute, BufferGeometry, CylinderGeometry, LatheGeometry, PlaneGeometry, RingGeometry, SphereGeometry, SplineCurve, Vector2, Vector3 } from 'three';
 +import furniture from '../../scene/baked/furniture.json';
@@ -3822,6 +3889,8 @@ index 0000000..3c6d200
 +
 +export { ROOM };
 +const { x: X, z: Z, height: H } = ROOM;
++/** De combien l'appui de la fenêtre avance. */
++const SILL = 0.1;
 +
 +interface Part { material: string; scale: number; position: string; normal: string }
 +const bytes = (text: string) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0)).buffer;
@@ -4191,8 +4260,10 @@ index 0000000..3c6d200
 +  beam(0.045, height, 0, low + height / 2);
 +  for (const dx of [-width / 4, width / 4]) beam(0.018, height, dx, low + height / 2, 0.028, 0.03);
 +  for (const share of [0.33, 0.66]) beam(width, 0.018, 0, low + height * share, 0.028, 0.028);
-+  beam(width + 0.2, 0.035, 0, low - 0.045, 0.07, 0.15);
++  // L'appui avance moins que les rideaux, qui tombent devant lui.
++  beam(width + 0.2, 0.035, 0, low - 0.045, SILL / 2 - 0.0025, SILL + 0.005);
 +  // Les rideaux tombent en plis, tirés de chaque côté.
++  const hung = SILL + 0.045;
 +  for (const way of [-1, 1]) {
 +    const [w, tall, folds] = [0.34, 2.36, 6];
 +    const cloth = new PlaneGeometry(w, tall, 48, 14);
@@ -4204,10 +4275,15 @@ index 0000000..3c6d200
 +      spots.setZ(i, 0.026 * Math.sin(2 * Math.PI * folds * u + 0.5 * Math.sin(3 * v)) * (0.75 + 0.25 * (1 - v)));
 +    }
 +    cloth.computeVertexNormals();
-+    kit.add(cloth, 'curtain', { x: at + way * (width / 2 + 0.13), y: 0.02 + tall / 2, z: 0.12 });
++    kit.add(cloth, 'curtain', { x: at + way * (width / 2 + 0.13), y: 0.02 + tall / 2, z: hung });
 +  }
-+  kit.add(new CylinderGeometry(0.011, 0.011, width + 0.75, 12), 'brass', { x: at, y: 2.4, z: 0.12, roll: Math.PI / 2 });
-+  for (const way of [-1, 1]) kit.add(new SphereGeometry(0.024, 16, 12), 'brass', { x: at + way * (width / 2 + 0.38), y: 2.4, z: 0.12 });
++  // Coupée en tronçons : ses deux bouts sont dans leurs boules, et n'ont pas de lumière à lui donner.
++  kit.add(new CylinderGeometry(0.011, 0.011, width + 0.75, 12, 30), 'brass', { x: at, y: 2.4, z: hung, roll: Math.PI / 2 });
++  for (const way of [-1, 1]) {
++    kit.add(new SphereGeometry(0.024, 16, 12), 'brass', { x: at + way * (width / 2 + 0.38), y: 2.4, z: hung });
++    // Ce qui tient la tringle au mur, juste après le rideau.
++    kit.add(new CylinderGeometry(0.007, 0.007, hung, 10, 6), 'brass', { x: at + way * (width / 2 + 0.335), y: 2.4, z: hung / 2, tilt: Math.PI / 2 });
++  }
 +  hang(kit, 'cadre', 1.6, 1.68, 0, 1.06, true);
 +
 +  // Le coin de lecture, au nord-est : un fauteuil, un lampadaire, un guéridon, deux livres et une tasse.
@@ -4274,7 +4350,7 @@ index 0000000..3c6d200
 +}
 diff --git a/apercu/salon/src/table.ts b/apercu/salon/src/table.ts
 new file mode 100644
-index 0000000..7609c2d
+index 0000000..2f01462
 --- /dev/null
 +++ b/apercu/salon/src/table.ts
 @@ -0,0 +1,186 @@
@@ -4307,7 +4383,7 @@ index 0000000..7609c2d
 +export const EASE = { soft: { lean: -22, tilt: 14 }, bare: { lean: -16, tilt: 0 } };
 +/** Avec quelle hâte un dos se pose dans son coussin : plus c'est grand, plus il y est vite. */
 +const SETTLE = 9;
-+const POSES: PoseName[] = ['droit', 'losange', 'reins', 'deux'];
++const POSES: PoseName[] = ['droit'];
 +
 +export class Table {
 +  readonly scene: Scene;
