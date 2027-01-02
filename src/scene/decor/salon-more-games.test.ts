@@ -8,10 +8,10 @@ import { Playback } from '../../game/playback';
 
 const model = await loadPlayerModel();
 /**
- * Jusqu'où se casse un poignet, en degrés. Mesuré : 48,6 au pire, à 4. fxg7 des coups spéciaux, 46 ailleurs, contre 41 au
- * bord d'une chaise : dans un fauteuil, le bassin se soulève moins. Théo a déjà préféré un geste à 48 (D-0025).
+ * Jusqu'où se casse un poignet, en degrés. Mesuré : 45,7 au pire, à 15. Bxf4 de l'Immortelle, contre 41 au bord d'une
+ * chaise : dans un fauteuil, le bassin se soulève moins.
  */
-const MOST_BENT = 50;
+const MOST_BENT = 47;
 
 // Les deux premières parties sont dans `salon-games.test.ts` : elles se jouent en même temps. Trop longues pour juger un mutant, comme les autres parties entières.
 describe.skipIf('STRYKER_MUTATOR_WORKER' in process.env).each(EXAMPLES.slice(2))('$name, jouée dans le salon', ({ pgn }) => {

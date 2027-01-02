@@ -675,6 +675,21 @@ describe('le décor', () => {
     expect(passed).toBeLessThan(2.1);
   });
 
+  it('ne cache pas une partie qu’on lance avant lui, et la reçoit en chemin', async () => {
+    let arrive: (decor: Decor) => void = () => undefined;
+    open(SETTINGS, undefined, undefined, () => new Promise((resolve) => { arrive = resolve; }));
+    await pass(1);
+    click('#play');
+    await pass(1);
+    expect(waiting()).toBe(false);
+    expect(renderer.render.mock.lastCall?.[0].getObjectByName('floor')).toBeDefined();
+    const plies = status();
+    arrive(new Decor(new Group(), salon));
+    await pass(0.1);
+    expect(renderer.render.mock.lastCall?.[0].getObjectByName('floor')).toBeUndefined();
+    expect([plies, status()]).not.toContain('Position de départ');
+  });
+
   it('laisse la table nue s’il manque, lumières à régler comprises', async () => {
     open(SETTINGS, undefined, undefined, () => Promise.resolve(undefined));
     await pass(1);

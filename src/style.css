@@ -37,7 +37,7 @@ main {
   height: 100%;
 }
 
-/* Le temps que le salon se charge, sa place reste unie : la table nue ne sert que s'il manque. */
+/* Le temps que le salon se charge, sa place reste unie ; la page la découvre s'il tarde trop, s'il manque, ou si l'on joue. */
 #waiting {
   position: absolute;
   inset: 0;
@@ -46,6 +46,14 @@ main {
   margin: 0;
   background: var(--ground);
   pointer-events: none;
+  /* Passé douze secondes, mieux vaut la table nue, déjà dessinée dessous. */
+  animation: give-up 0s 12s forwards;
+}
+
+@keyframes give-up {
+  to {
+    visibility: hidden;
+  }
 }
 
 #waiting[hidden] {

@@ -7,8 +7,8 @@ Le salon validé par Théo (J-2027-01-02-E), tel qu'il l'a vu : la pièce et sa 
 
 ## Fait quand
 
-- [ ] la page ouvre sur le salon, et garde la scène d'avant si son fichier manque ; un essai le vérifie
-- [ ] les cinq parties d'exemple se jouent dans le salon sans qu'une main traverse plus qu'avant, ni qu'un corps entre dans son fauteuil ou son coussin ; un essai le vérifie
-- [ ] un essai monte un second décor de sa seule description
-- [ ] l'agent a regardé la page aux formats d'un téléphone et d'un ordinateur, sous les angles que Théo a jugés
+- [x] la page ouvre sur le salon, et garde la scène d'avant si son fichier manque ; un essai le vérifie
+- [x] les cinq parties d'exemple se jouent dans le salon sans qu'une main traverse plus qu'avant, ni qu'un corps entre dans son dossier ou son coussin ; un essai le vérifie
+- [x] un essai monte un second décor de sa seule description
+- [x] l'agent a regardé la page aux formats d'un téléphone et d'un ordinateur, sous les angles que Théo a jugés
 - [ ] en ligne

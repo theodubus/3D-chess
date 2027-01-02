@@ -87,12 +87,17 @@ interface Haven {
   places: Record<Place, HandPosture>;
 }
 
-/** Les mêmes places pour qui s'adosse : une main posée n'y retient plus le dos, qui part aussi loin que le permet son siège. */
+const HAVENS = new Map<number, Haven>();
+/**
+ * Les mêmes places pour qui s'adosse : une main posée n'y retient plus le dos, qui part aussi loin que le permet son siège.
+ * La même place reste le même objet, pour quelqu'un comme pour ce qu'on prévoit de lui : c'est ainsi qu'une main sait
+ * qu'elle y est déjà, et n'y retourne pas.
+ */
 function havenOf({ lean }: Comfort): Haven {
-  const haven = { rest: REST, support: SUPPORT, retreat: RETREAT, places: PLACES };
-  if (lean >= 0) return haven;
+  if (lean >= 0) return { rest: REST, support: SUPPORT, retreat: RETREAT, places: PLACES };
+  const before = HAVENS.get(lean);
+  if (before) return before;
   const freed = new Map<HandPosture, HandPosture>();
-  // La même place reste le même objet : c'est ainsi qu'une main sait qu'elle y est déjà.
   const free = (hand: HandPosture) => {
     const known = freed.get(hand) ?? { ...hand, lean };
     freed.set(hand, known);
@@ -100,7 +105,9 @@ function havenOf({ lean }: Comfort): Haven {
   };
   const both = ({ right, left }: Record<Side, HandPosture>) => ({ right: free(right), left: free(left) });
   const { edge, side, chin } = PLACES;
-  return { rest: both(REST), support: both(SUPPORT), retreat: both(RETREAT), places: { edge: free(edge), side: free(side), chin: free(chin) } };
+  const haven = { rest: both(REST), support: both(SUPPORT), retreat: both(RETREAT), places: { edge: free(edge), side: free(side), chin: free(chin) } };
+  HAVENS.set(lean, haven);
+  return haven;
 }
 
 // Plus près d'une main, en mètres, celle qui joue passerait à travers ; en face, elle arrive par devant.

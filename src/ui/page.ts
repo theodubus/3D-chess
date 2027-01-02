@@ -122,10 +122,15 @@ export function startPage(
   let last: number | undefined;
   let drawn = 0;
   const steps = new StepClock();
-  // Le salon et ses joueurs arrivent ensemble, et se dessinent une fois avant de se montrer.
+  // Le salon et ses joueurs arrivent ensemble, et se dessinent une fois avant de se montrer. Si l'on
+  // joue sans eux, la table nue se montre, et ils y prendront place ; trop longs à venir, c'est la feuille de style qui la montre.
   let awaited = true;
   const unveil = () => {
     elementOf('#waiting', HTMLElement).hidden ||= !awaited;
+  };
+  const giveUp = () => {
+    awaited = false;
+    wake();
   };
   const draw = (now: number) => {
     const seconds = Math.min(now - (last ?? now), LONGEST_FRAME) / 1000;
@@ -189,7 +194,7 @@ export function startPage(
   const onClick = (button: HTMLButtonElement, act: () => void) => {
     button.addEventListener('click', () => {
       act();
-      wake();
+      giveUp();
     });
   };
 
@@ -249,7 +254,7 @@ export function startPage(
     clock.visible = false;
     playback.load(chosen);
     playback.play();
-    wake();
+    giveUp();
   });
   void findPlayer().then((startPlayer) => {
     if (!startPlayer) return;
@@ -261,7 +266,7 @@ export function startPage(
       setSpeed();
       // Le moteur a pu arriver pendant qu'on regardait ailleurs.
       heedAbsence();
-      wake();
+      giveUp();
       // Le bouton qui vient d'ouvrir le volet s'efface : le clavier passe à la commande d'après.
       play.focus();
     });

@@ -10,3 +10,7 @@ Le salon que Théo a validé passe de l'aperçu à la page : T-0074 le monte et 
 ### Passe 1 — 2027-01-02
 
 Commits : 24e77f5..c1a208a
+- Bloquant : chaque coup prévu refabriquait les places des mains de qui s'adosse, et la main gauche sursautait
+- Bloquant : le fond d'attente couvrait sans limite une partie déjà lancée, contre ADR-0037
+- Bloquant : les essais du navigateur lisaient la scène du reflet, ou dessinaient le salon sans carte graphique
+- Ouvre : rien
