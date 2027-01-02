@@ -5,7 +5,7 @@
 
 `createBoard`, dans `src/scene/board.ts`, fait un objet par case : 64 appels de dessin sur les 129 de la vue. Les cases claires et les foncées peuvent partir ensemble.
 
-Deux lecteurs retrouvent une case par son nom : `src/scene/board.test.ts`, qui en lit la couleur, et `scripts/transport/game.ts`, qui en lit la place. Aucune valeur attendue ne doit changer ; ce qui est dessiné se vérifie aussi, pas seulement ce qui porte le nom.
+Deux lecteurs retrouvent une case par son nom : `src/scene/board.test.ts`, qui en lit la couleur, et `scripts/transport/game.ts`, qui en lit la place. Une valeur attendue change, et demande l'accord de Théo : « reçoit l’ombre des pièces, et porte la sienne sur la table » compte 65 objets dans l'échiquier, trois ensuite, le cadre et deux dalles d'un seul tenant. Les autres gardent leurs valeurs, lues dans ce qui est dessiné.
 
 ## Fait quand
 
